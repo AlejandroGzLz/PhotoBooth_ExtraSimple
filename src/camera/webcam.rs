@@ -58,7 +58,7 @@ impl Webcam {
             }
         };
 
-        let mut last_error = String::from("it offers no picture format this app can use");
+        let mut last_error = String::from("no ofrece ningún formato de imagen compatible");
         for candidate in candidates {
             if let Some(format) = candidate {
                 let exact = RequestedFormat::new::<RgbFormat>(RequestedFormatType::Exact(format));
