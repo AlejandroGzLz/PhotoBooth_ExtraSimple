@@ -265,10 +265,11 @@ impl Layout {
         self.rows.len() as u32
     }
 
-    /// Width / height of the photo spots, for cropping the live preview.
-    pub fn slot_aspect(&self) -> f32 {
+    /// Width and height of the first photo spot: the shape the live preview
+    /// and the photos on screen are cropped to.
+    pub fn photo_shape(&self) -> (u32, u32) {
         let slot = self.rows[0][0];
-        slot.width as f32 / slot.height as f32
+        (slot.width, slot.height)
     }
 }
 
@@ -390,7 +391,7 @@ mod tests {
     fn builtin_layout_takes_three_square_photos() {
         let layout = Layout::builtin();
         assert_eq!(layout.shots(), 3);
-        assert!((layout.slot_aspect() - 431.0 / 430.0).abs() < 1e-4);
+        assert_eq!(layout.photo_shape(), (431, 430));
     }
 
     #[test]
