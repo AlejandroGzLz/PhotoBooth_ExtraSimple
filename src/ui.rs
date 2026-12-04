@@ -21,7 +21,7 @@ use crate::print::compose::{compose_print, cover_crop};
 use crate::print::layout::Layout;
 use crate::print::printer::send_to_printer;
 use crate::session::{Action, Booth, Phase};
-use crate::storage::{self, PHOTO_QUALITY, PRINT_QUALITY};
+use crate::storage::{self, PHOTO_QUALITY};
 
 /// Keys that work like the big button. USB arcade buttons usually send Space
 /// or Enter; presentation clickers send PageDown, PageUp or the arrows.
@@ -40,6 +40,19 @@ pub const AUTO_RETRY: Duration = Duration::from_secs(5);
 /// A running camera that sends nothing new for this long counts as failed:
 /// some drivers wait forever when the camera is unplugged.
 pub const STALL_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// A camera still starting after this long counts as failed: some drivers
+/// never answer. Longer on macOS, where the first start waits for the owner
+/// to allow camera access.
+pub const START_TIMEOUT: Duration = if cfg!(target_os = "macos") {
+    Duration::from_secs(75)
+} else {
+    Duration::from_secs(20)
+};
+
+/// How long a restart waits for the old camera to let go of the device. A
+/// camera stuck in its driver is left behind instead of freezing the screen.
+const CAMERA_RELEASE_WAIT: Duration = Duration::from_secs(1);
 
 /// How long messages stay at the bottom of the screen.
 const INFO_TOAST: Duration = Duration::from_secs(3);
@@ -84,14 +97,31 @@ pub fn crop_uv(
     Rect::from_min_max(pos2(left, top), pos2(right, bottom))
 }
 
-/// The camera's state as the screen treats it: a running camera that sent
-/// nothing new for `STALL_TIMEOUT` counts as failed.
+/// The camera's state as the screen treats it, after `quiet_for` without
+/// news from it: a running camera that sent nothing new for
+/// [`STALL_TIMEOUT`], or one still starting after [`START_TIMEOUT`], counts
+/// as failed.
 pub fn effective_status(status: CameraStatus, quiet_for: Duration) -> CameraStatus {
     match status {
         CameraStatus::Running { .. } if quiet_for >= STALL_TIMEOUT => CameraStatus::Failed {
             reason: "The camera stopped sending pictures.".into(),
         },
+        CameraStatus::Starting if quiet_for >= START_TIMEOUT => CameraStatus::Failed {
+            reason: "The camera did not start.".into(),
+        },
         status => status,
+    }
+}
+
+/// Where in its list of picture formats a failed camera starts next time:
+/// one further down when its stream `opened` but never `had_picture` (the
+/// format is the likely problem), the same place otherwise (another format
+/// does not help a missing, busy or unplugged camera).
+pub fn format_skip_after_failure(skip: usize, opened: bool, had_picture: bool) -> usize {
+    if opened && !had_picture {
+        skip + 1
+    } else {
+        skip
     }
 }
 
@@ -219,6 +249,8 @@ pub struct PhotoboothApp {
     output_dir: PathBuf,
     choice: CameraChoice,
     camera: Option<CameraHandle>,
+    /// How far down its list of picture formats the webcam starts.
+    format_skip: usize,
     camera_started_at: Instant,
     last_camera_activity: Instant,
     seen_running: bool,
@@ -268,6 +300,7 @@ impl PhotoboothApp {
             output_dir,
             choice,
             camera: None,
+            format_skip: 0,
             camera_started_at: now,
             last_camera_activity: now,
             seen_running: false,
@@ -293,7 +326,8 @@ impl PhotoboothApp {
     fn start_camera(&mut self, ctx: &egui::Context) {
         log::info!("Starting the camera: {:?}", self.choice);
         let repaint = ctx.clone();
-        self.camera = Some(CameraHandle::start(opener_for(&self.choice), move || {
+        let opener = opener_for(&self.choice, self.format_skip);
+        self.camera = Some(CameraHandle::start(opener, move || {
             repaint.request_repaint()
         }));
         let now = Instant::now();
@@ -304,20 +338,30 @@ impl PhotoboothApp {
         self.preview = None;
     }
 
-    /// Stops the camera and starts it again with `self.choice`. Waits for
-    /// the old one to let go of the device only when that is quick: a camera
-    /// stuck in its driver is left behind.
-    fn restart_camera(&mut self, ctx: &egui::Context, status: &CameraStatus) {
-        self.previous_failure = match status {
-            CameraStatus::Failed { reason } => Some(reason.clone()),
-            _ => None,
-        };
-        if let Some(old) = self.camera.take() {
-            let finished = matches!(old.status(), CameraStatus::Failed { .. });
-            if finished || matches!(status, CameraStatus::Running { .. }) {
-                old.stop_and_wait();
-            }
+    /// Stops the camera, giving it [`CAMERA_RELEASE_WAIT`] to let go of the
+    /// device so that it can be opened again.
+    fn stop_camera(&mut self) {
+        if let Some(old) = self.camera.take()
+            && !old.stop(CAMERA_RELEASE_WAIT)
+        {
+            log::warn!("The camera did not stop in time; starting it again anyway");
         }
+    }
+
+    /// Stops the camera and starts it again with `self.choice`. After a
+    /// failure, the screen keeps showing it until the camera runs again.
+    fn restart_camera(&mut self, ctx: &egui::Context, status: &CameraStatus) {
+        if let CameraStatus::Failed { reason } = status {
+            self.format_skip = format_skip_after_failure(
+                self.format_skip,
+                self.seen_running,
+                self.preview_seq.is_some(),
+            );
+            self.previous_failure = Some(reason.clone());
+        } else {
+            self.previous_failure = None;
+        }
+        self.stop_camera();
         self.start_camera(ctx);
     }
 
@@ -376,7 +420,7 @@ impl PhotoboothApp {
         });
     }
 
-    fn switch_to_next_camera(&mut self, ctx: &egui::Context, status: &CameraStatus, now: Instant) {
+    fn switch_to_next_camera(&mut self, ctx: &egui::Context, now: Instant) {
         let CameraChoice::Webcam {
             index,
             width,
@@ -409,8 +453,10 @@ impl PhotoboothApp {
             width,
             height,
         };
-        self.restart_camera(ctx, status);
+        self.format_skip = 0;
         self.previous_failure = None;
+        self.stop_camera();
+        self.start_camera(ctx);
         self.show_toast(text, false, LONG_TOAST, now);
     }
 
@@ -496,12 +542,7 @@ impl PhotoboothApp {
                 let photos: Vec<RgbImage> =
                     shots.iter().map(|shot| RgbImage::clone(shot)).collect();
                 let print = compose_print(&layout, &photos);
-                let saved = storage::save_jpeg(
-                    &prints_dir,
-                    &format!("{base}_print"),
-                    &print,
-                    PRINT_QUALITY,
-                );
+                let saved = storage::save_print(&prints_dir, &format!("{base}_print"), &print);
                 let file_name = saved
                     .as_ref()
                     .ok()
@@ -782,7 +823,7 @@ impl eframe::App for PhotoboothApp {
         }
         let failed = matches!(status, CameraStatus::Failed { .. });
         if input.next_camera {
-            self.switch_to_next_camera(&ctx, &status, now);
+            self.switch_to_next_camera(&ctx, now);
         } else if (input.retry && !matches!(status, CameraStatus::Starting))
             || (input.trigger && failed)
         {
@@ -1051,9 +1092,39 @@ mod tests {
             }
         );
         assert_eq!(
-            effective_status(CameraStatus::Starting, Duration::from_secs(60)),
+            effective_status(
+                CameraStatus::Starting,
+                STALL_TIMEOUT + Duration::from_secs(1)
+            ),
             CameraStatus::Starting
         );
+    }
+
+    #[test]
+    fn a_camera_that_never_starts_counts_as_failed() {
+        assert_eq!(
+            effective_status(
+                CameraStatus::Starting,
+                START_TIMEOUT - Duration::from_secs(1)
+            ),
+            CameraStatus::Starting
+        );
+        assert_eq!(
+            effective_status(CameraStatus::Starting, START_TIMEOUT),
+            CameraStatus::Failed {
+                reason: "The camera did not start.".into()
+            }
+        );
+    }
+
+    #[test]
+    fn the_next_format_is_tried_only_when_a_stream_never_showed_a_picture() {
+        // Opened, but no picture ever came: the format is the likely problem.
+        assert_eq!(format_skip_after_failure(0, true, false), 1);
+        // Pictures came, then it failed (unplugged): keep the format.
+        assert_eq!(format_skip_after_failure(1, true, true), 1);
+        // It could not open (missing or busy): keep the format.
+        assert_eq!(format_skip_after_failure(1, false, false), 1);
     }
 
     #[test]

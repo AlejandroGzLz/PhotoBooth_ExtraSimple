@@ -40,7 +40,7 @@ tests with `--locked` on Ubuntu, Windows and macOS.
 - `storage.rs`: JPEG saving with `create_new` (never overwrites), write check.
 - `camera/`: `CameraHandle` runs a `FrameSource` on its own thread and keeps
   the newest frame; `webcam.rs` (nokhwa), `test_pattern.rs`, `format.rs`
-  (choosing the camera mode).
+  (ranking the camera modes).
 - `print/`: `layout.rs` (templates, photo spot detection, built-in
   template), `compose.rs` (cropping and placing photos), `printer.rs`
   (running `print_command`).
@@ -88,8 +88,16 @@ build. Without `--test-pattern` there is no camera in the container, so the
 - eframe 0.38: `App` has `fn ui(&mut self, ui: &mut egui::Ui, frame)`, not
   `update`; `run_native` takes an `AppCreator` returning `Result`.
 - nokhwa 0.10: `RequestedFormatType::Closest` fails whenever the exact
-  resolution is missing. `camera/format.rs` picks a mode from
-  `compatible_camera_formats()` and requests it with `Exact`.
+  resolution is missing. `camera/format.rs` ranks the modes from
+  `compatible_camera_formats()` and `webcam.rs` requests them with `Exact`,
+  one after another.
+- nokhwa 0.10 on macOS hands the frame format to AVFoundation as the output
+  pixel format, so only YUYV works there (MJPEG asks for compressed output,
+  NV12 for a 10-bit one). `format.rs` uses only YUYV on macOS. Not yet
+  checked on a real Mac.
+- Never join the camera thread without a deadline on the UI thread: some
+  drivers block forever when the camera is unplugged. Use
+  `CameraHandle::stop(wait)`.
 - Building on Linux needs libclang (`libclang-dev`): nokhwa's V4L2 bindings
   use bindgen.
 - Running under Xvfb needs `libxkbcommon-x11-0`.

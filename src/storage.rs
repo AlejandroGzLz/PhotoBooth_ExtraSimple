@@ -7,12 +7,15 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, bail};
 use chrono::NaiveDateTime;
 use image::RgbImage;
-use image::codecs::jpeg::JpegEncoder;
+use image::codecs::jpeg::{JpegEncoder, PixelDensity};
 
 /// JPEG quality of each photo.
 pub const PHOTO_QUALITY: u8 = 90;
 /// JPEG quality of the print: it goes to paper, so keep more detail.
 pub const PRINT_QUALITY: u8 = 95;
+/// Prints are marked with the resolution templates are designed at, so a
+/// 1200 x 1800 print comes out at 4x6 inches.
+pub const PRINT_DPI: u16 = 300;
 
 /// Most files with the same name we try before giving up.
 const MAX_ATTEMPTS: u32 = 1000;
@@ -34,6 +37,28 @@ pub fn file_name(base: &str, attempt: u32) -> String {
 
 /// Saves `image` in `dir` as a new file named after `base`, and returns its path.
 pub fn save_jpeg(dir: &Path, base: &str, image: &RgbImage, quality: u8) -> anyhow::Result<PathBuf> {
+    save(dir, base, image, quality, None)
+}
+
+/// Saves a print like [`save_jpeg`], at [`PRINT_QUALITY`] and marked
+/// [`PRINT_DPI`].
+pub fn save_print(dir: &Path, base: &str, image: &RgbImage) -> anyhow::Result<PathBuf> {
+    save(
+        dir,
+        base,
+        image,
+        PRINT_QUALITY,
+        Some(PixelDensity::dpi(PRINT_DPI)),
+    )
+}
+
+fn save(
+    dir: &Path,
+    base: &str,
+    image: &RgbImage,
+    quality: u8,
+    density: Option<PixelDensity>,
+) -> anyhow::Result<PathBuf> {
     fs::create_dir_all(dir)
         .with_context(|| format!("could not create the folder {}", dir.display()))?;
     for attempt in 1..=MAX_ATTEMPTS {
@@ -45,7 +70,7 @@ pub fn save_jpeg(dir: &Path, base: &str, image: &RgbImage, quality: u8) -> anyho
                 return Err(e).with_context(|| format!("could not create {}", path.display()));
             }
         };
-        let written = write_jpeg(file, image, quality);
+        let written = write_jpeg(file, image, quality, density);
         if let Err(e) = written {
             let _ = fs::remove_file(&path);
             return Err(e).with_context(|| format!("could not write {}", path.display()));
@@ -55,9 +80,18 @@ pub fn save_jpeg(dir: &Path, base: &str, image: &RgbImage, quality: u8) -> anyho
     bail!("too many files named {base} in {}", dir.display())
 }
 
-fn write_jpeg(file: fs::File, image: &RgbImage, quality: u8) -> anyhow::Result<()> {
+fn write_jpeg(
+    file: fs::File,
+    image: &RgbImage,
+    quality: u8,
+    density: Option<PixelDensity>,
+) -> anyhow::Result<()> {
     let mut writer = BufWriter::new(file);
-    image.write_with_encoder(JpegEncoder::new_with_quality(&mut writer, quality))?;
+    let mut encoder = JpegEncoder::new_with_quality(&mut writer, quality);
+    if let Some(density) = density {
+        encoder.set_pixel_density(density);
+    }
+    image.write_with_encoder(encoder)?;
     writer.flush()?;
     writer
         .into_inner()
@@ -150,5 +184,15 @@ mod tests {
         let blocker = dir.path().join("photos");
         std::fs::write(&blocker, "not a folder").unwrap();
         assert!(format!("{:#}", check_writable(&blocker).unwrap_err()).contains("photos"));
+    }
+
+    #[test]
+    fn prints_are_marked_300_dpi() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = save_print(dir.path(), "p", &RgbImage::new(12, 18)).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        assert_eq!(&bytes[6..11], b"JFIF\0");
+        assert_eq!(bytes[13], 1, "density unit must be dots per inch");
+        assert_eq!(&bytes[14..18], &[0x01, 0x2C, 0x01, 0x2C], "300 x 300 dpi");
     }
 }

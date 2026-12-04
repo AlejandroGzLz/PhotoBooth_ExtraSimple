@@ -8,7 +8,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use image::RgbImage;
 
@@ -45,15 +45,16 @@ pub enum CameraChoice {
     TestPattern { width: u32, height: u32 },
 }
 
-/// The opener for `choice`, ready for [`CameraHandle::start`].
-pub fn opener_for(choice: &CameraChoice) -> SourceOpener {
+/// The opener for `choice`, ready for [`CameraHandle::start`]. A webcam
+/// starts `format_skip` places down its list of picture formats.
+pub fn opener_for(choice: &CameraChoice, format_skip: usize) -> SourceOpener {
     match *choice {
         CameraChoice::Webcam {
             index,
             width,
             height,
         } => Box::new(move || {
-            let webcam = webcam::Webcam::open(index, width, height)?;
+            let webcam = webcam::Webcam::open(index, width, height, format_skip)?;
             Ok(Box::new(webcam) as Box<dyn FrameSource>)
         }),
         CameraChoice::TestPattern { width, height } => Box::new(move || {
@@ -137,12 +138,24 @@ impl CameraHandle {
         lock(&self.shared).latest.clone()
     }
 
-    /// Stops the thread and waits until it has released the camera.
-    pub fn stop_and_wait(mut self) {
+    /// Stops the thread and waits up to `wait` for it to let go of the
+    /// camera. Returns whether it did: a thread stuck in its driver (some
+    /// never return when the camera is unplugged) is left behind rather than
+    /// freezing the screen.
+    pub fn stop(mut self, wait: Duration) -> bool {
         self.stop.store(true, Ordering::SeqCst);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+        let Some(thread) = self.thread.take() else {
+            return true;
+        };
+        let deadline = Instant::now() + wait;
+        while !thread.is_finished() {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(10));
         }
+        let _ = thread.join();
+        true
     }
 }
 
@@ -304,7 +317,43 @@ mod tests {
         let a = cam.latest_frame().unwrap().seq;
         assert!(wait_until(|| cam.latest_frame().unwrap().seq > a));
         assert!(notified.load(Ordering::SeqCst) >= 3);
-        cam.stop_and_wait();
+        assert!(cam.stop(Duration::from_secs(5)));
+    }
+
+    /// A driver that never returns a frame, like some do when the camera is unplugged.
+    struct StuckSource;
+
+    impl FrameSource for StuckSource {
+        fn description(&self) -> String {
+            "stuck".into()
+        }
+
+        fn next_frame(&mut self) -> Result<RgbImage, String> {
+            std::thread::sleep(Duration::from_secs(30));
+            Err("never".into())
+        }
+    }
+
+    #[test]
+    fn stopping_gives_up_on_a_stuck_driver() {
+        let cam = CameraHandle::start(
+            Box::new(|| Ok(Box::new(StuckSource) as Box<dyn FrameSource>)),
+            || {},
+        );
+        assert!(wait_until(|| matches!(
+            cam.status(),
+            CameraStatus::Running { .. }
+        )));
+        let started = Instant::now();
+        assert!(!cam.stop(Duration::from_millis(200)));
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn stopping_a_working_camera_releases_it() {
+        let cam = CameraHandle::start(fake(None), || {});
+        assert!(wait_until(|| cam.latest_frame().is_some()));
+        assert!(cam.stop(Duration::from_secs(5)));
     }
 
     #[test]

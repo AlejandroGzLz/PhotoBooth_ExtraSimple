@@ -6,9 +6,9 @@ use std::fmt::Display;
 use image::RgbImage;
 use nokhwa::Camera;
 use nokhwa::pixel_format::RgbFormat;
-use nokhwa::utils::{ApiBackend, CameraIndex, RequestedFormat, RequestedFormatType};
+use nokhwa::utils::{ApiBackend, CameraFormat, CameraIndex, RequestedFormat, RequestedFormatType};
 
-use super::format::choose_format;
+use super::format::{is_usable, rank_formats};
 use super::{CameraEntry, FrameSource};
 
 pub struct Webcam {
@@ -17,8 +17,10 @@ pub struct Webcam {
 }
 
 impl Webcam {
-    /// Opens camera `index` with the best format for about `width` x `height`.
-    pub fn open(index: u32, width: u32, height: u32) -> Result<Webcam, String> {
+    /// Opens camera `index` in the best picture format for about `width` x
+    /// `height`, starting `skip` places down the list of formats. When a
+    /// format will not start, the next one is tried, then the camera's own.
+    pub fn open(index: u32, width: u32, height: u32, skip: usize) -> Result<Webcam, String> {
         ensure_permission()?;
         let fail = |error: &dyn Display| {
             format!(
@@ -29,35 +31,63 @@ impl Webcam {
         let request = RequestedFormat::new::<RgbFormat>(RequestedFormatType::None);
         let mut camera = Camera::new(CameraIndex::Index(index), request).map_err(|e| fail(&e))?;
 
-        match camera.compatible_camera_formats() {
-            Ok(formats) => match choose_format(&formats, width, height) {
-                Some(best) => {
-                    let exact = RequestedFormat::new::<RgbFormat>(RequestedFormatType::Exact(best));
-                    if let Err(e) = camera.set_camera_requset(exact) {
-                        log::warn!(
-                            "Camera {index} refused {best}: {e}. Keeping {}.",
-                            camera.camera_format()
-                        );
-                    }
+        // Each candidate is a format to ask for, or `None` for "as it is".
+        // Last comes the format the camera starts in, except on macOS when
+        // nokhwa cannot use it there (see format.rs): that can end the app.
+        let original = camera.camera_format();
+        let original_usable = !cfg!(target_os = "macos") || is_usable(original.format());
+        let candidates: Vec<Option<CameraFormat>> = match camera.compatible_camera_formats() {
+            Ok(formats) => {
+                let mut ranked = rank_formats(&formats, width, height);
+                if !ranked.is_empty() {
+                    let len = ranked.len();
+                    ranked.rotate_left(skip % len);
                 }
-                None => log::warn!(
-                    "Camera {index} lists no color format. Keeping {}.",
-                    camera.camera_format()
-                ),
-            },
-            Err(e) => log::warn!(
-                "Could not list the formats of camera {index}: {e}. Keeping {}.",
-                camera.camera_format()
-            ),
-        }
+                if original_usable && !ranked.contains(&original) {
+                    ranked.push(original);
+                }
+                ranked.into_iter().map(Some).collect()
+            }
+            Err(e) => {
+                log::warn!("Could not list the formats of camera {index}: {e}");
+                if original_usable {
+                    vec![None]
+                } else {
+                    Vec::new()
+                }
+            }
+        };
 
-        camera.open_stream().map_err(|e| fail(&e))?;
-        let description = format!("{}: {}", camera.info().human_name(), camera.camera_format());
-        log::info!("Using camera {index}: {description}");
-        Ok(Webcam {
-            camera,
-            description,
-        })
+        let mut last_error = String::from("it offers no picture format this app can use");
+        for candidate in candidates {
+            if let Some(format) = candidate {
+                let exact = RequestedFormat::new::<RgbFormat>(RequestedFormatType::Exact(format));
+                if let Err(e) = camera.set_camera_requset(exact) {
+                    log::warn!("Camera {index} refused {format}: {e}");
+                    last_error = e.to_string();
+                    continue;
+                }
+            }
+            match camera.open_stream() {
+                Ok(()) => {
+                    let description =
+                        format!("{}: {}", camera.info().human_name(), camera.camera_format());
+                    log::info!("Using camera {index}: {description}");
+                    return Ok(Webcam {
+                        camera,
+                        description,
+                    });
+                }
+                Err(e) => {
+                    log::warn!(
+                        "Camera {index} could not start in {}: {e}",
+                        camera.camera_format()
+                    );
+                    last_error = e.to_string();
+                }
+            }
+        }
+        Err(fail(&last_error))
     }
 }
 

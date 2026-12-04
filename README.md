@@ -133,6 +133,9 @@ print_command = ["lp", "{file}"]
 print_command = ["mspaint", "/pt", "{file}"]
 ```
 
+Prints are saved marked 300 dpi, the resolution templates are designed at,
+so programs that honor it print a 1200 x 1800 print at exactly 4x6 inches.
+
 If the command fails, a red message says so on screen and the booth goes on.
 Many photo printers' own software can also watch a "hot folder": point it at
 `photos/prints/` and leave `print_command` empty.
@@ -213,7 +216,7 @@ src/
   ui.rs                 the screen (egui)
   camera/mod.rs         camera thread and frame sources
   camera/webcam.rs      USB webcams (nokhwa)
-  camera/format.rs      choosing the best camera mode
+  camera/format.rs      ranking the camera modes
   camera/test_pattern.rs  the --test-pattern image
   print/layout.rs       templates and photo spot detection
   print/compose.rs      filling the spots with photos
