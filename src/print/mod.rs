@@ -3,3 +3,4 @@
 pub mod compose;
 pub mod layout;
 pub mod printer;
+pub mod text;
