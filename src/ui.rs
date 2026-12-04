@@ -687,7 +687,7 @@ impl PhotoboothApp {
                 }
                 self.paint_shot_number(painter, screen, content_top, shot);
             }
-            Phase::Review { .. } => {
+            Phase::Processing { .. } => {
                 let area = Rect::from_min_max(
                     pos2(screen.left(), content_top),
                     pos2(screen.right(), band.top()),
@@ -701,14 +701,6 @@ impl PhotoboothApp {
                     }
                     None => self.paint_photo(painter, self.captured.as_ref(), area, false),
                 }
-                centered_text(
-                    painter,
-                    band.center(),
-                    "Press again for another round",
-                    0.045 * h,
-                    Color32::WHITE,
-                    0.95 * screen.width(),
-                );
             }
         }
         if let Some(toast) = self.toast.as_ref().filter(|toast| now < toast.until) {
