@@ -1,7 +1,8 @@
 # Event setup, Spanish screens and direct printing: design
 
 - **Date:** 2026-12-04
-- **Status:** approved by the owner on 2026-12-04.
+- **Status:** approved by the owner on 2026-12-04. Decision 15 (the three
+  backgrounds) was added the same day, from the mockups the owner chose.
 - **Builds on:** [the first design](2026-12-04-photobooth-design.md), the MVP
   merged in PR #1. Everything there still holds unless this document changes
   it.
@@ -251,6 +252,9 @@ Accents and ñ come from the Windows keyboard layout.
   - "Naranja" (D57C2F)
   - "Dorado" (C7A34F)
   - "Gris oscuro" (3B3B3B)
+- **Fondo:** the background of the guests' screen, also as three round
+  buttons: "Telón rojo" (the default), "Confeti" and "Fuegos artificiales"
+  (decision 15).
 - **Impresora:** a drop-down list of the printers installed in Windows, plus
   "No imprimir".
   - Next to it is **"Mantenimiento de la impresora"** (decision 11).
@@ -276,8 +280,8 @@ Accents and ñ come from the Windows keyboard layout.
 
 **What the screen remembers.** Pressing "Comenzar evento" writes the choices
 to `ultimo-evento.toml` in the folder the app starts in, next to
-`photobooth.toml`. It holds the template, both lines, the color, the printer
-and the event day. When the app opens:
+`photobooth.toml`. It holds the template, both lines, the color, the
+background, the printer and the event day. When the app opens:
 
 - **Template, color and printer** come from that file when they are still
   available. Otherwise the app uses:
@@ -286,6 +290,8 @@ and the event day. When the app opens:
   - Windows' default printer.
 
   A remembered "No imprimir" stays "No imprimir".
+- **The background** always comes from that file (all three are built in);
+  without the file it is "Telón rojo".
 - **The two lines** come from that file only when the remembered event day is
   today's event day (decision 8). A restart in the middle of a party keeps the
   names. The next event starts with empty lines, so the previous family's
@@ -678,11 +684,76 @@ call)*:
 - **Not an installer:** no Start-menu entry, and no start with Windows (still
   non-goals).
 
+### 15. The look: three backgrounds
+
+Added after the owner approved this design. The owner looked at mockups of
+the screens on three backgrounds and wants all three as options, chosen for
+each event on the event screen. The mockups are in
+[2026-12-04-backgrounds/](2026-12-04-backgrounds/). Their markup holds the
+exact sizes and colors, and their scripts hold the drawing of each
+background. They are the reference for the look; this decision says what
+they mean.
+
+**The backgrounds** fill the guests' screen behind everything else:
+
+- **Telón rojo** (the default) is a red velvet stage curtain. It is our own
+  drawing, not the artwork of the owner's previous app.
+  - The parts: a back curtain with soft folds and a spotlight in the middle,
+    two drapes tied back at the sides, and a valance with five swags along
+    the top.
+  - Gold trim: a line along the top, braid and fringe on the swags, and rope
+    tiebacks with tassels.
+  - It does not move. During "Procesando…" the drapes stand wider apart, to
+    make room for the photos and the print.
+- **Confeti:** a deep teal ground. Confetti in the event's colors (orange,
+  gold, cream, pink and pale gold) falls slowly, all the time. During
+  "Procesando…" two cannons in the bottom corners fire a burst every few
+  seconds.
+- **Fuegos artificiales:** a night sky with twinkling stars. A firework goes
+  up every one or two seconds and bursts into gold, orange, cream or pink
+  sparks. During "Procesando…" they go up two to three times as often.
+
+**The guests' screen:**
+
+- **The start:** the live camera view as a square (the photo's shape) in a
+  thin gold frame, in the middle of the stage. The prompt sits under it in
+  ivory.
+- **The countdown:** the number appears over the camera view, inside a dark
+  translucent circle. A gold ring around it empties during each second *(my
+  call: the mockup shows the ring still)*. "Foto 1 de 3" sits under the
+  frame.
+- **"Procesando…":** decision 7's arrangement, with thin gold frames around
+  the photos and a gold bar.
+- **Legibility:** text over the background has a dark shadow.
+- **One arrangement:** all three backgrounds use the curtain mockups'
+  positions, which leave room for the valance *(my call: the confetti and
+  fireworks mockups sit a little higher)*.
+
+**The event screen** keeps a plain look of its own, because it is the
+operator's form:
+
+- a dark plum ground and ivory text;
+- the fields and lists in a lighter plum with a thin bronze border;
+- the colors and the backgrounds as round buttons, each with a dot of its
+  color, the chosen one outlined in ivory;
+- "Comenzar evento" in gold;
+- the print preview and the small camera view on the right.
+
+**On both screens:**
+
+- **Type:** every text is in Crimson Pro, the font of the print.
+- **Size:** the screens are designed for 1280 × 720. They are scaled to fill
+  the monitor, keeping their proportions, so they look alike on any screen
+  *(my call)*.
+- **Motion:** the curtain is still. Confetti and fireworks move all the time
+  on the guests' screen. There is no setting to stop the motion: an operator
+  who wants a still screen chooses the curtain *(my call)*.
+
 ## Architecture
 
 | File | Change |
 |---|---|
-| `src/event.rs` (new) | Event settings and `ultimo-evento.toml`; the event day (6 a.m. rule); the trimming rule for lines; the three colors and the suggestion from a template; the long date in Spanish |
+| `src/event.rs` (new) | Event settings and `ultimo-evento.toml`; the event day (6 a.m. rule); the trimming rule for lines; the three colors and the suggestion from a template; the three backgrounds; the long date in Spanish |
 | `src/print/text.rs` (new) | The embedded font; shaping and measuring a line; fitting lines into boxes; drawing them into the print |
 | `src/print/layout.rs` | The embedded template as the built-in one; the text boxes for a template size; sampling the decoration color |
 | `src/print/compose.rs` | `compose_print` also draws the event text |
@@ -690,7 +761,7 @@ call)*:
 | `src/sound.rs` (new) | Generating the tone WAVs (pure) and playing them (Windows only) |
 | `src/storage.rs` | Day folders; the cleanup decision (pure) and the deletion |
 | `src/session.rs` | Countdown announcements; "Procesando…" replaces the review |
-| `src/ui/` (was `ui.rs`) | Split in three because `ui.rs` already has 1,200 lines: `mod.rs` (the app and switching screens), `event_screen.rs`, `booth_screen.rs` |
+| `src/ui/` (was `ui.rs`) | Split because `ui.rs` already has 1,200 lines: `mod.rs` (the app and switching screens), `event_screen.rs`, `booth_screen.rs`, and `backdrop.rs` (the three backgrounds: the curtain image and its trim, the confetti and the fireworks) |
 | `src/config.rs`, `src/main.rs`, `src/cli.rs` | New and removed settings; the template is no longer loaded at startup |
 | `assets/` | `print-template.png`, `fonts/CrimsonPro.ttf`, `fonts/OFL.txt` |
 | `.github/workflows/ci.yml` | The Windows job builds the release version and uploads `photobooth.exe` |
@@ -778,6 +849,14 @@ before:
   - the example file, uncommented, matches the defaults.
 - **Square originals:** a 1920 x 1080 frame is saved as 1080 x 1080, not
   mirrored.
+- **Backgrounds:**
+  - the curtain matches the mockup's drawing at sample points, closed and
+    open;
+  - the same seed gives the same confetti and fireworks;
+  - the amount of confetti and stars follows the screen size;
+  - bursts and fireworks come more often during "Procesando…".
+- **Layouts:** the start, countdown and "Procesando…" screens match the
+  mockups at 1280 x 720, scale on 16:9 and 4:3 screens, and stay on screen.
 
 The Windows-only code (printing, sounds, opening maintenance) is compiled and
 linted by the Windows CI job, but CI cannot print. The event screen and the
@@ -800,11 +879,13 @@ These depend on the owner's hardware and can only be verified there:
    webcam opens at its best mode, and the guest button starts a session.
 6. ñ and accented letters typed on the booth's keyboard reach the text
    fields.
+7. Confetti and fireworks move smoothly on the booth's computer, and the
+   curtain appears within a few seconds of opening the app.
 
 ## Left to the builder
 
-- The look of the event screen and of "Procesando…", within decisions 2
-  and 7.
+- Details of the look that the mockups (decision 15) leave open, such as
+  the messages and warnings they don't show.
 - The exact tones and the style of the progress bar.
 - Internal names, and how the session state machine reports its
   announcements.

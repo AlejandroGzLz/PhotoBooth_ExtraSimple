@@ -25,8 +25,8 @@
 - Names, relative to the folder the app starts in: photos `fotos`, templates `plantillas`, remembered event `ultimo-evento.toml`. Day folders are `AAAA-MM-DD` (`%Y-%m-%d`); prints go to the day folder's `impresiones`. File names stay `photobooth_AAAAMMDD_HHMMSS_N.jpg` and `…_print.jpg`.
 - Values: countdown 5 s (1–10); "Procesando…" 20 s (1–60); beep 880 Hz for 150 ms, shutter 1320 Hz for 300 ms, 5 ms fades; event day = date of (now − 6 h); back to the event screen after 2 h without a session on a new event day; a day folder is old when its date is more than 12 calendar months before the event day; colors Naranja `#D57C2F`, Dorado `#C7A34F`, Gris oscuro `#3B3B3B`; text boxes (x, y, width, height) (108, 1385, 380, 168) and (708, 1385, 380, 168) in a 1200 × 1800 template; 10 px between two lines; at most 40 characters per line; a line under 32 px gets a warning.
 - A photo or print is never overwritten. Saved photos and prints are never mirrored; only the live preview is.
-- Nothing slow runs on the UI thread: decoding a template, composing a preview or print, saving, deleting, printing and opening the maintenance tool or a folder all go through `spawn_job`.
-- A new item that only a later task uses gets `#[allow(dead_code)] // used from Task N`, and Task N removes it. An item used only by Windows code (`print/windows.rs`, `sound::play`) gets `#[cfg_attr(not(windows), allow(dead_code))]` for good. At the end, `grep -rn 'allow(dead_code)' src | grep -v 'cfg_attr(not(windows)'` prints nothing.
+- Nothing slow runs on the UI thread: decoding a template, composing a preview or print, saving, deleting, printing and opening the maintenance tool or a folder all go through `spawn_job`. One exception: the embedded template may be decoded once at startup, before the first frame.
+- A new item that only a later task uses gets `#[allow(dead_code)] // used from Task N` (N: the first task whose Consumes names it), and Task N removes it. Every task marks its own new items this way; clippy's `-D warnings` fails otherwise. An item used only by Windows code (`print/windows.rs`, `sound::play`) gets `#[cfg_attr(not(windows), allow(dead_code))]` for good; Task 9 converts Task 8's markers on such items. At the end, `grep -rn 'allow(dead_code)' src | grep -v 'cfg_attr(not(windows)'` prints nothing.
 - Before every commit: `cargo fmt --all`, `cargo clippy --all-targets --locked -- -D warnings` and `cargo test --locked` pass.
 - Windows-only code (`#[cfg(windows)]`) cannot be built for Windows in this container (`mozjpeg-sys` needs MSVC's `lib.exe`). After a task that adds or changes it (Tasks 9 and 10), push the branch and wait for the "Lint and test (windows-latest)" CI job to pass before the next task. Tests never print and never open windows.
 - Work on branch `claude/nifty-newton-jyddwg`. Every commit message ends with the two attribution lines from the session (`Co-Authored-By: ...` and `Claude-Session: ...`).
@@ -252,12 +252,13 @@ fn load_good_file() {
 - Produces:
   - `pub const MAX_LINE_CHARS: usize = 40;`, `pub const IDLE_BEFORE_NEW_DAY: Duration = Duration::from_secs(2 * 60 * 60);` (std), `pub const LAST_EVENT_FILE: &str = "ultimo-evento.toml";`
   - `pub fn event_day(now: NaiveDateTime) -> NaiveDate` — the date of `now − 6 h`.
-  - `pub fn event_lines(first: &str, second: &str) -> Vec<String>` — each trimmed and cut to `MAX_LINE_CHARS` characters; empty ones dropped; order kept.
+  - `pub fn event_lines(first: &str, second: &str) -> Vec<String>` — each trimmed, cut to `MAX_LINE_CHARS` characters and trimmed again (a cut never leaves a space at the end); empty ones dropped; order kept.
   - `#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] #[serde(rename_all = "snake_case")] pub enum TextColor { Naranja, Dorado, GrisOscuro }` with `pub const ALL: [TextColor; 3]` (that order), `pub fn rgb(self) -> [u8; 3]`, `pub fn label(self) -> &'static str` ("Naranja", "Dorado", "Gris oscuro").
   - `pub fn suggest_color(rgb: [u8; 3]) -> Option<TextColor>` — the closest color if its Euclidean RGB distance is at most 60.
+  - `#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)] #[serde(rename_all = "snake_case")] pub enum Background { #[default] RedCurtain, Confetti, Fireworks }` with `pub const ALL: [Background; 3]` (that order) and `pub fn label(self) -> &'static str` ("Telón rojo", "Confeti", "Fuegos artificiales") — the guests' screen background (spec decision 15).
   - `pub fn long_date_es(day: NaiveDate) -> String`
   - `pub fn back_to_event_screen(event_day: NaiveDate, last_activity: NaiveDateTime, now: NaiveDateTime) -> bool` — `event_day(now) != event_day` and `now − last_activity ≥ IDLE_BEFORE_NEW_DAY` (a negative difference, from a clock set back, is never enough).
-  - `#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct LastEvent { pub template: Option<String>, pub line1: String, pub line2: String, pub color: TextColor, pub printer: Option<String>, pub event_day: String }` — `template` is a file name in the templates folder (`None`: the included template); `printer` `None` means "No imprimir"; `event_day` is `%Y-%m-%d`.
+  - `#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct LastEvent { pub template: Option<String>, pub line1: String, pub line2: String, pub color: TextColor, pub background: Background, pub printer: Option<String>, pub event_day: String }` — `template` is a file name in the templates folder (`None`: the included template); `printer` `None` means "No imprimir"; `event_day` is `%Y-%m-%d`.
   - `impl LastEvent { pub fn load(path: &Path) -> Option<LastEvent>; pub fn save(&self, path: &Path) -> anyhow::Result<()>; pub fn lines_for(&self, today: NaiveDate) -> Option<(String, String)> }` — `load` gives `None` for a missing or unreadable file; `save` writes a temporary file next to it and renames it over the old one; `lines_for` gives both lines (each cut to `MAX_LINE_CHARS`) only when `event_day` is `today`.
 
 - [ ] **Step 1: Write the failing tests**
@@ -267,7 +268,8 @@ fn day(y: i32, m: u32, d: u32) -> NaiveDate { NaiveDate::from_ymd_opt(y, m, d).u
 fn at(y: i32, m: u32, d: u32, h: u32, min: u32) -> NaiveDateTime { day(y, m, d).and_hms_opt(h, min, 0).unwrap() }
 fn sample() -> LastEvent {
     LastEvent { template: Some("Boda naranja.png".into()), line1: "Valentina".into(), line2: "Mis XV años".into(),
-        color: TextColor::Naranja, printer: Some("Canon G1010 series".into()), event_day: "2026-12-04".into() }
+        color: TextColor::Naranja, background: Background::Fireworks, printer: Some("Canon G1010 series".into()),
+        event_day: "2026-12-04".into() }
 }
 
 #[test]
@@ -291,9 +293,21 @@ fn long_lines_are_cut_to_the_limit() {
 }
 
 #[test]
+fn a_cut_line_does_not_end_in_a_space() {
+    let line = format!("{} y más texto", "a".repeat(39));
+    assert_eq!(event_lines(&line, ""), ["a".repeat(39)]);
+}
+
+#[test]
 fn the_three_colors() {
     assert_eq!(TextColor::ALL.map(TextColor::rgb), [[0xD5, 0x7C, 0x2F], [0xC7, 0xA3, 0x4F], [0x3B, 0x3B, 0x3B]]);
     assert_eq!(TextColor::ALL.map(TextColor::label), ["Naranja", "Dorado", "Gris oscuro"]);
+}
+
+#[test]
+fn the_three_backgrounds() {
+    assert_eq!(Background::ALL.map(Background::label), ["Telón rojo", "Confeti", "Fuegos artificiales"]);
+    assert_eq!(Background::default(), Background::RedCurtain);
 }
 
 #[test]
@@ -361,7 +375,7 @@ fn lines_are_restored_only_on_the_same_event_day() {
 
 - [ ] **Step 2: Run `cargo test event`.** Expected: compile errors (module missing).
 - [ ] **Step 3: Implement `src/event.rs`.** Weekdays from `Weekday::num_days_from_monday()`: lunes, martes, miércoles, jueves, viernes, sábado, domingo. Months: enero … diciembre (septiembre). Mark the items with `#[allow(dead_code)] // used from Task 13/15/16` as needed.
-- [ ] **Step 4: Run `cargo test event`.** Expected: 11 passed. Then the full suite and clippy.
+- [ ] **Step 4: Run `cargo test event::`.** Expected: 12 passed. Then the full suite and clippy.
 - [ ] **Step 5: Commit** — "Add event rules: event day, lines, colors, remembering".
 
 ---

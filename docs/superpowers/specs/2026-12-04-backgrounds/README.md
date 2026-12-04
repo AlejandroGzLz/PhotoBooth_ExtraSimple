@@ -1,0 +1,28 @@
+# Mockups of the screens (chosen 2026-12-04)
+
+These are the mockups the owner chose from: three backgrounds and the
+screens drawn on them. Decision 15 of the
+[event setup design](../2026-12-04-event-setup-design.md) says what they
+mean for the app.
+
+They are design canvas files. Their markup gives the sizes (in a 1280 × 720
+screen) and the colors; their scripts (`class Component`) draw the
+backgrounds. They render in the owner's design canvas artifact
+(<https://claude.ai/artifact/BMQYqYmupGC2DYRtjCTnBs>). Opened straight in a
+browser they lack the canvas runtime (`support.js`), but the text is the
+reference.
+
+| File | What it shows |
+|---|---|
+| `Telon-Inicio.dc.html` | The start screen on the curtain |
+| `Telon-Cuenta.dc.html` | The countdown on the curtain |
+| `Telon-Procesando.dc.html` | "Procesando…" on the open curtain |
+| `Confeti-Inicio.dc.html`, `Confeti-Procesando.dc.html` | The start and "Procesando…" on confetti |
+| `Fuegos-Inicio.dc.html`, `Fuegos-Procesando.dc.html` | The start and "Procesando…" on fireworks |
+| `Evento.dc.html` | The event screen |
+| `FondoTelon.dc.html` | The curtain. `draw()` computes the fabric pixel by pixel and `trim()` draws the gold trim; `abierto` 0 is closed, 1 open |
+| `FondoConfeti.dc.html` | The confetti: `piece()`, `step()`, `paint()`; `festejo` turns on the bursts |
+| `FondoFuegos.dc.html` | The fireworks: `launch()`, `explode()`, `step()`, `paint()`; `festejo` launches more often |
+| `Camara.dc.html`, `Impresion.dc.html` | Stand-ins for the camera view and the print |
+
+The app uses the curtain screens' positions for all three backgrounds.

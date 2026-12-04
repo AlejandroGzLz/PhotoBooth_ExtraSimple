@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Vista de la cámara</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="position: absolute; inset: 0; overflow: hidden; background: #CFC4B8">
+<svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Invitados frente a la cámara" style="position: absolute; inset: 0; width: 100%; height: 100%; display: block">
+<defs>
+<linearGradient id="camara-pared" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" style="stop-color: #DDD3C7"></stop>
+<stop offset="1" style="stop-color: #B5A796"></stop>
+</linearGradient>
+<radialGradient id="camara-luz" cx="0.5" cy="0.32" r="0.62">
+<stop offset="0" style="stop-color: #FFF7EA; stop-opacity: 0.6"></stop>
+<stop offset="1" style="stop-color: #FFF7EA; stop-opacity: 0"></stop>
+</radialGradient>
+</defs>
+<rect width="100" height="100" style="fill: url(#camara-pared)"></rect>
+<rect width="100" height="100" style="fill: url(#camara-luz)"></rect>
+<g transform="{{ grupo }}">
+<g transform="{{ izquierda }}">
+<path d="M12 100 C12 82 18 71 30 69 C42 71 48 82 48 100 Z" style="fill: #2F5D62"></path>
+<rect x="27" y="58" width="6" height="12" rx="2.5" style="fill: #A8714F"></rect>
+<circle cx="30" cy="51" r="9.5" style="fill: #C68E6B"></circle>
+<path d="M20.6 50 C20.4 41 26 37.5 31 37.6 C37 37.8 40.4 42.5 39.6 49 C37 45 32 43.6 27 44.5 C24 45 22 47 20.6 50 Z" style="fill: #2A1B15"></path>
+<circle cx="26.8" cy="52" r="0.9" style="fill: #2A1B15"></circle>
+<circle cx="33.2" cy="52" r="0.9" style="fill: #2A1B15"></circle>
+<path d="M27 55.6 Q30 58.4 33 55.6" style="fill: none; stroke: #6B3A2A; stroke-width: 0.9; stroke-linecap: round"></path>
+</g>
+<g transform="{{ derecha }}">
+<path d="M56 100 C56 83 62 73 74 71 C86 73 92 83 92 100 Z" style="fill: #D9A441"></path>
+<rect x="71" y="60" width="6" height="12" rx="2.5" style="fill: #6E4429"></rect>
+<circle cx="74" cy="52" r="9.5" style="fill: #8D5A3B"></circle>
+<path d="M64.6 50 C63.6 41 69 37 74.5 37 C80 37 85 41 83.6 50 C82 45.5 78 43.6 74 43.8 C70 44 66.4 46 64.6 50 Z" style="fill: #1F1410"></path>
+<circle cx="67" cy="41.5" r="2.6" style="fill: #1F1410"></circle>
+<circle cx="71" cy="38.8" r="2.8" style="fill: #1F1410"></circle>
+<circle cx="76.2" cy="38.6" r="2.8" style="fill: #1F1410"></circle>
+<circle cx="80.8" cy="41" r="2.6" style="fill: #1F1410"></circle>
+<circle cx="70.6" cy="52.5" r="3.2" style="fill: rgba(255, 255, 255, 0.18); stroke: #1C1C1C; stroke-width: 1.1"></circle>
+<circle cx="77.4" cy="52.5" r="3.2" style="fill: rgba(255, 255, 255, 0.18); stroke: #1C1C1C; stroke-width: 1.1"></circle>
+<path d="M73.8 52.4 L74.2 52.4" style="stroke: #1C1C1C; stroke-width: 1.1"></path>
+<circle cx="70.6" cy="52.5" r="0.8" style="fill: #1C1C1C"></circle>
+<circle cx="77.4" cy="52.5" r="0.8" style="fill: #1C1C1C"></circle>
+<path d="M71 56.8 Q74 59.4 77 56.8" style="fill: none; stroke: #3E2416; stroke-width: 0.9; stroke-linecap: round"></path>
+</g>
+<g transform="{{ centro }}">
+<path d="M41 46 C40 34 46 28 52 28 C58 28 64 34 63 46 L64 64 C60 62 57 60 56 57 L48 57 C47 60 44 62 40 64 Z" style="fill: #4A2C1E"></path>
+<path d="M34 100 C34 80 41 69 52 67 C63 69 70 80 70 100 Z" style="fill: #B3475A"></path>
+<rect x="49" y="55" width="6" height="13" rx="2.5" style="fill: #C99377"></rect>
+<circle cx="52" cy="46" r="10" style="fill: #E2B49A"></circle>
+<path d="M42 45 C42 37 47 33.5 52.5 33.5 C58 33.5 62.5 37.5 62 45 C59 40 54 38.6 48 40 C45 41 43.4 43 42 45 Z" style="fill: #4A2C1E"></path>
+<path d="M45 34.5 L47 30.5 L49 33.5 L52 28.8 L55 33.5 L57 30.5 L59 34.5 Z" style="fill: #C7A34F"></path>
+<circle cx="48.6" cy="47" r="0.9" style="fill: #3A2418"></circle>
+<circle cx="55.4" cy="47" r="0.9" style="fill: #3A2418"></circle>
+<path d="M49 50.6 Q52 53.4 55 50.6" style="fill: none; stroke: #8A4A3A; stroke-width: 0.9; stroke-linecap: round"></path>
+</g>
+</g>
+</svg>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"pose":{"editor":"int","min":1,"max":3,"default":1},"$preview":{"width":720,"height":720}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const poses = {
+      1: ['', '', '', ''],
+      2: ['', 'rotate(7 30 80) translate(2 0)', 'translate(0 1)', 'rotate(-7 74 82) translate(-2 0)'],
+      3: ['translate(50 58) scale(1.12) translate(-50 -58)', 'translate(-1 1)', '', 'translate(1 1)'],
+    };
+    const pose = Math.round(Number(this.props.pose ?? 1)) || 1;
+    const [grupo, izquierda, centro, derecha] = poses[pose] || poses[1];
+    return { grupo, izquierda, centro, derecha };
+  }
+}
+</script>
+</body>
+</html>
