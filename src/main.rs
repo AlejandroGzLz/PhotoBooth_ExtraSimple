@@ -4,6 +4,7 @@ mod config;
 mod event;
 mod print;
 mod session;
+mod sound;
 mod storage;
 mod ui;
 
