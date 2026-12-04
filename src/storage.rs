@@ -5,7 +5,7 @@ use std::io::{BufWriter, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
-use chrono::NaiveDateTime;
+use chrono::{Months, NaiveDate, NaiveDateTime};
 use image::RgbImage;
 use image::codecs::jpeg::{JpegEncoder, PixelDensity};
 
@@ -20,6 +20,12 @@ pub const PRINT_DPI: u16 = 300;
 /// Most files with the same name we try before giving up.
 const MAX_ATTEMPTS: u32 = 1000;
 const PROBE_FILE: &str = ".photobooth-write-test";
+/// Folder inside a day folder that holds that day's prints.
+pub const PRINTS_DIR: &str = "impresiones";
+/// Day folders are named like this (`AAAA-MM-DD`).
+const DAY_FORMAT: &str = "%Y-%m-%d";
+/// Day folders older than this many months are deleted.
+const KEEP_MONTHS: u32 = 12;
 
 /// `photobooth_YYYYMMDD_HHMMSS` for a session that started at `taken_at`.
 pub fn base_name(taken_at: NaiveDateTime) -> String {
@@ -60,24 +66,27 @@ fn save(
     density: Option<PixelDensity>,
 ) -> anyhow::Result<PathBuf> {
     fs::create_dir_all(dir)
-        .with_context(|| format!("could not create the folder {}", dir.display()))?;
+        .with_context(|| format!("no se pudo crear la carpeta {}", dir.display()))?;
     for attempt in 1..=MAX_ATTEMPTS {
         let path = dir.join(file_name(base, attempt));
         let file = match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(file) => file,
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
             Err(e) => {
-                return Err(e).with_context(|| format!("could not create {}", path.display()));
+                return Err(e).with_context(|| format!("no se pudo crear {}", path.display()));
             }
         };
         let written = write_jpeg(file, image, quality, density);
         if let Err(e) = written {
             let _ = fs::remove_file(&path);
-            return Err(e).with_context(|| format!("could not write {}", path.display()));
+            return Err(e).with_context(|| format!("no se pudo escribir {}", path.display()));
         }
         return Ok(path);
     }
-    bail!("too many files named {base} in {}", dir.display())
+    bail!(
+        "hay demasiados archivos llamados {base} en {}",
+        dir.display()
+    )
 }
 
 fn write_jpeg(
@@ -106,13 +115,140 @@ pub fn check_writable(dir: &Path) -> anyhow::Result<()> {
     fs::create_dir_all(dir)
         .and_then(|()| fs::write(&probe, b"ok"))
         .and_then(|()| fs::remove_file(&probe))
-        .with_context(|| format!("cannot save files in {}", dir.display()))
+        .with_context(|| format!("no se pueden guardar archivos en {}", dir.display()))
+}
+
+/// The folder of one event day: `output_dir/AAAA-MM-DD`.
+#[allow(dead_code)] // used from Task 13
+pub fn day_dir(output_dir: &Path, day: NaiveDate) -> PathBuf {
+    output_dir.join(day.format(DAY_FORMAT).to_string())
+}
+
+/// Where the prints of one event day go: `output_dir/AAAA-MM-DD/impresiones`.
+#[allow(dead_code)] // used from Task 13
+pub fn prints_dir(output_dir: &Path, day: NaiveDate) -> PathBuf {
+    day_dir(output_dir, day).join(PRINTS_DIR)
+}
+
+/// What the yearly cleanup should do with the folders it found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CleanupPlan {
+    /// Delete these day folders (sorted; may be empty).
+    Delete(Vec<String>),
+    /// A folder is dated after today, so the computer's date is suspect.
+    FutureFolder,
+    /// Every folder is old, so the computer's date is suspect.
+    AllOld,
+}
+
+/// Decides which of `names` are day folders to delete. A name counts only if
+/// it is a real date written as `AAAA-MM-DD`. Today's folder never counts.
+pub fn plan_cleanup(names: &[String], today: NaiveDate) -> CleanupPlan {
+    let Some(cutoff) = today.checked_sub_months(Months::new(KEEP_MONTHS)) else {
+        return CleanupPlan::Delete(Vec::new());
+    };
+    let mut old = Vec::new();
+    let mut recent = false;
+    for name in names {
+        let Ok(date) = NaiveDate::parse_from_str(name, DAY_FORMAT) else {
+            continue;
+        };
+        if date.format(DAY_FORMAT).to_string() != *name {
+            continue;
+        }
+        if date > today {
+            return CleanupPlan::FutureFolder;
+        }
+        if date < cutoff {
+            old.push(name.clone());
+        } else if date != today {
+            recent = true;
+        }
+    }
+    if !old.is_empty() && !recent {
+        return CleanupPlan::AllOld;
+    }
+    old.sort();
+    CleanupPlan::Delete(old)
+}
+
+/// The result of [`clean_old_days`].
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CleanupReport {
+    /// Names of the day folders that were deleted.
+    pub deleted: Vec<String>,
+    /// A sentence for the operator, if there is something to tell.
+    pub message: Option<String>,
+}
+
+/// Deletes the day folders in `output_dir` that are more than 12 months old,
+/// unless the computer's date looks wrong. Only real folders directly inside
+/// `output_dir` are looked at. One folder failing does not stop the rest.
+#[allow(dead_code)] // used from Task 16
+pub fn clean_old_days(output_dir: &Path, today: NaiveDate) -> CleanupReport {
+    let entries = match fs::read_dir(output_dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return CleanupReport::default(),
+        Err(e) => {
+            log::warn!(
+                "could not look for old photos in {}: {e}",
+                output_dir.display()
+            );
+            return CleanupReport::default();
+        }
+    };
+    let names: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    let old = match plan_cleanup(&names, today) {
+        CleanupPlan::FutureFolder => {
+            return CleanupReport {
+                deleted: Vec::new(),
+                message: Some(
+                    "No se borraron fotos antiguas: hay carpetas con fecha posterior a hoy. \
+                     Revisa la fecha de la computadora."
+                        .to_string(),
+                ),
+            };
+        }
+        CleanupPlan::AllOld => {
+            return CleanupReport {
+                deleted: Vec::new(),
+                message: Some(
+                    "No se borraron fotos antiguas porque todas tienen más de un año. \
+                     Revisa la fecha de la computadora."
+                        .to_string(),
+                ),
+            };
+        }
+        CleanupPlan::Delete(old) => old,
+    };
+    let mut deleted = Vec::new();
+    let mut sentences = Vec::new();
+    let mut failures = Vec::new();
+    for name in old {
+        match fs::remove_dir_all(output_dir.join(&name)) {
+            Ok(()) => deleted.push(name),
+            Err(e) => failures.push(format!("No se pudo borrar {name}: {e}.")),
+        }
+    }
+    match deleted.len() {
+        0 => {}
+        1 => sentences.push("Se borró 1 carpeta de fotos de hace más de un año.".to_string()),
+        n => sentences.push(format!(
+            "Se borraron {n} carpetas de fotos de hace más de un año."
+        )),
+    }
+    sentences.extend(failures);
+    let message = (!sentences.is_empty()).then(|| sentences.join(" "));
+    CleanupReport { deleted, message }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::NaiveDate;
     use image::{Rgb, RgbImage};
 
     fn sample() -> RgbImage {
@@ -166,7 +302,9 @@ mod tests {
         let blocker = dir.path().join("photos");
         std::fs::write(&blocker, "not a folder").unwrap();
         let err = save_jpeg(&blocker, "shot", &sample(), PHOTO_QUALITY).unwrap_err();
-        assert!(format!("{err:#}").contains("photos"), "{err:#}");
+        let message = format!("{err:#}");
+        assert!(message.contains("photos"), "{message}");
+        assert!(message.contains("no se pudo crear la carpeta"), "{message}");
     }
 
     #[test]
@@ -183,7 +321,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let blocker = dir.path().join("photos");
         std::fs::write(&blocker, "not a folder").unwrap();
-        assert!(format!("{:#}", check_writable(&blocker).unwrap_err()).contains("photos"));
+        let message = format!("{:#}", check_writable(&blocker).unwrap_err());
+        assert!(message.contains("photos"), "{message}");
+        assert!(
+            message.contains("no se pueden guardar archivos en"),
+            "{message}"
+        );
     }
 
     #[test]
@@ -194,5 +337,153 @@ mod tests {
         assert_eq!(&bytes[6..11], b"JFIF\0");
         assert_eq!(bytes[13], 1, "density unit must be dots per inch");
         assert_eq!(&bytes[14..18], &[0x01, 0x2C, 0x01, 0x2C], "300 x 300 dpi");
+    }
+
+    fn day(y: i32, m: u32, d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    }
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn day_folders() {
+        let out = Path::new("fotos");
+        assert_eq!(day_dir(out, day(2026, 12, 4)), out.join("2026-12-04"));
+        assert_eq!(
+            prints_dir(out, day(2026, 12, 4)),
+            out.join("2026-12-04").join("impresiones")
+        );
+    }
+
+    #[test]
+    fn only_real_dates_count() {
+        let list = names(&[
+            "2026-11-20",
+            "2025-01-01",
+            "fiesta",
+            "2025-13-01",
+            "2025-1-01",
+            "2025-02-30",
+            "2025-01-01-copia",
+        ]);
+        assert_eq!(
+            plan_cleanup(&list, day(2026, 12, 4)),
+            CleanupPlan::Delete(names(&["2025-01-01"]))
+        );
+    }
+
+    #[test]
+    fn exactly_twelve_months_is_kept() {
+        let list = names(&["2026-11-20", "2025-12-04", "2025-12-03"]);
+        assert_eq!(
+            plan_cleanup(&list, day(2026, 12, 4)),
+            CleanupPlan::Delete(names(&["2025-12-03"]))
+        );
+    }
+
+    #[test]
+    fn a_folder_from_the_future_blocks_everything() {
+        let list = names(&["2025-01-01", "2026-11-20", "2026-12-05"]);
+        assert_eq!(
+            plan_cleanup(&list, day(2026, 12, 4)),
+            CleanupPlan::FutureFolder
+        );
+    }
+
+    #[test]
+    fn when_everything_is_old_nothing_is_deleted() {
+        assert_eq!(
+            plan_cleanup(&names(&["2024-05-01", "2025-01-01"]), day(2026, 12, 4)),
+            CleanupPlan::AllOld
+        );
+        assert_eq!(
+            plan_cleanup(&names(&["2026-12-04", "2025-01-01"]), day(2026, 12, 4)),
+            CleanupPlan::AllOld
+        );
+    }
+
+    #[test]
+    fn todays_folder_never_counts() {
+        assert_eq!(
+            plan_cleanup(&names(&["2026-12-04"]), day(2026, 12, 4)),
+            CleanupPlan::Delete(vec![])
+        );
+        assert_eq!(
+            plan_cleanup(&[], day(2026, 12, 4)),
+            CleanupPlan::Delete(vec![])
+        );
+        let list = names(&["2026-12-04", "2026-11-20", "2025-01-01"]);
+        assert_eq!(
+            plan_cleanup(&list, day(2026, 12, 4)),
+            CleanupPlan::Delete(names(&["2025-01-01"]))
+        );
+    }
+
+    #[test]
+    fn leap_days() {
+        let list = names(&["2028-01-10", "2027-02-27", "2027-02-28"]);
+        assert_eq!(
+            plan_cleanup(&list, day(2028, 2, 29)),
+            CleanupPlan::Delete(names(&["2027-02-27"]))
+        );
+        let list = names(&["2025-02-10", "2024-02-29"]);
+        assert_eq!(
+            plan_cleanup(&list, day(2025, 3, 1)),
+            CleanupPlan::Delete(names(&["2024-02-29"]))
+        );
+    }
+
+    #[test]
+    fn clean_old_days_deletes_only_old_day_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in ["2025-01-01", "2026-11-20", "fiesta"] {
+            std::fs::create_dir(dir.path().join(folder)).unwrap();
+        }
+        std::fs::write(dir.path().join("2025-01-01").join("photobooth_1.jpg"), b"x").unwrap();
+        std::fs::write(dir.path().join("2024-01-01"), b"a file, not a folder").unwrap();
+        let report = clean_old_days(dir.path(), day(2026, 12, 4));
+        assert_eq!(report.deleted, ["2025-01-01"]);
+        assert_eq!(
+            report.message.as_deref(),
+            Some("Se borró 1 carpeta de fotos de hace más de un año.")
+        );
+        assert!(!dir.path().join("2025-01-01").exists());
+        assert!(dir.path().join("2026-11-20").is_dir() && dir.path().join("fiesta").is_dir());
+        assert!(dir.path().join("2024-01-01").is_file());
+    }
+
+    #[test]
+    fn clean_old_days_explains_a_blocked_cleanup() {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in ["2025-01-01", "2027-01-01"] {
+            std::fs::create_dir(dir.path().join(folder)).unwrap();
+        }
+        let report = clean_old_days(dir.path(), day(2026, 12, 4));
+        assert!(report.deleted.is_empty() && dir.path().join("2025-01-01").is_dir());
+        assert!(report.message.unwrap().contains("posterior a hoy"));
+    }
+
+    #[test]
+    fn several_deleted_folders_use_the_plural() {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in ["2024-01-01", "2024-06-01", "2025-01-01", "2026-11-20"] {
+            std::fs::create_dir(dir.path().join(folder)).unwrap();
+        }
+        let report = clean_old_days(dir.path(), day(2026, 12, 4));
+        assert_eq!(
+            report.message.as_deref(),
+            Some("Se borraron 3 carpetas de fotos de hace más de un año.")
+        );
+    }
+
+    #[test]
+    fn a_missing_photos_folder_needs_no_cleanup() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            clean_old_days(&dir.path().join("fotos"), day(2026, 12, 4)),
+            CleanupReport::default()
+        );
     }
 }
