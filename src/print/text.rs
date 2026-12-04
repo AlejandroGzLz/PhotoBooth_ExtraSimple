@@ -130,7 +130,6 @@ pub fn line_width(text: &str, size: f32) -> f32 {
 
 /// Removes characters the font cannot draw, trims, drops lines left empty and
 /// sizes each remaining line to the largest whole size that fits its area.
-#[allow(dead_code)] // used from Task 5
 pub fn fit_lines(lines: &[String], text_box: Slot) -> Vec<FittedLine> {
     let font = font_ref();
     let metrics = font.metrics(Size::unscaled(), LocationRef::default());
@@ -204,7 +203,6 @@ impl OutlinePen for Pen<'_> {
 
 /// Draws the lines in `color`, each centered in its area. Nothing outside the
 /// areas changes.
-#[allow(dead_code)] // used from Task 5
 pub fn draw_lines(image: &mut RgbImage, lines: &[FittedLine], color: [u8; 3]) {
     let font = font_ref();
     let metrics = font.metrics(Size::unscaled(), LocationRef::default());

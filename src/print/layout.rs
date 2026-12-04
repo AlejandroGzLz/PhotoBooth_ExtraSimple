@@ -22,12 +22,10 @@ pub struct Slot {
 
 /// The size the included template and the text boxes are designed for: 4x6
 /// inches at 300 dpi.
-#[allow(dead_code)] // used from Task 15
 pub const DESIGN_SIZE: (u32, u32) = (1200, 1800);
 
 /// Where the two lines of event text go, in a template of `DESIGN_SIZE`: one
 /// box per strip.
-#[allow(dead_code)] // used from Task 15
 pub const TEXT_BOXES: [Slot; 2] = [
     Slot {
         x: 108,
@@ -56,7 +54,6 @@ const COLOR_PATCH_RADIUS: (u32, u32) = (5, 1);
 pub const INCLUDED_TEMPLATE_PNG: &[u8] = include_bytes!("../../assets/print-template.png");
 
 /// The text boxes for a template of `width` x `height` pixels.
-#[allow(dead_code)] // used from Task 5
 pub fn text_boxes(width: u32, height: u32) -> [Slot; 2] {
     TEXT_BOXES.map(|b| Slot {
         x: b.x * width / DESIGN_SIZE.0,
@@ -294,7 +291,6 @@ impl Layout {
     }
 
     /// The two text boxes, scaled to this template's size.
-    #[allow(dead_code)] // used from Task 5
     pub fn text_boxes(&self) -> [Slot; 2] {
         text_boxes(self.template.width(), self.template.height())
     }

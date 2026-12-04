@@ -17,7 +17,7 @@ use image::imageops::{self, FilterType};
 use crate::camera::webcam::list_cameras;
 use crate::camera::{CameraChoice, CameraHandle, CameraStatus, next_camera, opener_for};
 use crate::config::{self, Config};
-use crate::print::compose::{compose_print, cover_crop};
+use crate::print::compose::{EventText, compose_print, cover_crop};
 use crate::print::layout::Layout;
 use crate::print::printer::send_to_printer;
 use crate::session::{Action, Booth, Phase};
@@ -541,7 +541,7 @@ impl PhotoboothApp {
             self.spawn_job(ctx, "print", move |report| {
                 let photos: Vec<RgbImage> =
                     shots.iter().map(|shot| RgbImage::clone(shot)).collect();
-                let print = compose_print(&layout, &photos);
+                let print = compose_print(&layout, &photos, &EventText::default());
                 let saved = storage::save_print(&prints_dir, &format!("{base}_print"), &print);
                 let file_name = saved
                     .as_ref()

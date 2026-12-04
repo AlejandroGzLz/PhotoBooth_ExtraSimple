@@ -4,6 +4,7 @@ use image::RgbImage;
 use image::imageops::{self, FilterType};
 
 use super::layout::{Layout, Slot};
+use super::text::{draw_lines, fit_lines};
 
 /// Photos reach this many pixels past each spot's edge, so no sliver of the
 /// spot color shows between photo and frame after rounding or printing.
@@ -47,9 +48,27 @@ pub fn cover_crop(
     )
 }
 
+/// The event's text for the print: its lines (already trimmed) and the color
+/// they are drawn in.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct EventText {
+    pub lines: Vec<String>,
+    pub color: [u8; 3],
+}
+
+/// The region of `photo` with the shape of a photo spot (`shape` is its width
+/// and height), cut from the middle like `compose_print` does but neither
+/// resized nor mirrored.
+#[allow(dead_code)] // used from Task 13
+pub fn crop_to_shape(photo: &RgbImage, shape: (u32, u32)) -> RgbImage {
+    let (x, y, width, height) = cover_crop(photo.width(), photo.height(), shape.0, shape.1);
+    imageops::crop_imm(photo, x, y, width, height).to_image()
+}
+
 /// The print: a copy of the template where every spot of row `i` shows
-/// `shots[i]`. Rows without a shot keep the template's spots.
-pub fn compose_print(layout: &Layout, shots: &[RgbImage]) -> RgbImage {
+/// `shots[i]`, with the event's text in both text boxes. Rows without a shot
+/// keep the template's spots.
+pub fn compose_print(layout: &Layout, shots: &[RgbImage], text: &EventText) -> RgbImage {
     let mut print = layout.template.clone();
     let (page_width, page_height) = print.dimensions();
     for (row, shot) in layout.rows.iter().zip(shots) {
@@ -61,6 +80,9 @@ pub fn compose_print(layout: &Layout, shots: &[RgbImage]) -> RgbImage {
             let photo = imageops::resize(&cropped, area.width, area.height, FilterType::CatmullRom);
             imageops::replace(&mut print, &photo, i64::from(area.x), i64::from(area.y));
         }
+    }
+    for text_box in layout.text_boxes() {
+        draw_lines(&mut print, &fit_lines(&text.lines, text_box), text.color);
     }
     print
 }
@@ -100,7 +122,7 @@ mod tests {
             .iter()
             .map(|c| RgbImage::from_pixel(640, 480, Rgb(*c)))
             .collect();
-        let print = compose_print(&layout, &shots);
+        let print = compose_print(&layout, &shots, &EventText::default());
         assert_eq!(print.dimensions(), (1200, 1800));
         for (row, color) in layout.rows.iter().zip(colors) {
             for s in row {
@@ -120,11 +142,92 @@ mod tests {
     #[test]
     fn rows_without_a_photo_keep_the_template() {
         let layout = Layout::included();
-        let print = compose_print(&layout, &[RgbImage::from_pixel(64, 64, Rgb([0, 0, 0]))]);
+        let print = compose_print(
+            &layout,
+            &[RgbImage::from_pixel(64, 64, Rgb([0, 0, 0]))],
+            &EventText::default(),
+        );
         let s = layout.rows[2][0];
         assert_eq!(
             print.get_pixel(s.x + 5, s.y + 5),
             layout.template.get_pixel(s.x + 5, s.y + 5)
         );
+    }
+
+    fn changed_pixels(a: &RgbImage, b: &RgbImage) -> Vec<(u32, u32)> {
+        a.enumerate_pixels()
+            .filter(|(x, y, p)| *p != b.get_pixel(*x, *y))
+            .map(|(x, y, _)| (x, y))
+            .collect()
+    }
+
+    fn inside((x, y): &(u32, u32), b: &Slot) -> bool {
+        *x >= b.x && *x < b.x + b.width && *y >= b.y && *y < b.y + b.height
+    }
+
+    #[test]
+    fn the_event_text_is_drawn_in_both_strips_and_only_there() {
+        let layout = Layout::included();
+        let blank = compose_print(&layout, &[], &EventText::default());
+        assert_eq!(blank, layout.template);
+        let text = EventText {
+            lines: vec!["Valentina".into(), "Mis XV Años".into()],
+            color: [0x3B, 0x3B, 0x3B],
+        };
+        let changed = changed_pixels(&compose_print(&layout, &[], &text), &blank);
+        let [left, right] = layout.text_boxes();
+        assert!(
+            changed
+                .iter()
+                .all(|p| inside(p, &left) || inside(p, &right))
+        );
+        let in_left: Vec<_> = changed
+            .iter()
+            .filter(|p| inside(p, &left))
+            .map(|(x, y)| (x + 600, *y))
+            .collect();
+        let in_right: Vec<_> = changed
+            .iter()
+            .filter(|p| inside(p, &right))
+            .copied()
+            .collect();
+        assert!(!in_left.is_empty());
+        assert_eq!(in_left, in_right);
+    }
+
+    #[test]
+    fn text_stays_inside_the_scaled_boxes_of_a_smaller_template() {
+        let template = RgbImage::from_pixel(600, 900, Rgb([255, 255, 255]));
+        let layout = Layout {
+            template: template.clone(),
+            rows: vec![vec![Slot {
+                x: 40,
+                y: 10,
+                width: 200,
+                height: 200,
+            }]],
+        };
+        let text = EventText {
+            lines: vec!["Valentina".into()],
+            color: [0, 0, 0],
+        };
+        let changed = changed_pixels(&compose_print(&layout, &[], &text), &template);
+        let boxes = layout.text_boxes();
+        assert!(!changed.is_empty());
+        assert!(changed.iter().all(|p| boxes.iter().any(|b| inside(p, b))));
+    }
+
+    #[test]
+    fn square_originals_are_cut_from_the_middle_and_not_mirrored() {
+        let mut frame = RgbImage::from_pixel(1920, 1080, Rgb([200, 0, 0]));
+        for x in 960..1920 {
+            for y in 0..1080 {
+                frame.put_pixel(x, y, Rgb([0, 0, 200]));
+            }
+        }
+        let square = crop_to_shape(&frame, (431, 431));
+        assert_eq!(square.dimensions(), (1080, 1080));
+        assert_eq!(square.get_pixel(10, 540).0, [200, 0, 0]);
+        assert_eq!(square.get_pixel(1069, 540).0, [0, 0, 200]);
     }
 }
