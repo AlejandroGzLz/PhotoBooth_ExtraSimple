@@ -115,7 +115,6 @@ pub fn line_areas(text_box: Slot, count: usize) -> Vec<Slot> {
 }
 
 /// The width of the shaped ink of `text` at `size` pixels per em.
-#[allow(dead_code)] // used from Task 15
 pub fn line_width(text: &str, size: f32) -> f32 {
     let upm = font_ref()
         .metrics(Size::unscaled(), LocationRef::default())
@@ -148,9 +147,9 @@ pub fn fit_lines(lines: &[String], text_box: Slot) -> Vec<FittedLine> {
         .zip(areas)
         .map(|(text, area)| {
             let by_height = area.height as f32 * upm / line_box;
-            let ink_width = shape(&text).ink_width();
-            let by_width = if ink_width > 0.0 {
-                area.width as f32 * upm / ink_width
+            let em_width = line_width(&text, 1.0);
+            let by_width = if em_width > 0.0 {
+                area.width as f32 / em_width
             } else {
                 f32::MAX
             };
