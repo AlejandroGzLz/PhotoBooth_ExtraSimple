@@ -12,6 +12,12 @@ use crate::print::layout::Slot;
 #[allow(dead_code)] // used from Task 12
 pub const FONT: &[u8] = include_bytes!("../../assets/fonts/CrimsonPro.ttf");
 
+/// The bottom of every line box, in font units. The font's descender is -220,
+/// but `j` reaches -231 (and `g`, `y`, `¡`, `¿`, brackets -229), so a line
+/// box that ended at -220 would clip them. The Spanish letters and punctuation
+/// all stay above -231.
+const LINE_BOTTOM: f32 = -231.0;
+
 /// Pixels between two lines of text.
 pub const LINE_GAP: u32 = 10;
 
@@ -129,7 +135,7 @@ pub fn fit_lines(lines: &[String], text_box: Slot) -> Vec<FittedLine> {
     let font = font_ref();
     let metrics = font.metrics(Size::unscaled(), LocationRef::default());
     let upm = metrics.units_per_em as f32;
-    let line_box = metrics.ascent - metrics.descent;
+    let line_box = metrics.ascent - LINE_BOTTOM;
 
     let texts: Vec<String> = lines
         .iter()
@@ -233,7 +239,7 @@ pub fn draw_lines(image: &mut RgbImage, lines: &[FittedLine], color: [u8; 3]) {
 
         // The ink is centered horizontally; the font's line box vertically.
         let left = (area.width as f32 - shaped.ink_width() * scale) / 2.0 - shaped.ink.0 * scale;
-        let line_box = (metrics.ascent - metrics.descent) * scale;
+        let line_box = (metrics.ascent - LINE_BOTTOM) * scale;
         let baseline = (area.height as f32 - line_box) / 2.0 + metrics.ascent * scale;
 
         let mut context = vello_cpu::RenderContext::new_with(
@@ -317,12 +323,12 @@ mod tests {
     #[test]
     fn a_short_line_is_limited_by_the_box_height() {
         let fitted = fit_lines(&["Ana".into()], text_box());
-        // 168 px × 1024 / (918 + 220) = 151.2
+        // 168 px × 1024 / (918 + 231) = 149.7
         assert_eq!(
             fitted,
             vec![FittedLine {
                 text: "Ana".into(),
-                size: 151.0,
+                size: 149.0,
                 area: text_box()
             }]
         );
@@ -333,8 +339,8 @@ mod tests {
         let fitted = fit_lines(&["Ana".into(), "Luis".into()], text_box());
         assert_eq!(
             fitted.iter().map(|l| l.size).collect::<Vec<_>>(),
-            [71.0, 71.0]
-        ); // 79 × 1024 / 1138 = 71.1
+            [70.0, 70.0]
+        ); // 79 × 1024 / 1149 = 70.4
     }
 
     #[test]
@@ -420,7 +426,7 @@ mod tests {
 
     #[test]
     fn the_font_line_box_is_centered_vertically() {
-        // Size 151: the line box is 1138 × 151 / 1024 = 167.8 px; the baseline is 0.1 + 918 × 151 / 1024 = 135.5 px down.
+        // Size 149: the line box is 1149 × 149 / 1024 = 167.2 px; the baseline is 0.4 + 918 × 149 / 1024 = 134.0 px down.
         let area = Slot {
             x: 0,
             y: 0,
@@ -435,7 +441,7 @@ mod tests {
             .map(|(_, y, _)| y)
             .max()
             .unwrap();
-        assert!((bottom as f32 - 135.5).abs() <= 2.0, "{bottom}");
+        assert!((bottom as f32 - 134.0).abs() <= 2.0, "{bottom}");
     }
 
     #[test]
@@ -450,7 +456,7 @@ mod tests {
         let fitted = fit_lines(&["Valentina Hernandez".into()], area);
         let size = fitted[0].size;
         assert!(size < 100.0, "{size}");
-        let baseline = (168.0 - 1138.0 * size / 1024.0) / 2.0 + 918.0 * size / 1024.0;
+        let baseline = (168.0 - 1149.0 * size / 1024.0) / 2.0 + 918.0 * size / 1024.0;
         let mut image = RgbImage::from_pixel(380, 168, Rgb([255, 255, 255]));
         draw_lines(&mut image, &fitted, [0, 0, 0]);
         let bottom = image
@@ -463,6 +469,64 @@ mod tests {
             (bottom as f32 - baseline).abs() <= 2.0,
             "{bottom} vs {baseline}"
         );
+    }
+
+    #[test]
+    fn descenders_are_not_cut_off() {
+        // The same line drawn in an area 40 px taller sits exactly 20 px lower, so its ink must be the same.
+        let ink = |line: &FittedLine| {
+            let mut image = RgbImage::from_pixel(400, 300, Rgb([255, 255, 255]));
+            draw_lines(&mut image, std::slice::from_ref(line), [0, 0, 0]);
+            image.pixels().filter(|p| p.0 != [255, 255, 255]).count()
+        };
+        let cases: [&[&str]; 5] = [
+            &["jg"],
+            &["Gaby"],
+            &["¡Hola!"],
+            &["¿Qué?"],
+            &["Ana", "Santiago"],
+        ];
+        for texts in cases {
+            let texts: Vec<String> = texts.iter().map(|t| t.to_string()).collect();
+            for fitted in fit_lines(
+                &texts,
+                Slot {
+                    x: 0,
+                    y: 0,
+                    width: 380,
+                    height: 168,
+                },
+            ) {
+                let taller = FittedLine {
+                    area: Slot {
+                        height: fitted.area.height + 40,
+                        ..fitted.area
+                    },
+                    ..fitted.clone()
+                };
+                assert_eq!(ink(&fitted), ink(&taller), "{}", fitted.text);
+            }
+        }
+    }
+
+    #[test]
+    fn the_line_box_holds_every_spanish_character() {
+        let font = font_ref();
+        let metrics = font.glyph_metrics(Size::unscaled(), LocationRef::default());
+        let ascent = font
+            .metrics(Size::unscaled(), LocationRef::default())
+            .ascent;
+        let text = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZáéíóúüñÁÉÍÓÚÜÑ0123456789.,;:¡!¿?'\"()-&@";
+        for c in text.chars() {
+            let glyph = font
+                .charmap()
+                .map(c)
+                .unwrap_or_else(|| panic!("no glyph for {c}"));
+            if let Some(bounds) = metrics.bounds(glyph) {
+                assert!(bounds.y_min >= LINE_BOTTOM, "{c}: {}", bounds.y_min);
+                assert!(bounds.y_max <= ascent, "{c}: {}", bounds.y_max);
+            }
+        }
     }
 
     #[test]
