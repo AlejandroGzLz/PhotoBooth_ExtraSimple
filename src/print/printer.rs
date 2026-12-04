@@ -25,7 +25,6 @@ pub enum PrintTarget {
 }
 
 /// A non-empty print command wins, then the chosen printer.
-#[allow(dead_code)] // used from Task 13
 pub fn print_target(command: &[String], printer: Option<&str>) -> PrintTarget {
     if !command.is_empty() {
         PrintTarget::Command(command.to_vec())
@@ -121,7 +120,6 @@ pub fn wide(text: &str) -> Vec<u16> {
 
 /// The message shown when printing fails. It names the printer when one was
 /// chosen and says where the print was saved.
-#[allow(dead_code)] // used from Task 13
 pub fn print_error_message(target: &PrintTarget, reason: &str, saved: &Path) -> String {
     let shown = match saved.file_name() {
         Some(name) => Path::new(PRINTS_DIR).join(name).display().to_string(),
@@ -196,7 +194,6 @@ pub fn send_to_printer(command: &[String], file: &Path) -> anyhow::Result<()> {
 /// Sends a saved print to `target`: the print command gets the saved
 /// `file`, a chosen printer gets `image` (the same print) through Windows,
 /// and `Nowhere` does nothing.
-#[allow(dead_code)] // used from Task 13
 pub fn send_print(target: &PrintTarget, file: &Path, image: &RgbImage) -> anyhow::Result<()> {
     match target {
         PrintTarget::Command(command) => send_to_printer(command, file),

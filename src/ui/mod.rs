@@ -6,6 +6,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use chrono::{Local, NaiveDate, NaiveDateTime};
 use eframe::egui::{
     self, Align2, Color32, ColorImage, CursorIcon, FontId, Key, Painter, Pos2, Rect, TextureHandle,
     TextureOptions, Vec2, ViewportCommand, pos2, vec2,
@@ -16,9 +17,10 @@ use image::imageops::{self, FilterType};
 use crate::camera::webcam::list_cameras;
 use crate::camera::{CameraChoice, CameraHandle, CameraStatus, next_camera, opener_for};
 use crate::config::{self, Config};
+use crate::event::{Background, event_day};
 use crate::print::compose::{EventText, compose_print, cover_crop};
 use crate::print::layout::Layout;
-use crate::print::printer::send_to_printer;
+use crate::print::printer::{PrintTarget, print_error_message, print_target, send_print};
 use crate::print::text::FONT;
 use crate::session::{Action, Booth, Phase};
 use crate::storage::{self, PHOTO_QUALITY};
@@ -192,11 +194,39 @@ enum Report {
         session: u64,
         print: RgbImage,
         saved: Result<String, String>,
+        /// The print is being sent to a printer or command.
+        sending: bool,
     },
+    /// The result of sending the print of session `session`; `Err` holds the
+    /// whole message to show.
     Printed {
-        file_name: String,
+        session: u64,
         result: Result<(), String>,
     },
+}
+
+/// Everything about the running event that the booth needs.
+#[derive(Clone)]
+pub struct EventSetup {
+    pub layout: Arc<Layout>,
+    pub text: EventText,
+    pub printer: Option<String>,
+    pub event_day: NaiveDate,
+    #[allow(dead_code)] // used from Task 18
+    pub background: Background,
+}
+
+impl EventSetup {
+    /// The included template, no text, no chosen printer, the day `now` is in.
+    pub fn default_for(now: NaiveDateTime) -> EventSetup {
+        EventSetup {
+            layout: Arc::new(Layout::included()),
+            text: EventText::default(),
+            printer: None,
+            event_day: event_day(now),
+            background: Background::default(),
+        }
+    }
 }
 
 struct Toast {
@@ -232,7 +262,7 @@ struct Input {
 pub struct PhotoboothApp {
     config: Config,
     warnings: Vec<String>,
-    layout: Arc<Layout>,
+    setup: EventSetup,
     output_dir: PathBuf,
     choice: CameraChoice,
     camera: Option<CameraHandle>,
@@ -266,24 +296,31 @@ impl PhotoboothApp {
         config: Config,
         warnings: Vec<String>,
         choice: CameraChoice,
-        layout: Layout,
     ) -> PhotoboothApp {
         let output_dir =
             path::absolute(&config.output_dir).unwrap_or_else(|_| config.output_dir.clone());
-        let save_problem = [output_dir.clone(), output_dir.join("prints")]
-            .iter()
-            .find_map(|dir| storage::check_writable(dir).err())
-            .map(|e| format!("{e:#}"));
+        let setup = EventSetup::default_for(Local::now().naive_local());
+        let save_problem = [
+            storage::day_dir(&output_dir, setup.event_day),
+            storage::prints_dir(&output_dir, setup.event_day),
+        ]
+        .iter()
+        .find_map(|dir| storage::check_writable(dir).err())
+        .map(|e| format!("{e:#}"));
         if let Some(problem) = &save_problem {
             log::error!("Photos cannot be saved: {problem}");
         }
         let (reports_tx, reports) = mpsc::channel();
         let now = Instant::now();
         let mut app = PhotoboothApp {
-            booth: Booth::new(layout.shots(), config.countdown(), config.processing()),
+            booth: Booth::new(
+                setup.layout.shots(),
+                config.countdown(),
+                config.processing(),
+            ),
             config,
             warnings,
-            layout: Arc::new(layout),
+            setup,
             output_dir,
             choice,
             camera: None,
@@ -479,6 +516,7 @@ impl PhotoboothApp {
                     session,
                     print,
                     saved,
+                    sending,
                 } => {
                     if self
                         .session
@@ -490,6 +528,7 @@ impl PhotoboothApp {
                     match saved {
                         Ok(file_name) => {
                             self.save_problem = None;
+                            log::info!("Print saved as {file_name}; sending: {sending}");
                             self.show_toast(
                                 format!("Impresión guardada: {file_name}"),
                                 false,
@@ -500,14 +539,9 @@ impl PhotoboothApp {
                         Err(reason) => self.save_problem = Some(reason),
                     }
                 }
-                Report::Printed { file_name, result } => match result {
-                    Ok(()) => self.show_toast(
-                        format!("Impresión guardada: {file_name}. Enviada a la impresora."),
-                        false,
-                        INFO_TOAST,
-                        now,
-                    ),
-                    Err(reason) => self.show_toast(reason, true, LONG_TOAST, now),
+                Report::Printed { session, result } => match result {
+                    Ok(()) => log::info!("Print of session {session} was sent"),
+                    Err(message) => self.show_toast(message, true, LONG_TOAST, now),
                 },
             }
         }
@@ -710,7 +744,32 @@ fn label(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::event::Background;
+    use chrono::NaiveDate;
     use egui::{pos2, vec2};
+
+    #[test]
+    fn the_default_setup_uses_the_included_template_and_the_event_day() {
+        let setup = EventSetup::default_for(
+            NaiveDate::from_ymd_opt(2026, 12, 5)
+                .unwrap()
+                .and_hms_opt(3, 0, 0)
+                .unwrap(),
+        );
+        assert_eq!(
+            setup.event_day,
+            NaiveDate::from_ymd_opt(2026, 12, 4).unwrap()
+        );
+        assert_eq!(
+            (
+                setup.layout.shots(),
+                setup.text.clone(),
+                setup.printer.clone(),
+                setup.background
+            ),
+            (3, EventText::default(), None, Background::RedCurtain)
+        );
+    }
 
     #[test]
     fn the_screens_use_crimson_pro_first() {

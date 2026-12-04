@@ -119,13 +119,11 @@ pub fn check_writable(dir: &Path) -> anyhow::Result<()> {
 }
 
 /// The folder of one event day: `output_dir/AAAA-MM-DD`.
-#[allow(dead_code)] // used from Task 13
 pub fn day_dir(output_dir: &Path, day: NaiveDate) -> PathBuf {
     output_dir.join(day.format(DAY_FORMAT).to_string())
 }
 
 /// Where the prints of one event day go: `output_dir/AAAA-MM-DD/impresiones`.
-#[allow(dead_code)] // used from Task 13
 pub fn prints_dir(output_dir: &Path, day: NaiveDate) -> PathBuf {
     day_dir(output_dir, day).join(PRINTS_DIR)
 }

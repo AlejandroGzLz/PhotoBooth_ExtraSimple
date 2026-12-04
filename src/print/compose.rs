@@ -59,7 +59,6 @@ pub struct EventText {
 /// The region of `photo` with the shape of a photo spot (`shape` is its width
 /// and height), cut from the middle like `compose_print` does but neither
 /// resized nor mirrored.
-#[allow(dead_code)] // used from Task 13
 pub fn crop_to_shape(photo: &RgbImage, shape: (u32, u32)) -> RgbImage {
     let (x, y, width, height) = cover_crop(photo.width(), photo.height(), shape.0, shape.1);
     imageops::crop_imm(photo, x, y, width, height).to_image()

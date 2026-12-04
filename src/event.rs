@@ -21,7 +21,6 @@ pub const LAST_EVENT_FILE: &str = "ultimo-evento.toml";
 
 /// The date of the event `now` belongs to: the day changes at 6 a.m., so a
 /// party that runs past midnight stays on the evening's date.
-#[allow(dead_code)] // used from Task 13
 pub fn event_day(now: NaiveDateTime) -> NaiveDate {
     (now - chrono::Duration::hours(6)).date()
 }
@@ -91,7 +90,6 @@ pub fn suggest_color(rgb: [u8; 3]) -> Option<TextColor> {
 }
 
 /// The guests' screen background.
-#[allow(dead_code)] // used from Task 13
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Background {
@@ -101,7 +99,7 @@ pub enum Background {
     Fireworks,
 }
 
-#[allow(dead_code)] // used from Task 13
+#[allow(dead_code)] // used from Task 15
 impl Background {
     pub const ALL: [Background; 3] = [
         Background::RedCurtain,

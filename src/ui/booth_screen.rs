@@ -1,5 +1,6 @@
 //! The guest screen: what the booth shows and does while guests use it.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use chrono::Local;
@@ -7,11 +8,12 @@ use eframe::egui::{self, Color32, Painter, Rect, pos2, vec2};
 use image::RgbImage;
 
 use super::{
-    CameraHandle, ERROR_RED, EventText, LONG_TOAST, PHOTO_QUALITY, Phase, PhotoboothApp, Picture,
+    CameraHandle, ERROR_RED, LONG_TOAST, PHOTO_QUALITY, Phase, PhotoboothApp, Picture, PrintTarget,
     Report, SOFT_WHITE, Session, centered_text, compose_print, cover_crop, fit_rect, label,
-    send_to_printer, set_picture, shown_status, storage,
+    print_error_message, print_target, send_print, set_picture, shown_status, storage,
 };
 use crate::camera::CameraStatus;
+use crate::print::compose::crop_to_shape;
 
 impl PhotoboothApp {
     pub(super) fn take_photo(
@@ -47,15 +49,16 @@ impl PhotoboothApp {
             });
             self.print = None;
         }
-        set_picture(&mut self.captured, ctx, "captured", &frame.image);
+        let square = Arc::new(crop_to_shape(&frame.image, self.setup.layout.photo_shape()));
+        set_picture(&mut self.captured, ctx, "captured", &square);
         let Some(session) = self.session.as_mut() else {
             return;
         };
-        session.shots.push(frame.image.clone());
+        session.shots.push(square.clone());
         let (dir, name, photo) = (
-            self.output_dir.clone(),
+            storage::day_dir(&self.output_dir, self.setup.event_day),
             format!("{}_{shot}", session.base),
-            frame.image,
+            square,
         );
         let last_shot = shot >= self.booth.shots();
         let print_job =
@@ -73,37 +76,38 @@ impl PhotoboothApp {
             }
         });
         if let Some((session, base, shots)) = print_job {
-            let layout = self.layout.clone();
-            let prints_dir = self.output_dir.join("prints");
-            let command = self.config.print_command.clone();
+            let setup = self.setup.clone();
+            let prints_dir = storage::prints_dir(&self.output_dir, setup.event_day);
+            let target = print_target(&self.config.print_command, setup.printer.as_deref());
             self.spawn_job(ctx, "print", move |report| {
                 let photos: Vec<RgbImage> =
                     shots.iter().map(|shot| RgbImage::clone(shot)).collect();
-                let print = compose_print(&layout, &photos, &EventText::default());
+                let print = compose_print(&setup.layout, &photos, &setup.text);
                 let saved = storage::save_print(&prints_dir, &format!("{base}_print"), &print);
-                let file_name = saved
-                    .as_ref()
-                    .ok()
-                    .and_then(|path| path.file_name())
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default();
                 match &saved {
                     Ok(path) => log::info!("Saved {}", path.display()),
                     Err(e) => log::error!("{e:#}"),
                 }
+                let sending = saved.is_ok() && target != PrintTarget::Nowhere;
                 report(Report::PrintReady {
                     session,
-                    print,
-                    saved: saved
-                        .as_ref()
-                        .map(|_| file_name.clone())
-                        .map_err(|e| format!("{e:#}")),
+                    print: print.clone(),
+                    saved: match &saved {
+                        Ok(path) => Ok(path
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_default()),
+                        Err(e) => Err(format!("{e:#}")),
+                    },
+                    sending,
                 });
-                if let Ok(path) = saved
-                    && !command.is_empty()
-                {
-                    let result = send_to_printer(&command, &path).map_err(|e| format!("{e:#}"));
-                    report(Report::Printed { file_name, result });
+                if let (true, Ok(path)) = (sending, &saved) {
+                    let result = send_print(&target, path, &print).map_err(|e| {
+                        let message = print_error_message(&target, &format!("{e:#}"), path);
+                        log::error!("{message}");
+                        message
+                    });
+                    report(Report::Printed { session, result });
                 }
             });
         }
@@ -227,7 +231,7 @@ impl PhotoboothApp {
         let Some(picture) = picture else {
             return;
         };
-        let (spot_width, spot_height) = self.layout.photo_shape();
+        let (spot_width, spot_height) = self.setup.layout.photo_shape();
         let crop = cover_crop(picture.width, picture.height, spot_width, spot_height);
         let rect = fit_rect(vec2(crop.2 as f32, crop.3 as f32), area);
         let uv = crop_uv(crop, picture.width, picture.height, mirror);
