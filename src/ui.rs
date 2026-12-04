@@ -3,7 +3,7 @@
 use std::path::{self, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use chrono::Local;
@@ -46,6 +46,8 @@ const INFO_TOAST: Duration = Duration::from_secs(3);
 const LONG_TOAST: Duration = Duration::from_secs(8);
 /// The screen is redrawn at least this often, for timers and messages.
 const MIN_REPAINT: Duration = Duration::from_millis(250);
+/// How long quitting waits for photos and prints that are still being saved.
+const EXIT_WAIT: Duration = Duration::from_secs(10);
 
 const ERROR_RED: Color32 = Color32::from_rgb(200, 30, 30);
 const WARNING_YELLOW: Color32 = Color32::from_rgb(250, 204, 21);
@@ -119,6 +121,18 @@ pub fn texture_image(picture: &RgbImage, max_side: usize) -> ColorImage {
         [small.width() as usize, small.height() as usize],
         small.as_raw(),
     )
+}
+
+/// Waits until every job has finished or `deadline` has passed, and returns
+/// how many are still running.
+pub fn wait_for_jobs(jobs: &mut Vec<JoinHandle<()>>, deadline: Instant) -> usize {
+    loop {
+        jobs.retain(|job| !job.is_finished());
+        if jobs.is_empty() || Instant::now() >= deadline {
+            return jobs.len();
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// The invitation shown while the booth waits.
@@ -217,6 +231,8 @@ pub struct PhotoboothApp {
     sessions_started: u64,
     reports_tx: Sender<Report>,
     reports: Receiver<Report>,
+    /// Photo and print jobs still running, so quitting can let them finish.
+    jobs: Vec<JoinHandle<()>>,
     preview: Option<Picture>,
     preview_seq: Option<u64>,
     captured: Option<Picture>,
@@ -262,6 +278,7 @@ impl PhotoboothApp {
             sessions_started: 0,
             reports_tx,
             reports,
+            jobs: Vec::new(),
             preview: None,
             preview_seq: None,
             captured: None,
@@ -409,11 +426,13 @@ impl PhotoboothApp {
             let _ = sender.send(report);
             repaint.request_repaint();
         };
-        if let Err(e) = thread::Builder::new()
+        self.jobs.retain(|job| !job.is_finished());
+        match thread::Builder::new()
             .name(name.into())
             .spawn(move || job(&report))
         {
-            self.save_problem = Some(format!("could not start saving ({e})"));
+            Ok(handle) => self.jobs.push(handle),
+            Err(e) => self.save_problem = Some(format!("could not start saving ({e})")),
         }
     }
 
@@ -797,6 +816,14 @@ impl eframe::App for PhotoboothApp {
         }
         ctx.request_repaint_after(MIN_REPAINT);
     }
+
+    /// Lets photos and prints that are still being saved finish first.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        let still_running = wait_for_jobs(&mut self.jobs, Instant::now() + EXIT_WAIT);
+        if still_running > 0 {
+            log::warn!("Quit while {still_running} photo or print job(s) were still running");
+        }
+    }
 }
 
 fn read_input(ctx: &egui::Context) -> Input {
@@ -1064,5 +1091,22 @@ mod tests {
             description: "cam".into(),
         };
         assert_eq!(shown_status(running.clone(), &reason), running);
+    }
+    #[test]
+    fn quitting_waits_for_saves_but_not_forever() {
+        let quick = thread::spawn(|| thread::sleep(Duration::from_millis(50)));
+        let mut jobs = vec![quick];
+        assert_eq!(
+            wait_for_jobs(&mut jobs, Instant::now() + Duration::from_secs(5)),
+            0
+        );
+        let stuck = thread::spawn(|| thread::sleep(Duration::from_secs(3)));
+        let mut jobs = vec![stuck];
+        let start = Instant::now();
+        assert_eq!(
+            wait_for_jobs(&mut jobs, start + Duration::from_millis(100)),
+            1
+        );
+        assert!(start.elapsed() < Duration::from_secs(1));
     }
 }
