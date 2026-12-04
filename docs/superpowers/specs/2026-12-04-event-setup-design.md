@@ -1,8 +1,7 @@
 # Event setup, Spanish screens and direct printing: design
 
 - **Date:** 2026-12-04
-- **Status:** proposed. Two questions to the owner are open (see "Open
-  questions"); then it waits for the owner's approval.
+- **Status:** proposed, waiting for the owner's approval.
 - **Builds on:** [the first design](2026-12-04-photobooth-design.md), the MVP
   merged in PR #1. Everything there still holds unless this document changes
   it.
@@ -17,8 +16,9 @@ previous system worked like this:
 - During the party, every guest's 4x6 print came out automatically, with no
   dialog, on a Canon PIXMA G1110 connected by USB.
 
-After trying the MVP, the owner asked for the same workflow in this app, made
-simpler for the staff:
+After the first version was built, the owner asked for the same workflow in
+this app, made simpler for the staff. (The owner has not run the first version
+on a booth yet.)
 
 - The staff configure the event on one screen when the app opens. Then the
   guests use the booth screen.
@@ -103,6 +103,7 @@ These are the owner's requests, with the decisions the conversation settled:
   - Windows 10 or 11.
   - Canon's own G1110 driver installed.
   - 4x6 photo paper.
+  - A keyboard for the operator, unplugged while guests use the booth.
 - **Conventions from the first design:**
   - Pure functions carry the tests; the screen and hardware code stay thin.
   - Failures are shown in plain language and recovered from.
@@ -180,26 +181,6 @@ These are the owner's requests, with the decisions the conversation settled:
   - The only known command is normal head cleaning (from Gutenprint), and
     the printer's own button already does that.
 
-## Open questions
-
-Only the owner can answer these, and each answer changes what gets built.
-
-1. **Is there a physical keyboard at the booth,** or only the touchscreen
-   and the guest button?
-   - Windows does not open its touch keyboard by itself for this app's text
-     fields: the app is built without AccessKit (eframe's accessibility
-     layer), so Windows cannot see them.
-   - Touch only would add a button that opens Windows' on-screen keyboard
-     (`osk.exe`, started through `ShellExecuteW` because it asks for UI
-     access), and a touch way back from the booth screen, since Esc needs a
-     keyboard.
-2. **Does a booth already have a `photobooth.toml` from the first version?**
-   If one was copied from the first example or set to print with Paint, its
-   old values (Paint, a 3-second countdown, the `photos` folder) would keep
-   overriding the new behavior. If so, the update would recognize such a
-   file, ignore those values, keep the camera settings, and say so once on
-   the event screen.
-
 ## Decisions
 
 ### 1. Two screens
@@ -224,6 +205,16 @@ Moving between them:
 - The app also goes back to the event screen by itself when a new event day
   has started and the booth has been idle for 2 hours (decision 8).
 
+The keyboard (the owner's answer):
+
+- The booth has a keyboard, but only the operator uses it, to configure the
+  event. It is unplugged when the guests start.
+- So the booth screen needs no keyboard: the guest button and screen taps
+  are enough.
+- To get back to the event screen during an event, the operator plugs the
+  keyboard back in and presses Esc twice. No touch gesture leads there,
+  so guests can't reach it.
+
 Other behavior:
 
 - The mouse pointer is visible on the event screen. On the booth screen it is
@@ -237,7 +228,14 @@ Other behavior:
 ### 2. The event screen
 
 From top to bottom (the builder decides the exact look; it should read
-clearly from a meter away):
+clearly from a meter away). Every control works with a mouse or a touchscreen
+and also with the keyboard alone *(my call)*:
+
+- Tab moves between controls.
+- Enter or Space presses the focused one.
+- The arrow keys change the focused list or color.
+
+Accents and ñ come from the Windows keyboard layout.
 
 - **Plantilla:** a drop-down list.
   - The first entry is "Plantilla sin logos (incluida)".
@@ -647,8 +645,9 @@ and problems become a warning. Changes:
 | `print_command` | empty: no printing | empty: Windows prints to the event screen's printer; other systems don't print |
 
 Loading becomes more forgiving *(my call)*. The first version threw away the
-whole file when any setting had a problem, which would reset the camera
-choice of a file copied from the first version's example:
+whole file when any setting had a problem, so one typo silently reset every
+other setting, the camera choice included. No booth has a settings file yet
+(the owner's answer), so nothing needs migrating.
 
 - **A setting with a problem** (wrong type, out of range) uses its default.
   The other settings still apply, and the warning names the setting.
@@ -662,6 +661,22 @@ choice of a file copied from the first version's example:
 
 `photobooth.example.toml`, its test, the README and CLAUDE.md are updated to
 match.
+
+### 14. Getting the program onto the booth
+
+The owner has never run the app, and building it on Windows needs Rust and
+Microsoft's build tools. So CI hands out the program ready to run *(my
+call)*:
+
+- **The Windows CI job** also builds the release version and uploads
+  `photobooth.exe` as a download named `photobooth-windows`, kept 30 days.
+- **It is self-contained:** the template and the font are embedded, and the
+  folders (`fotos`, `plantillas`) are created next to wherever the app
+  starts.
+- **The README** says where to download it and to keep it in a fixed folder
+  (for example `C:\PhotoBooth`), not in Downloads.
+- **Not an installer:** no Start-menu entry, and no start with Windows (still
+  non-goals).
 
 ## Architecture
 
@@ -678,6 +693,7 @@ match.
 | `src/ui/` (was `ui.rs`) | Split in three because `ui.rs` already has 1,200 lines: `mod.rs` (the app and switching screens), `event_screen.rs`, `booth_screen.rs` |
 | `src/config.rs`, `src/main.rs`, `src/cli.rs` | New and removed settings; the template is no longer loaded at startup |
 | `assets/` | `print-template.png`, `fonts/CrimsonPro.ttf`, `fonts/OFL.txt` |
+| `.github/workflows/ci.yml` | The Windows job builds the release version and uploads `photobooth.exe` |
 
 **Dependencies added:**
 
@@ -765,7 +781,9 @@ before:
 
 The Windows-only code (printing, sounds, opening maintenance) is compiled and
 linted by the Windows CI job, but CI cannot print. The event screen and the
-guest flow are checked under Xvfb as before, with `--test-pattern`.
+guest flow are checked under Xvfb as before, with `--test-pattern`. That
+check also walks the event screen with the keyboard alone, from typing the
+lines to "Comenzar evento".
 
 ## To check on the real booth
 
@@ -778,6 +796,10 @@ These depend on the owner's hardware and can only be verified there:
    monitor without speakers may be the default.
 3. Canon's maintenance tool opens in front of the fullscreen app.
 4. Printing works with the printer chosen by name and shows no dialog.
+5. Everything from the first version, which has never run on a booth: the
+   webcam opens at its best mode, and the guest button starts a session.
+6. ñ and accented letters typed on the booth's keyboard reach the text
+   fields.
 
 ## Left to the builder
 
