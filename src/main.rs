@@ -4,6 +4,7 @@
 mod camera;
 mod cli;
 mod config;
+mod print;
 mod session;
 mod storage;
 
