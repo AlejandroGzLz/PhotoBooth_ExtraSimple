@@ -1,6 +1,8 @@
 //! Camera input: a background thread grabs frames from a source and keeps the newest one.
 
+pub mod format;
 pub mod test_pattern;
+pub mod webcam;
 
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -34,6 +36,47 @@ pub enum CameraStatus {
 pub struct Frame {
     pub seq: u64,
     pub image: Arc<RgbImage>,
+}
+
+/// Which source the booth uses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CameraChoice {
+    Webcam { index: u32, width: u32, height: u32 },
+    TestPattern { width: u32, height: u32 },
+}
+
+/// The opener for `choice`, ready for [`CameraHandle::start`].
+pub fn opener_for(choice: &CameraChoice) -> SourceOpener {
+    match *choice {
+        CameraChoice::Webcam {
+            index,
+            width,
+            height,
+        } => Box::new(move || {
+            let webcam = webcam::Webcam::open(index, width, height)?;
+            Ok(Box::new(webcam) as Box<dyn FrameSource>)
+        }),
+        CameraChoice::TestPattern { width, height } => Box::new(move || {
+            Ok(Box::new(test_pattern::TestPattern::new(width, height)) as Box<dyn FrameSource>)
+        }),
+    }
+}
+
+/// A camera the computer can see.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CameraEntry {
+    pub index: u32,
+    pub name: String,
+}
+
+/// The camera after `current` in `cameras`, wrapping around; the first one
+/// when `current` is not in the list.
+pub fn next_camera(cameras: &[CameraEntry], current: u32) -> Option<&CameraEntry> {
+    let next = match cameras.iter().position(|camera| camera.index == current) {
+        Some(position) => (position + 1) % cameras.len(),
+        None => 0,
+    };
+    cameras.get(next)
 }
 
 /// Errors in a row before the camera counts as failed.
@@ -205,6 +248,25 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         cond()
+    }
+
+    fn cams(indexes: &[u32]) -> Vec<CameraEntry> {
+        indexes
+            .iter()
+            .map(|&index| CameraEntry {
+                index,
+                name: format!("cam{index}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn next_camera_cycles_and_wraps() {
+        let list = cams(&[0, 2, 4]);
+        assert_eq!(next_camera(&list, 0).unwrap().index, 2);
+        assert_eq!(next_camera(&list, 4).unwrap().index, 0);
+        assert_eq!(next_camera(&list, 7).unwrap().index, 0);
+        assert_eq!(next_camera(&[], 0), None);
     }
 
     #[test]
