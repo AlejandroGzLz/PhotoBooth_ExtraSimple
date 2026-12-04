@@ -1,0 +1,28 @@
+[package]
+name = "photobooth"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Extra simple photobooth: plug in a webcam, press a button, get your photos and a print."
+repository = "https://github.com/AlejandroGzLz/PhotoBooth_ExtraSimple"
+publish = false
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+clap = { version = "4.6", features = ["derive"] }
+# OpenGL renderer only (no wgpu): works on more laptops, mini PCs and VMs.
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+env_logger = "0.11"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+log = "0.4"
+nokhwa = { version = "0.10.11", features = ["input-native"] }
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+# Camera decoding is slow without optimizations; keep `cargo run` smooth.
+[profile.dev.package."*"]
+opt-level = 2

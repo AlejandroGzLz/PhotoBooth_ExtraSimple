@@ -86,10 +86,15 @@ model adds boilerplate for animation timers with no benefit here over egui.
 3. **Our own format selection.** nokhwa's `RequestedFormatType::Closest` only
    succeeds when the exact requested resolution exists (it filters frame rates
    by the requested resolution instead of the chosen one). The app instead
-   reads the camera's format list and picks, in order of priority: at least
-   15 fps, closest resolution to the configured one, MJPEG over YUYV over
-   other decodable formats, frame rate closest to 30. Then it requests that
-   exact format. This is a pure, unit-tested function.
+   reads the camera's format list and ranks the best mode of each frame
+   format, in order of priority: at least 15 fps, closest resolution to the
+   configured one, MJPEG over YUYV over other decodable formats, frame rate
+   closest to 30. It requests them exactly, one after another, until one
+   opens, then the camera's own format. When a stream opens but never shows
+   a picture, the next start begins one format further down. On macOS only
+   YUYV is used: nokhwa 0.10 hands the frame format to AVFoundation as its
+   output pixel format, and MJPEG there asks for compressed output. The
+   ranking is a pure, unit-tested function.
 4. **Test pattern.** `--test-pattern` replaces the webcam with an animated
    synthetic image, so the app can be developed, demoed and checked in CI
    without a camera.
@@ -207,7 +212,7 @@ src/
   ui.rs                 eframe App: input -> Booth, painting, textures, toasts
   camera/
     mod.rs              FrameSource trait, CameraHandle (worker thread)
-    format.rs           choose_format (pure)
+    format.rs           rank_formats (pure)
     webcam.rs           nokhwa source, list_cameras
     test_pattern.rs     synthetic animated frames
 ```
