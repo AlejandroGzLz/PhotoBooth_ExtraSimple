@@ -1,7 +1,8 @@
 # Event setup, Spanish screens and direct printing: design
 
 - **Date:** 2026-12-04
-- **Status:** proposed, waiting for the owner's approval.
+- **Status:** proposed. Two questions to the owner are open (see "Open
+  questions"); then it waits for the owner's approval.
 - **Builds on:** [the first design](2026-12-04-photobooth-design.md), the MVP
   merged in PR #1. Everything there still holds unless this document changes
   it.
@@ -179,6 +180,26 @@ These are the owner's requests, with the decisions the conversation settled:
   - The only known command is normal head cleaning (from Gutenprint), and
     the printer's own button already does that.
 
+## Open questions
+
+Only the owner can answer these, and each answer changes what gets built.
+
+1. **Is there a physical keyboard at the booth,** or only the touchscreen
+   and the guest button?
+   - Windows does not open its touch keyboard by itself for this app's text
+     fields: the app is built without AccessKit (eframe's accessibility
+     layer), so Windows cannot see them.
+   - Touch only would add a button that opens Windows' on-screen keyboard
+     (`osk.exe`, started through `ShellExecuteW` because it asks for UI
+     access), and a touch way back from the booth screen, since Esc needs a
+     keyboard.
+2. **Does a booth already have a `photobooth.toml` from the first version?**
+   If one was copied from the first example or set to print with Paint, its
+   old values (Paint, a 3-second countdown, the `photos` folder) would keep
+   overriding the new behavior. If so, the update would recognize such a
+   file, ignore those values, keep the camera settings, and say so once on
+   the event screen.
+
 ## Decisions
 
 ### 1. Two screens
@@ -200,6 +221,8 @@ Moving between them:
   - A session in progress is abandoned. Photos already taken stay saved.
 - On the event screen, the "Salir" button closes the app. Pressing Esc twice
   there also closes it.
+- The app also goes back to the event screen by itself when a new event day
+  has started and the booth has been idle for 2 hours (decision 8).
 
 Other behavior:
 
@@ -242,7 +265,7 @@ clearly from a meter away):
   - It updates within about a quarter of a second of any change.
   - Next to it is a small live view of the camera with its state: "Cámara
     lista", "Iniciando la cámara…", or the failure reason.
-- **A date and folder line:** today's date written out ("Hoy es jueves 4 de
+- **A date and folder line:** today's date written out ("Hoy es viernes 4 de
   diciembre de 2026") and where the photos will go ("Las fotos se guardan
   en: C:\…\fotos\2026-12-04"). Showing the date lets the operator notice a
   wrong clock, which matters for folders and deletion.
@@ -269,6 +292,9 @@ and the event day. When the app opens:
   today's event day (decision 8). A restart in the middle of a party keeps the
   names. The next event starts with empty lines, so the previous family's
   names are never printed by mistake.
+  - Restored lines are marked under the fields: "Texto recuperado del evento
+    de hoy. Cámbialo si es otro evento." This covers a second event on the
+    same day *(my call)*.
 
 If the file is missing or unreadable, the app ignores it silently and uses
 the defaults.
@@ -434,9 +460,25 @@ The review phase becomes "Procesando…":
 - **Photos folder:** the default becomes `fotos` (setting `output_dir`).
 - **Where a session goes:** its photos go to `fotos/AAAA-MM-DD/`, and its
   print goes to `fotos/AAAA-MM-DD/impresiones/`.
-- **The event day** is the date of the current moment minus 6 hours. The day
-  changes at 6 a.m., not at midnight. A party from 8 p.m. to 3 a.m. stays in
-  one folder, and so does a restart at 1 a.m.
+- **The event day** is the date of a moment minus 6 hours, so the day
+  changes at 6 a.m., not at midnight.
+  - It is fixed when "Comenzar evento" is pressed and kept while the booth
+    screen is open *(my call)*. A party from 8 p.m. to 3 a.m. stays in one
+    folder, and so does one that runs past 6 a.m.
+  - A restart at 1 a.m. gets the same day again.
+- **A new day while the app is open** *(my call)*. Example: a laptop closed
+  after a party and opened at the next one, with the app still on the booth
+  screen.
+  - The app goes back to the event screen by itself when both hold:
+    - no session has started for 2 hours (counted from "Comenzar evento" when
+      there was none);
+    - today's event day is no longer the event's day.
+  - There the two lines are empty, and the screen says "Empezó un nuevo día:
+    escribe el texto del nuevo evento." Template, color and printer stay.
+  - The 2 hours are measured with the wall clock, because the monotonic clock
+    may stop while the computer sleeps.
+  - A party running past 6 a.m. is not interrupted while guests keep using
+    the booth.
 - **The saved original** is the camera picture cropped to the shape of the
   template's photo spots.
   - That is square in the owner's templates: for example, 1080 x 1080 from a
@@ -604,6 +646,20 @@ and problems become a warning. Changes:
 | `sound` | – | **new**, default `true` |
 | `print_command` | empty: no printing | empty: Windows prints to the event screen's printer; other systems don't print |
 
+Loading becomes more forgiving *(my call)*. The first version threw away the
+whole file when any setting had a problem, which would reset the camera
+choice of a file copied from the first version's example:
+
+- **A setting with a problem** (wrong type, out of range) uses its default.
+  The other settings still apply, and the warning names the setting.
+- **Settings that no longer exist** (`review_seconds`, `print_template`) and
+  unknown names (a typo) are ignored. The warning names them.
+- **`photobooth.example.toml`** has every setting commented out, so a copy
+  changes nothing until a line is uncommented. Its test uncomments the
+  setting lines before checking that they match the defaults.
+- **The first version's README** suggested printing on Windows with
+  `print_command = ["mspaint", "/pt", "{file}"]`. That advice is removed.
+
 `photobooth.example.toml`, its test, the README and CLAUDE.md are updated to
 match.
 
@@ -695,11 +751,15 @@ before:
   print fit on screen, keep their shapes and don't overlap.
 - **Maintenance shortcut:** found among Start menu paths regardless of case;
   none found.
-- **Spanish long date:** "jueves 4 de diciembre de 2026".
+- **Spanish long date:** "viernes 4 de diciembre de 2026".
+- **New day while open:** returns after 2 idle hours on a new event day; not
+  on the same event day; not before 2 hours; a sleep across days counts as
+  idle time.
 - **Settings:**
   - the new defaults;
-  - removed keys are rejected with a warning;
-  - the example file matches the defaults.
+  - removed and unknown keys are ignored, and the warning names them;
+  - a bad value falls back to its default while the other settings apply;
+  - the example file, uncommented, matches the defaults.
 - **Square originals:** a 1920 x 1080 frame is saved as 1080 x 1080, not
   mirrored.
 
