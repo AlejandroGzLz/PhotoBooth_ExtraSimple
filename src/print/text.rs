@@ -9,7 +9,6 @@ use vello_cpu::kurbo::{Affine, BezPath};
 use crate::print::layout::Slot;
 
 /// Crimson Pro (SIL Open Font License, see `assets/fonts/OFL.txt`).
-#[allow(dead_code)] // used from Task 12
 pub const FONT: &[u8] = include_bytes!("../../assets/fonts/CrimsonPro.ttf");
 
 /// The bottom of every line box, in font units. The font's descender is -220,

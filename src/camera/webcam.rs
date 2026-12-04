@@ -24,8 +24,8 @@ impl Webcam {
         ensure_permission()?;
         let fail = |error: &dyn Display| {
             format!(
-                "Could not open camera {index}: {error}. Check that it is plugged in and not in \
-                 use by another app (Zoom, Teams, OBS...)."
+                "No se pudo abrir la cámara {index}: {error}. Revisa que esté conectada y que \
+                 ninguna otra aplicación la esté usando (Zoom, Teams, OBS…)."
             )
         };
         let request = RequestedFormat::new::<RgbFormat>(RequestedFormatType::None);
@@ -113,8 +113,8 @@ impl Drop for Webcam {
 /// The cameras this computer can see.
 pub fn list_cameras() -> Result<Vec<CameraEntry>, String> {
     ensure_permission()?;
-    let cameras =
-        nokhwa::query(ApiBackend::Auto).map_err(|e| format!("Could not list cameras: {e}"))?;
+    let cameras = nokhwa::query(ApiBackend::Auto)
+        .map_err(|e| format!("No se pudo obtener la lista de cámaras: {e}"))?;
     Ok(cameras
         .into_iter()
         .filter_map(|info| {
@@ -143,7 +143,7 @@ fn ensure_permission() -> Result<(), String> {
     match receiver.recv_timeout(Duration::from_secs(60)) {
         Ok(true) => Ok(()),
         _ => Err(
-            "Camera access was denied. Allow it in System Settings > Privacy & Security > Camera."
+            "Se negó el acceso a la cámara. Permítelo en Configuración del Sistema > Privacidad y seguridad > Cámara."
                 .into(),
         ),
     }

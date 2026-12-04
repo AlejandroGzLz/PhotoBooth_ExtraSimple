@@ -31,7 +31,7 @@ impl PhotoboothApp {
             self.booth.reset();
             self.session = None;
             self.show_toast(
-                "Could not take the photo: the camera has no picture",
+                "No se pudo tomar la foto: la cámara no tiene imagen",
                 true,
                 LONG_TOAST,
                 now,
@@ -147,14 +147,6 @@ impl PhotoboothApp {
                     Color32::WHITE,
                     0.95 * screen.width(),
                 );
-                centered_text(
-                    painter,
-                    pos2(x, band.top() + 0.13 * h),
-                    format!("Photos are saved in: {}", self.output_dir.display()),
-                    0.022 * h,
-                    SOFT_WHITE,
-                    0.95 * screen.width(),
-                );
             }
             Phase::Countdown { shot, .. } => {
                 self.paint_photo(
@@ -247,7 +239,7 @@ impl PhotoboothApp {
         label(
             painter,
             pos2(screen.center().x, top + 0.06 * h),
-            &format!("Photo {shot} of {}", self.booth.shots()),
+            &format!("Foto {shot} de {}", self.booth.shots()),
             0.05 * h,
             Color32::WHITE,
             Color32::from_black_alpha(150),
@@ -281,11 +273,11 @@ pub fn crop_uv(
 /// The invitation shown while the booth waits.
 pub fn idle_prompt(shots: u32) -> String {
     let what = if shots == 1 {
-        "a photo".to_string()
+        "una foto".to_string()
     } else {
-        format!("{shots} photos")
+        format!("{shots} fotos")
     };
-    format!("Press the button or tap the screen to take {what}")
+    format!("Presiona el botón o toca la pantalla para tomar {what}")
 }
 
 fn paint_camera_status(painter: &Painter, screen: Rect, status: &CameraStatus) {
@@ -296,7 +288,7 @@ fn paint_camera_status(painter: &Painter, screen: Rect, status: &CameraStatus) {
             centered_text(
                 painter,
                 at(0.30),
-                "The camera is not working",
+                "La cámara no funciona",
                 0.07 * h,
                 Color32::WHITE,
                 0.9 * w,
@@ -312,7 +304,7 @@ fn paint_camera_status(painter: &Painter, screen: Rect, status: &CameraStatus) {
             centered_text(
                 painter,
                 at(0.55),
-                "Is it plugged in? Close other apps that use the camera (Zoom, Teams, OBS...). Press C to try the next camera.",
+                "¿Está conectada? Cierra otras aplicaciones que usen la cámara (Zoom, Teams, OBS…). Presiona C para probar la siguiente cámara.",
                 0.03 * h,
                 Color32::WHITE,
                 0.9 * w,
@@ -320,7 +312,7 @@ fn paint_camera_status(painter: &Painter, screen: Rect, status: &CameraStatus) {
             centered_text(
                 painter,
                 at(0.65),
-                "Trying again every few seconds. Press the button to try now.",
+                "Se vuelve a intentar cada pocos segundos. Presiona el botón para intentarlo ahora.",
                 0.03 * h,
                 Color32::WHITE,
                 0.9 * w,
@@ -330,7 +322,7 @@ fn paint_camera_status(painter: &Painter, screen: Rect, status: &CameraStatus) {
             centered_text(
                 painter,
                 screen.center(),
-                "Starting camera...",
+                "Iniciando la cámara…",
                 0.05 * h,
                 Color32::WHITE,
                 0.9 * w,
@@ -371,11 +363,11 @@ mod tests {
     fn idle_prompt_counts_the_photos() {
         assert_eq!(
             idle_prompt(3),
-            "Press the button or tap the screen to take 3 photos"
+            "Presiona el botón o toca la pantalla para tomar 3 fotos"
         );
         assert_eq!(
             idle_prompt(1),
-            "Press the button or tap the screen to take a photo"
+            "Presiona el botón o toca la pantalla para tomar una foto"
         );
     }
 }

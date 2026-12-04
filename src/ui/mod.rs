@@ -19,6 +19,7 @@ use crate::config::{self, Config};
 use crate::print::compose::{EventText, compose_print, cover_crop};
 use crate::print::layout::Layout;
 use crate::print::printer::send_to_printer;
+use crate::print::text::FONT;
 use crate::session::{Action, Booth, Phase};
 use crate::storage::{self, PHOTO_QUALITY};
 
@@ -66,6 +67,22 @@ const EXIT_WAIT: Duration = Duration::from_secs(10);
 
 const ERROR_RED: Color32 = Color32::from_rgb(200, 30, 30);
 const WARNING_YELLOW: Color32 = Color32::from_rgb(250, 204, 21);
+/// egui's default fonts with Crimson Pro first, so every text on screen is in
+/// it; egui's own fonts stay after it for characters it lacks.
+pub fn fonts() -> egui::FontDefinitions {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "Crimson Pro".to_owned(),
+        Arc::new(egui::FontData::from_static(FONT)),
+    );
+    fonts
+        .families
+        .entry(egui::FontFamily::Proportional)
+        .or_default()
+        .insert(0, "Crimson Pro".to_owned());
+    fonts
+}
+
 const SOFT_WHITE: Color32 = Color32::from_rgb(190, 190, 190);
 
 /// The largest rectangle with the image's shape that fits in `area`, centered.
@@ -84,10 +101,10 @@ pub fn fit_rect(image_size: Vec2, area: Rect) -> Rect {
 pub fn effective_status(status: CameraStatus, quiet_for: Duration) -> CameraStatus {
     match status {
         CameraStatus::Running { .. } if quiet_for >= STALL_TIMEOUT => CameraStatus::Failed {
-            reason: "The camera stopped sending pictures.".into(),
+            reason: "La cámara dejó de enviar imágenes.".into(),
         },
         CameraStatus::Starting if quiet_for >= START_TIMEOUT => CameraStatus::Failed {
-            reason: "The camera did not start.".into(),
+            reason: "La cámara no arrancó.".into(),
         },
         status => status,
     }
@@ -289,6 +306,7 @@ impl PhotoboothApp {
             save_problem,
             toast: None,
         };
+        cc.egui_ctx.set_fonts(fonts());
         app.start_camera(&cc.egui_ctx);
         app
     }
@@ -398,7 +416,7 @@ impl PhotoboothApp {
         } = self.choice
         else {
             self.show_toast(
-                "The test pattern is on. Start without --test-pattern to use a camera.",
+                "Está activa la imagen de prueba. Abre la app sin --test-pattern para usar una cámara.",
                 false,
                 INFO_TOAST,
                 now,
@@ -410,10 +428,10 @@ impl PhotoboothApp {
             Err(reason) => return self.show_toast(reason, true, LONG_TOAST, now),
         };
         let Some(next) = next_camera(&cameras, index).filter(|camera| camera.index != index) else {
-            return self.show_toast("No other camera found", false, INFO_TOAST, now);
+            return self.show_toast("No se encontró otra cámara", false, INFO_TOAST, now);
         };
         let text = format!(
-            "Camera {index}: {name}. To start with it next time, set camera_index = {index} in {file}.",
+            "Cámara {index}: {name}. Para empezar con ella la próxima vez, pon camera_index = {index} en {file}.",
             index = next.index,
             name = next.name,
             file = config::DEFAULT_FILE_NAME,
@@ -448,7 +466,7 @@ impl PhotoboothApp {
             .spawn(move || job(&report))
         {
             Ok(handle) => self.jobs.push(handle),
-            Err(e) => self.save_problem = Some(format!("could not start saving ({e})")),
+            Err(e) => self.save_problem = Some(format!("no se pudo empezar a guardar ({e})")),
         }
     }
 
@@ -473,7 +491,7 @@ impl PhotoboothApp {
                         Ok(file_name) => {
                             self.save_problem = None;
                             self.show_toast(
-                                format!("Print saved: {file_name}"),
+                                format!("Impresión guardada: {file_name}"),
                                 false,
                                 INFO_TOAST,
                                 now,
@@ -484,7 +502,7 @@ impl PhotoboothApp {
                 }
                 Report::Printed { file_name, result } => match result {
                     Ok(()) => self.show_toast(
-                        format!("Print saved: {file_name}. Sent to the printer."),
+                        format!("Impresión guardada: {file_name}. Enviada a la impresora."),
                         false,
                         INFO_TOAST,
                         now,
@@ -505,7 +523,7 @@ impl PhotoboothApp {
         let padding = (size * 0.4).round();
         let saving = self.save_problem.iter().map(|problem| {
             (
-                format!("Photos are NOT being saved: {problem}"),
+                format!("Las fotos NO se están guardando: {problem}"),
                 ERROR_RED,
                 Color32::WHITE,
             )
@@ -548,7 +566,7 @@ impl eframe::App for PhotoboothApp {
             if self.quit_guard.press(now) {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             } else {
-                self.show_toast("Press Esc again to quit", false, INFO_TOAST, now);
+                self.show_toast("Presiona Esc otra vez para salir", false, INFO_TOAST, now);
             }
         }
         if input.toggle_fullscreen {
@@ -695,6 +713,15 @@ mod tests {
     use egui::{pos2, vec2};
 
     #[test]
+    fn the_screens_use_crimson_pro_first() {
+        let fonts = fonts();
+        let proportional = &fonts.families[&egui::FontFamily::Proportional];
+        assert_eq!(proportional[0], "Crimson Pro");
+        assert!(proportional.len() > 1, "egui's fonts stay as fallbacks");
+        assert!(fonts.font_data.contains_key("Crimson Pro"));
+    }
+
+    #[test]
     fn fit_rect_letterboxes_wide_image_in_square_area() {
         let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(100.0, 100.0));
         assert_eq!(
@@ -746,7 +773,7 @@ mod tests {
         assert_eq!(
             effective_status(running, STALL_TIMEOUT),
             CameraStatus::Failed {
-                reason: "The camera stopped sending pictures.".into()
+                reason: "La cámara dejó de enviar imágenes.".into()
             }
         );
         assert_eq!(
@@ -770,7 +797,7 @@ mod tests {
         assert_eq!(
             effective_status(CameraStatus::Starting, START_TIMEOUT),
             CameraStatus::Failed {
-                reason: "The camera did not start.".into()
+                reason: "La cámara no arrancó.".into()
             }
         );
     }
