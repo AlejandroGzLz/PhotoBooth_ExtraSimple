@@ -4,6 +4,7 @@
 mod cli;
 mod config;
 mod session;
+mod storage;
 
 fn main() {
     let args = <cli::Args as clap::Parser>::parse();
