@@ -1,7 +1,7 @@
 # Event setup, Spanish screens and direct printing: design
 
 - **Date:** 2026-12-04
-- **Status:** proposed, waiting for the owner's approval.
+- **Status:** approved by the owner on 2026-12-04.
 - **Builds on:** [the first design](2026-12-04-photobooth-design.md), the MVP
   merged in PR #1. Everything there still holds unless this document changes
   it.
