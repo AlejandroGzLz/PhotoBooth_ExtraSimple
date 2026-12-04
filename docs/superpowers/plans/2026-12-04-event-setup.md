@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Turn the MVP into the owner's event workflow on Windows: an event setup screen (template, two lines of text, color, printer), Spanish screens, a 5-second countdown with beeps, a 20-second "Procesando…" pause showing the photos, square originals in one folder per day with a yearly cleanup, the event text drawn on the print in Crimson Pro, and prints sent straight to the Canon printer.
+**Goal:** Turn the MVP into the owner's event workflow on Windows: an event setup screen (template, two lines of text, color, background, printer), Spanish screens in Crimson Pro on the background chosen for the event (red curtain, confetti or fireworks), a 5-second countdown with beeps, a 20-second "Procesando…" pause showing the photos, square originals in one folder per day with a yearly cleanup, the event text drawn on the print, and prints sent straight to the Canon printer.
 
-**Architecture:** Same binary crate. New pure, unit-tested modules (`event.rs`, `print/text.rs`, `sound.rs`) and pure additions to `config.rs`, `session.rs`, `storage.rs`, `print/layout.rs`, `print/compose.rs` and `print/printer.rs` carry the rules. Thin shells do the rest: `print/windows.rs` (GDI printing, printer list, shell) and `ui/` (split into the app, the event screen and the booth screen). Slow work (template decoding, previews, prints, saving, deleting, printing) runs in background jobs.
+**Architecture:** Same binary crate. New pure, unit-tested modules (`event.rs`, `print/text.rs`, `sound.rs`, `ui/backdrop.rs`) and pure additions to `config.rs`, `session.rs`, `storage.rs`, `print/layout.rs`, `print/compose.rs` and `print/printer.rs` carry the rules. Thin shells do the rest: `print/windows.rs` (GDI printing, printer list, shell) and `ui/` (split into the app, the event screen and the booth screen). Slow work (template decoding, previews, prints, saving, deleting, printing, drawing the curtain) runs in background jobs.
 
 **Tech Stack:** Rust 2024, eframe/egui 0.38 (glow), image 0.25, harfrust 0.15 + skrifa 0.49 + vello_cpu 0.4 (already compiled by egui), windows-sys 0.61 (Windows only, already compiled by winit), chrono 0.4, serde + toml 1, anyhow, log; tempfile for tests.
 
@@ -25,6 +25,7 @@
 - Names, relative to the folder the app starts in: photos `fotos`, templates `plantillas`, remembered event `ultimo-evento.toml`. Day folders are `AAAA-MM-DD` (`%Y-%m-%d`); prints go to the day folder's `impresiones`. File names stay `photobooth_AAAAMMDD_HHMMSS_N.jpg` and `…_print.jpg`.
 - Values: countdown 5 s (1–10); "Procesando…" 20 s (1–60); beep 880 Hz for 150 ms, shutter 1320 Hz for 300 ms, 5 ms fades; event day = date of (now − 6 h); back to the event screen after 2 h without a session on a new event day; a day folder is old when its date is more than 12 calendar months before the event day; colors Naranja `#D57C2F`, Dorado `#C7A34F`, Gris oscuro `#3B3B3B`; text boxes (x, y, width, height) (108, 1385, 380, 168) and (708, 1385, 380, 168) in a 1200 × 1800 template; 10 px between two lines; at most 40 characters per line; a line under 32 px gets a warning.
 - A photo or print is never overwritten. Saved photos and prints are never mirrored; only the live preview is.
+- The look (spec decision 15): the mockups in `docs/superpowers/specs/2026-12-04-backgrounds/` fix the screens' positions, sizes and colors and the drawing of the backgrounds; their numbers are for a 1280 × 720 screen. A booth layout maps them to the screen with `s = min(width / 1280, height / 720)`, the 1280 × 720 box centered. Every text on screen is Crimson Pro. Booth colors: text ivory `#F7EEDC` with a dark shadow, frames and bar gold `#C7A34F`, the countdown number `#F0D78E`.
 - Nothing slow runs on the UI thread: decoding a template, composing a preview or print, saving, deleting, printing and opening the maintenance tool or a folder all go through `spawn_job`. One exception: the embedded template may be decoded once at startup, before the first frame.
 - A new item that only a later task uses gets `#[allow(dead_code)] // used from Task N` (N: the first task whose Consumes names it), and Task N removes it. Every task marks its own new items this way; clippy's `-D warnings` fails otherwise. An item used only by Windows code (`print/windows.rs`, `sound::play`) gets `#[cfg_attr(not(windows), allow(dead_code))]` for good; Task 9 converts Task 8's markers on such items. At the end, `grep -rn 'allow(dead_code)' src | grep -v 'cfg_attr(not(windows)'` prints nothing.
 - Before every commit: `cargo fmt --all`, `cargo clippy --all-targets --locked -- -D warnings` and `cargo test --locked` pass.
@@ -33,11 +34,12 @@
 
 ## Review Focus
 
-1. **A double click or double tap on "Comenzar evento"** (or Enter pressed twice). The second press lands on the booth screen. A reasonable person expects no photo session to start. Pinned by `presses_right_after_starting_the_event_are_ignored` in Task 15 and the double-Enter check in Task 17.
+1. **A double click or double tap on "Comenzar evento"** (or Enter pressed twice). The second press lands on the booth screen. A reasonable person expects no photo session to start. Pinned by `presses_right_after_starting_the_event_are_ignored` in Task 15 and the double-Enter check in Task 19.
 2. **A print result that arrives late:** after the next group's session started, or after the operator went back to the event screen. Expected: "Procesando…" shows only the current session's print state; a late failure still shows as a red message. Pinned by `print_progress_ignores_other_sessions` in Task 14.
 3. **A template that isn't 1200 × 1800, or is a JPEG.** Expected: the text boxes and the color sample scale with it, and the text stays inside the scaled boxes. Pinned by `text_boxes_scale_with_the_template`, `decoration_is_sampled_where_the_line_is_at_any_size` and `from_file_reads_png_and_jpeg` in Task 3, and `text_stays_inside_the_scaled_boxes_of_a_smaller_template` in Task 5.
 4. **Printer names with spaces, accents or "(Copia 1)".** Expected: printing, matching the remembered printer and the maintenance fallback all use the exact name. Pinned by `printer_names_keep_accents_and_spaces` in Task 8 and `a_missing_printer_falls_back_to_the_default_with_a_note` in Task 16.
-5. **The guest button pressed while the event screen is open** (it types Space or Enter, and stays plugged in). Expected: it never starts the event, quits or changes a choice; at worst it adds a space that trimming removes. Pinned by the event screen opening with the cursor in "Texto 1era línea" (Task 15) and the Space-and-Enter check in Task 17.
+5. **The guest button pressed while the event screen is open** (it types Space or Enter, and stays plugged in). Expected: it never starts the event, quits or changes a choice; at worst it adds a space that trimming removes. Pinned by the event screen opening with the cursor in "Texto 1era línea" (Task 15) and the Space-and-Enter check in Task 19.
+6. **A slow booth computer, or a window that changes size** (an old laptop; `--windowed` resized). Expected: the screen keeps responding while the curtain is drawn (the plain curtain color shows until then), the curtain is redrawn for the new size, and the amount of confetti and stars follows the size instead of growing without end. Pinned by `the_curtain_texture_is_made_once_per_size` in Task 18 and `confetti_keeps_the_same_amount` and `stars_follow_the_screen_size` in Task 17.
 
 ## Calls this plan makes
 
@@ -51,6 +53,13 @@ The spec leaves these to the builder. The tasks below carry them out, with a tes
 - **Settings warnings** name each problem setting in one Spanish sentence; the other settings apply.
 - **A print failure** shows in red under the bar while its own "Procesando…" is on screen, and as a red toast otherwise.
 - **The terminal** (`--list-cameras`, `--help`) stays in English: it is not the screen the staff use.
+- **Backgrounds:**
+  - All three use the curtain mockups' positions.
+  - The curtain's fabric is computed in a job at the screen's size in pixels, closed and open, and kept as two textures. Its gold trim is painted with egui shapes every frame.
+  - Confetti and fireworks are simulated in screen points with a seeded generator and painted with egui shapes. The fireworks' "lighter" blending is egui's additive color (`Color32::additive`).
+  - There is no setting to stop the motion.
+- **Scale:** egui's zoom factor is set so the window is at least 1280 × 720 points with the design's proportions (`ui_scale`). The event screen keeps the mockup's sizes on any monitor.
+- **The countdown ring** empties during each second, starting full when the number changes.
 
 ---
 
@@ -59,23 +68,25 @@ The spec leaves these to the builder. The tasks below carry them out, with a tes
 | File | Responsibility | Tasks |
 |---|---|---|
 | `src/config.rs`, `photobooth.example.toml` | Settings, loaded key by key | 1 |
-| `src/event.rs` (new) | Event day, lines, colors, Spanish date, the new-day rule, `ultimo-evento.toml` | 2 |
+| `src/event.rs` (new) | Event day, lines, colors, backgrounds, Spanish date, the new-day rule, `ultimo-evento.toml` | 2 |
 | `assets/print-template.png` (moved from `Plantilla_sin_logos.png`) | The included template | 3 |
 | `src/print/layout.rs` | Included template, text boxes, decoration color, template files | 3 |
 | `assets/fonts/CrimsonPro.ttf`, `assets/fonts/OFL.txt` (new) | Font and license | 4 |
 | `src/print/text.rs` (new) | Missing characters, fitting lines, drawing them | 4 |
 | `src/print/compose.rs` | Event text on the print, square originals | 5 |
-| `src/session.rs` | Countdown announcements, "Procesando…" | 6 |
+| `src/session.rs` | Countdown announcements, "Procesando…", the time left in the countdown | 6, 18 |
 | `src/storage.rs` | Day folders, cleanup decision and deletion, Spanish errors | 7 |
 | `src/print/printer.rs` | Where a print goes, page placement, bitmap rows, messages, maintenance helpers, the cross-platform facade | 8, 9 |
 | `src/print/windows.rs` (new, Windows only) | Printer list, GDI printing, shell | 9 |
 | `src/sound.rs` (new) | Tone WAVs and playing them | 10 |
-| `src/ui/mod.rs` (was `src/ui.rs`) | The app: screens, camera, jobs, reports, shared drawing | 11–16 |
-| `src/ui/booth_screen.rs` (new) | Guest screen: preview, countdown, photos, "Procesando…" | 11–15 |
+| `src/ui/mod.rs` (was `src/ui.rs`) | The app: screens, camera, jobs, reports, shared drawing, font and scale | 11–16, 18 |
+| `src/ui/booth_screen.rs` (new) | Guest screen: layouts, preview, countdown, photos, "Procesando…", painting the background | 11–15, 18 |
 | `src/ui/event_screen.rs` (new) | Event setup screen | 15, 16 |
+| `src/ui/backdrop.rs` (new) | The three backgrounds: the curtain's fabric and trim, the confetti, the fireworks, the plain grounds | 17 |
 | `src/camera/mod.rs`, `src/camera/webcam.rs` | Spanish failure reasons | 12 |
 | `src/main.rs` | Module list, startup | 1, 2, 3, 10, 13 |
-| `.github/workflows/ci.yml`, `README.md`, `CLAUDE.md`, `.gitignore` | Windows download, docs | 17 |
+| `.github/workflows/ci.yml`, `README.md`, `CLAUDE.md`, `.gitignore` | Windows download, docs | 19 |
+| `docs/superpowers/specs/2026-12-04-backgrounds/` | The approved mockups: the reference for the look (read, never built) | 15, 17, 18 |
 
 ---
 
@@ -615,6 +626,20 @@ fn the_font_line_box_is_centered_vertically() {
 }
 
 #[test]
+fn a_line_limited_by_width_is_centered_vertically() {
+    // Long enough to be limited by the width, and no descenders, so the ink ends at the baseline.
+    let area = Slot { x: 0, y: 0, width: 380, height: 168 };
+    let fitted = fit_lines(&["Valentina Hernandez".into()], area);
+    let size = fitted[0].size;
+    assert!(size < 100.0, "{size}");
+    let baseline = (168.0 - 1138.0 * size / 1024.0) / 2.0 + 918.0 * size / 1024.0;
+    let mut image = RgbImage::from_pixel(380, 168, Rgb([255, 255, 255]));
+    draw_lines(&mut image, &fitted, [0, 0, 0]);
+    let bottom = image.enumerate_pixels().filter(|(_, _, p)| p.0[0] < 128).map(|(_, y, _)| y).max().unwrap();
+    assert!((bottom as f32 - baseline).abs() <= 2.0, "{bottom} vs {baseline}");
+}
+
+#[test]
 fn missing_characters_are_reported_and_left_out() {
     assert_eq!(missing_chars("Ana 😀 y Luis 😀🎉"), ['😀', '🎉']);
     assert_eq!(missing_chars("Mis XV Años, ¡qué fiesta!"), Vec::<char>::new());
@@ -627,7 +652,7 @@ fn missing_characters_are_reported_and_left_out() {
 
 - [ ] **Step 4: Run `cargo test print::text`.** Expected: compile errors.
 - [ ] **Step 5: Implement `src/print/text.rs`** as described above. The spike already drew with vello_cpu this way. If it still cannot, the spec's fallback is `ab_glyph_rasterizer`: then the lockfile `diff` shows exactly that one package, and the commit message says why.
-- [ ] **Step 6: Run `cargo test print::text`.** Expected: 9 passed. Then the full suite, clippy and the lockfile `diff`.
+- [ ] **Step 6: Run `cargo test print::text`.** Expected: 10 passed. Then the full suite, clippy and the lockfile `diff`.
 - [ ] **Step 7: Commit** — "Draw the event text with Crimson Pro".
 
 ---
@@ -1143,7 +1168,10 @@ fn the_photo_sound_is_longer_than_the_beep() {
 - Modify: `src/ui/mod.rs`, `src/ui/booth_screen.rs`, `src/camera/mod.rs`, `src/camera/webcam.rs`
 
 **Interfaces:**
-- Produces: `idle_prompt(shots)` gives `"Presiona el botón o toca la pantalla para tomar {shots} fotos"`, and `"… para tomar una foto"` for one. The start screen no longer shows the photo folder.
+- Consumes: `FONT` (Task 4).
+- Produces:
+  - `idle_prompt(shots)` gives `"Presiona el botón o toca la pantalla para tomar {shots} fotos"`, and `"… para tomar una foto"` for one. The start screen no longer shows the photo folder.
+  - `pub fn fonts() -> egui::FontDefinitions` in `ui/mod.rs`: egui's default definitions with `"Crimson Pro"` (`FontData::from_static(FONT)`) inserted first in the `Proportional` family; egui's own fonts stay after it for characters Crimson Pro lacks. `PhotoboothApp::new` calls `cc.egui_ctx.set_fonts(fonts())`, so every text on screen is in Crimson Pro (spec decision 15).
 
 Texts (the spec's table, plus the rest):
 
@@ -1174,11 +1202,22 @@ Texts (the spec's table, plus the rest):
 
 `--list-cameras` output and `cli.rs` help stay in English (they are for the terminal, not the screen).
 
-- [ ] **Step 1: Update the tests** that assert these texts (`idle_prompt_counts_the_photos`, the `effective_status` and `shown_status` tests, camera tests that compare reasons) to the Spanish texts.
+- [ ] **Step 1: Update the tests** that assert these texts (`idle_prompt_counts_the_photos`, the `effective_status` and `shown_status` tests, camera tests that compare reasons) to the Spanish texts, and add:
+
+```rust
+#[test]
+fn the_screens_use_crimson_pro_first() {
+    let fonts = fonts();
+    let proportional = &fonts.families[&egui::FontFamily::Proportional];
+    assert_eq!(proportional[0], "Crimson Pro");
+    assert!(proportional.len() > 1, "egui's fonts stay as fallbacks");
+    assert!(fonts.font_data.contains_key("Crimson Pro"));
+}
+```
 - [ ] **Step 2: Run `cargo test`.** Expected: those tests fail with the English texts.
-- [ ] **Step 3: Translate.**
+- [ ] **Step 3: Translate, and switch the font.** Remove the `#[allow(dead_code)]` on `FONT` if Task 4 left one and nothing else needs it.
 - [ ] **Step 4: Run `cargo test` and clippy.** Expected: all pass. `grep -rn '"[A-Z][a-z][^"]*"' src/ui src/camera` shows no English text that reaches the screen.
-- [ ] **Step 5: Commit** — "Booth screen and camera messages in Spanish".
+- [ ] **Step 5: Commit** — "Booth screen and camera messages in Spanish, in Crimson Pro".
 
 ---
 
@@ -1188,9 +1227,9 @@ Texts (the spec's table, plus the rest):
 - Modify: `src/ui/mod.rs`, `src/ui/booth_screen.rs`, `src/main.rs`
 
 **Interfaces:**
-- Consumes: `event_day` (Task 2), `Layout::included` (3), `EventText`, `compose_print`, `crop_to_shape` (5), `day_dir`, `prints_dir` (7), `print_target`, `print_error_message`, `send_print` (8, 9).
+- Consumes: `event_day`, `Background` (Task 2), `Layout::included` (3), `EventText`, `compose_print`, `crop_to_shape` (5), `day_dir`, `prints_dir` (7), `print_target`, `print_error_message`, `send_print` (8, 9).
 - Produces:
-  - `pub struct EventSetup { pub layout: Arc<Layout>, pub text: EventText, pub printer: Option<String>, pub event_day: NaiveDate }` with `pub fn default_for(now: NaiveDateTime) -> EventSetup` (included template, no text, no printer, `event_day(now)`). The app holds one; Task 15 builds it from the event screen.
+  - `pub struct EventSetup { pub layout: Arc<Layout>, pub text: EventText, pub printer: Option<String>, pub event_day: NaiveDate, pub background: Background }` with `pub fn default_for(now: NaiveDateTime) -> EventSetup` (included template, no text, no printer, `event_day(now)`, `Background::RedCurtain`). The app holds one; Task 15 builds it from the event screen, and Task 18 paints its background.
   - `PhotoboothApp::new(cc, config, warnings, choice)` (no layout argument; it starts with `EventSetup::default_for(Local::now().naive_local())`).
   - Reports: `PrintReady { session: u64, print: RgbImage, saved: Result<String, String>, sending: bool }` (`sending`: saved and the target is not `Nowhere`) and `Printed { session: u64, result: Result<(), String> }` (`Err` holds the whole `print_error_message`).
 
@@ -1208,7 +1247,10 @@ Behavior:
 fn the_default_setup_uses_the_included_template_and_the_event_day() {
     let setup = EventSetup::default_for(NaiveDate::from_ymd_opt(2026, 12, 5).unwrap().and_hms_opt(3, 0, 0).unwrap());
     assert_eq!(setup.event_day, NaiveDate::from_ymd_opt(2026, 12, 4).unwrap());
-    assert_eq!((setup.layout.shots(), setup.text.clone(), setup.printer.clone()), (3, EventText::default(), None));
+    assert_eq!(
+        (setup.layout.shots(), setup.text.clone(), setup.printer.clone(), setup.background),
+        (3, EventText::default(), None, Background::RedCurtain)
+    );
 }
 ```
 
@@ -1228,43 +1270,66 @@ fn the_default_setup_uses_the_included_template_and_the_event_day() {
 **Interfaces:**
 - Consumes: `Action`, `processing_left` (Task 6), `Sound`, `play` (10), the reports (13).
 - Produces:
-  - `pub struct ProcessingLayout { pub title: Rect, pub photos: Vec<Rect>, pub print: Rect, pub bar: Rect, pub status: Rect }` and `pub fn processing_layout(screen: Rect, photo_shape: (u32, u32), print_shape: (u32, u32), photos: usize) -> ProcessingLayout` — title on top; the photos side by side in the order taken; the print to their right; the bar under the photos; the status line under the bar.
+  - `pub fn design_scale(screen: Rect) -> f32` — `min(width / 1280, height / 720)` — and `pub fn from_design(screen: Rect, design: Rect) -> Rect` — a rect given in the mockups' 1280 × 720 box, scaled by `design_scale` inside that box centered on the screen (Global Constraints, "The look"). Task 18 uses both.
+  - `pub struct ProcessingLayout { pub title: Rect, pub photos: Vec<Rect>, pub print: Rect, pub bar: Rect, pub status: Rect }` and `pub fn processing_layout(screen: Rect, photo_shape: (u32, u32), print_shape: (u32, u32), photos: usize) -> ProcessingLayout` — `Telon-Procesando.dc.html`, in design numbers: title (0, 128, 1280 × 46); the row (96, 200, 800 × 256) split into `photos` equal cells with 16 between them, each photo fitted to `photo_shape` and centered in its cell, in the order taken; the print fitted to `print_shape` and centered in (928, 200, 256 × 384); the bar (96, 486, 800 × 10); the status line (96, 516, 800 × 40).
   - `#[derive(Debug, Clone, PartialEq, Eq)] pub enum PrintState { Composing, Sending, Printed, Saved, Failed(String) }`
   - `pub struct PrintProgress` with `pub fn new(session: u64) -> PrintProgress` (state `Composing`), `pub fn update(&mut self, session: u64, state: PrintState) -> bool` (false, and nothing changes, for another session), `pub fn state(&self) -> &PrintState`, `pub fn status_text(&self) -> Option<(String, bool)>` (text, is error): `Composing` → `None`; `Sending` → "Enviando a la impresora…"; `Printed` → "¡Listo! Recoge tu foto en la impresora."; `Saved` → "Tu foto quedó guardada."; `Failed(m)` → `(m, true)`.
   - `pub fn sound_for(action: Action) -> Sound` — `Number` → `Beep`, `TakePhoto` → `Shutter`.
+  - `pub fn paint_shadowed(painter: &egui::Painter, pos: Pos2, galley: Arc<Galley>, color: Color32, s: f32)` — paints a laid-out text with the text shadow below: the galley in black at 80 % at `pos + (0, 2·s)`, then in `color` at `pos` (`Painter::galley_with_override_text_color`). Every text on the booth screen uses it; Task 18 too.
 
 Behavior:
 - `PrintReady` maps to `Failed("No se pudo guardar la impresión: {e}")`, `Sending` or `Saved`; `Printed` to `Printed` or `Failed(message)`.
 - A failure shows in the status line while its own session's "Procesando…" is on screen; otherwise (an older session, or after "Procesando…" ended) it shows as a red toast for 8 s. Other reports for an older session change nothing on screen. The success toasts from Task 13 go away.
-- Paint `Phase::Processing`: "Procesando…"; the session's squares; the print once composed, else "Preparando tu impresión…" in its place; the bar from `processing_left`; the status line (red for errors).
+- Paint `Phase::Processing` as the mockup does, with `s = design_scale(screen)`:
+  - "Procesando…" at 46·s, centered in `title`;
+  - the session's squares, each with a 2·s gold border inside its rect and a shadow (offset 12·s down, blur 30·s, black at 60 %: `epaint::Shadow` and its `as_shape`);
+  - the print once composed, with a shadow (16·s down, blur 40·s, black at 60 %); until then "Preparando tu impresión…" centered in its rect;
+  - the bar: a track in ivory at 18 % and, from the left, a gold part `processing_left` of its width (the time left), both with corners of 5·s;
+  - the status line at 32·s, centered; errors in `#FF8A80`, a red that reads on the dark backgrounds.
+  - Texts are ivory, painted with `paint_shadowed`. The background stays as it is until Task 18.
 - Each `Action` plays `sound_for(action)` when `config.sound`, before the photo is taken.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```rust
+fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
+    Rect::from_min_size(pos2(x, y), vec2(w, h))
+}
+
+fn assert_close(a: Rect, b: Rect) {
+    assert!((a.min - b.min).length() < 0.01 && (a.max - b.max).length() < 0.01, "{a:?} != {b:?}");
+}
+
 #[test]
-fn processing_layout_fits_wide_and_square_ish_screens() {
-    for (w, h) in [(1920.0, 1080.0), (1280.0, 720.0), (1024.0, 768.0)] {
-        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, h));
-        let l = processing_layout(screen, (431, 431), (1200, 1800), 3);
-        assert_eq!(l.photos.len(), 3);
-        let mut all = l.photos.clone();
-        all.extend([l.print, l.bar, l.title, l.status]);
-        for (i, a) in all.iter().enumerate() {
-            assert!(screen.contains_rect(*a), "{w}x{h}: {a:?}");
-            for b in &all[i + 1..] {
-                let overlap = a.intersect(*b);
-                assert!(overlap.width() <= 0.0 || overlap.height() <= 0.0, "{w}x{h}: {a:?} {b:?}");
-            }
-        }
-        for p in &l.photos {
-            assert!((p.width() / p.height() - 1.0).abs() < 0.01 && p.width() >= w / 5.0, "{w}x{h}: {p:?}");
-        }
-        assert!((l.print.width() / l.print.height() - 1200.0 / 1800.0).abs() < 0.01);
-        assert!(l.photos.windows(2).all(|p| p[0].right() <= p[1].left()));
-        assert!(l.photos.iter().all(|p| p.right() <= l.print.left() && p.bottom() <= l.bar.top()));
-        assert!(l.bar.bottom() <= l.status.top());
+fn processing_follows_the_mockup_on_a_1280_by_720_screen() {
+    let l = processing_layout(rect(0.0, 0.0, 1280.0, 720.0), (1080, 1080), (1200, 1800), 3);
+    assert_eq!(l.photos.len(), 3);
+    for (photo, x) in l.photos.iter().zip([96.0, 368.0, 640.0]) {
+        assert_close(*photo, rect(x, 200.0, 256.0, 256.0));
     }
+    assert_close(l.title, rect(0.0, 128.0, 1280.0, 46.0));
+    assert_close(l.print, rect(928.0, 200.0, 256.0, 384.0));
+    assert_close(l.bar, rect(96.0, 486.0, 800.0, 10.0));
+    assert_close(l.status, rect(96.0, 516.0, 800.0, 40.0));
+}
+
+#[test]
+fn processing_scales_and_centers_on_other_screens() {
+    let wide = processing_layout(rect(0.0, 0.0, 1920.0, 1080.0), (1080, 1080), (1200, 1800), 3);
+    assert_close(wide.print, rect(1392.0, 300.0, 384.0, 576.0));
+    let square_ish = rect(0.0, 0.0, 1024.0, 768.0);
+    let l = processing_layout(square_ish, (1080, 1080), (1200, 1800), 3);
+    assert_close(l.photos[0], rect(76.8, 256.0, 204.8, 204.8));
+    let mut all = l.photos.clone();
+    all.extend([l.title, l.print, l.bar, l.status]);
+    assert!(all.iter().all(|r| square_ish.contains_rect(*r)), "{all:?}");
+}
+
+#[test]
+fn other_photo_shapes_are_fitted_in_equal_cells() {
+    let l = processing_layout(rect(0.0, 0.0, 1280.0, 720.0), (400, 300), (1200, 1800), 2);
+    assert_close(l.photos[0], rect(121.333, 200.0, 341.333, 256.0));
+    assert_close(l.photos[1], rect(529.333, 200.0, 341.333, 256.0));
 }
 
 #[test]
@@ -1292,7 +1357,7 @@ fn numbers_beep_and_photos_click() {
 - [ ] **Step 2: Run `cargo test ui`.** Expected: compile errors.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run `cargo test` and clippy.** Expected: all pass.
-- [ ] **Step 5: Run it headless** (release, `--test-pattern --windowed`): Space, then screenshots at 21 s and 30 s. Expected: three square photos with the marker left of center (not mirrored), the print on the right, the bar, "Tu foto quedó guardada."; at 30 s the bar is about half; at 42 s the start screen is back.
+- [ ] **Step 5: Run it headless** (release, `--test-pattern --windowed`): Space, then screenshots at 21 s and 30 s. Expected: three square photos in gold frames with the marker left of center (not mirrored), the print on the right, the bar, "Tu foto quedó guardada."; placed as in `Telon-Procesando.dc.html`; at 30 s the bar is about half; at 42 s the start screen is back.
 - [ ] **Step 6: Commit** — "Procesando: show the photos, the print and its state; play sounds".
 
 ---
@@ -1304,26 +1369,44 @@ fn numbers_beep_and_photos_click() {
 - Modify: `src/ui/mod.rs`, `src/ui/booth_screen.rs`
 
 **Interfaces:**
-- Consumes: `event_lines`, `TextColor`, `suggest_color`, `event_day`, `back_to_event_screen` (Task 2); `Layout::from_file`, `Layout::included`, `template_files`, `template_label`, `decoration_color`, `TEXT_BOXES` (3); `fit_lines`, `missing_chars`, `MIN_READABLE_SIZE` (4); `compose_print`, `EventText` (5); `open_folder` (9); `EventSetup` (13).
+- Consumes: `event_lines`, `TextColor`, `Background`, `suggest_color`, `event_day`, `back_to_event_screen` (Task 2); `Layout::from_file`, `Layout::included`, `template_files`, `template_label`, `decoration_color`, `TEXT_BOXES` (3); `fit_lines`, `missing_chars`, `MIN_READABLE_SIZE` (4); `compose_print`, `EventText` (5); `open_folder` (9); `EventSetup` (13).
 - Produces:
   - `pub fn field_warnings(line1: &str, line2: &str, text_box: Slot) -> [Vec<String>; 2]` — per field: `"Estos caracteres no se pueden imprimir: {chars joined with " "}"`, and `"La línea es muy larga; se imprimirá pequeña."` when its fitted size is under `MIN_READABLE_SIZE`. The lines from `fit_lines(&event_lines(line1, line2), text_box)` belong, in order, to the fields that still have text after removing missing characters and trimming.
   - `#[derive(Default)] pub struct Refresh` with `pub fn changed(&mut self)`, `pub fn start(&mut self) -> bool` (true, and the job counts as running, when no preview job runs and the inputs changed since the last one started), `pub fn finished(&mut self)`.
   - `pub fn next_index(current: usize, len: usize, step: i32) -> usize` — moves within `0..len`, without wrapping.
   - `pub const ENTRY_GRACE: Duration = Duration::from_secs(1);` and `pub fn booth_accepts_press(entered_at: Instant, now: Instant) -> bool` (in `booth_screen.rs`).
   - `enum Screen { Event, Booth }` in `mod.rs`; the app starts on `Event`.
+  - `pub fn ui_scale(window_px: Vec2) -> f32` in `mod.rs` — `min(width / 1280, height / 720)`, never below 0.5 (a minimized window). Every frame, `PhotoboothApp` computes the window's size in pixels (`ctx.content_rect().size() * ctx.pixels_per_point()`) and, when `ui_scale(size) / ctx.native_pixels_per_point().unwrap_or(1.0)` differs from `ctx.zoom_factor()` by more than 0.001, sets it with `ctx.set_zoom_factor`. Both screens then measure at least 1280 × 720 points, so the mockups' numbers apply as points.
 
-The event screen (egui widgets, text at least 22 px, readable from a meter away), top to bottom:
+The event screen looks like `Evento.dc.html`. Its numbers are points:
+- **Layout:** ground `#1D1316` and ivory text `#F7EEDC`; margins 40 above and below, 48 at the sides. The form fills the left. A column 300 wide sits 48 to its right, holding:
+  - the preview, 280 × 420, with a shadow (14 down, blur 36, black at 55 %);
+  - under it, the camera view, 120 × 120 with corners 6, and its state at 20 after a dot 12 wide (`#5BBF7A` when the camera is ready).
+- **The form:** the title at 40. Then rows, 12 apart, each a label at 21 in a column 190 wide, then 20 before its field.
+- **Fields and drop-downs:** 44 high, fill `#2B1E22`, a 1 border `#6E5A3A`, corners 8. Drop-downs are 300 wide with text at 20; text fields are 420 wide with text at 22.
+- **Other buttons** ("Abrir carpeta de plantillas", "Mantenimiento de la impresora"): 44 high, no fill, a 1 border `#8C7448`, text at 18.
+- **Colors and backgrounds:** round buttons 44 high with corners 22, each a dot 24 wide of its color and the label at 20. The chosen one has a 3 ivory border. Dots:
+  - the three text colors, with Gris oscuro's ringed 1 in `#8A8A8A`;
+  - Telón rojo `#8E1424`, Confeti `#1C5E5B`, Fuegos artificiales `#1A2350` ringed 1 in `#5A6496`.
+- **Notes** at 16 in `#CBBDA9`; warnings in `#E8CD86`; errors in `#FF8A80`.
+- **The bottom of the form:** the date and folder lines (Task 16) at 19 in `#E6DACA`. Then the start row:
+  - "Comenzar evento": 64 high across the rest of the row, gold `#C7A34F`, text `#1D1316` at 30, corners 10;
+  - "Salir": 64 high, no fill, a 1 border `#8C7448`, text at 22.
+- The keyboard focus is a 3 outline in `#E8CD86`. The form scrolls if it does not fit.
+
+Top to bottom:
 - "Configuración del evento".
 - "Plantilla:" drop-down: "Plantilla sin logos (incluida)", then `template_files(config.templates_dir)` shown with `template_label`, re-read on the frame the list opens; next to it "Abrir carpeta de plantillas" (`open_folder` in a job; failure: "No se pudo abrir la carpeta de plantillas: {e}."). Choosing loads the template in a job (`Layout::from_file` or `included`) tagged with a generation number; a result for an older choice is dropped. When loaded, `suggest_color(decoration_color(...))` replaces the color if it gives one. Under the list: "Cargando la plantilla…" or the error.
 - "Texto 1era línea:" and "Texto 2da línea:" (`TextEdit::singleline`, `char_limit(40)`), each with its `field_warnings` underneath. The screen opens with the cursor in the first field. Enter in a field only leaves it.
-- "Color del texto:" three swatches with their labels; the chosen one is outlined.
+- "Color del texto:" the three colors as round buttons.
+- "Fondo:" `Background::ALL` as round buttons with their `label()`, "Telón rojo" first.
 - The preview: `compose_print(&layout, &[], &text)` in a job driven by `Refresh` (a change while a job runs is drawn right after it), fitted beside a small live camera view with "Cámara lista", "Iniciando la cámara…" or the failure reason.
-- "Comenzar evento", large; disabled while loading ("Espera: se está cargando la plantilla.") or after a failure ("Elige otra plantilla: {reason}"). Pressing it builds `EventSetup { layout, text: EventText { lines: event_lines(line1, line2), color: color.rgb() }, printer: None, event_day: event_day(now) }` (Task 16 fills the printer), switches to `Booth` and records the time (for `ENTRY_GRACE`) and the wall-clock time of the last activity.
+- "Comenzar evento", large; disabled while loading ("Espera: se está cargando la plantilla.") or after a failure ("Elige otra plantilla: {reason}"). Pressing it builds `EventSetup { layout, text: EventText { lines: event_lines(line1, line2), color: color.rgb() }, printer: None, event_day: event_day(now), background }` (Task 16 fills the printer), switches to `Booth` and records the time (for `ENTRY_GRACE`) and the wall-clock time of the last activity.
 - "Salir" closes the app.
 - The existing banners (settings warning, photos not being saved) show on both screens. The camera starts with the app and keeps running on both screens.
 
 Keys:
-- Tab moves, Enter and Space press. On a focused (closed) drop-down, ArrowUp and ArrowDown pick the previous or next entry; on a focused swatch, ArrowLeft and ArrowRight pick the previous or next color (`next_index`; consume the key).
+- Tab moves, Enter and Space press. On a focused (closed) drop-down, ArrowUp and ArrowDown pick the previous or next entry; on a focused color or background button, ArrowLeft and ArrowRight pick the previous or next one in its row (`next_index`; consume the key).
 - On the event screen, trigger keys and taps never start sessions, and C, R and F11 work only while `ctx.wants_keyboard_input()` is false. Esc twice closes the app ("Presiona Esc otra vez para salir").
 - On the booth screen, Esc twice goes back to the event screen ("Presiona Esc otra vez para volver a la configuración"), resetting the booth and dropping the session; photos being saved keep saving. Presses count only when `booth_accepts_press`, and each started session updates the last activity.
 - While the booth is `Idle`, `back_to_event_screen(setup.event_day, last_activity, now)` sends it back to the event screen with both lines emptied and the note "Empezó un nuevo día: escribe el texto del nuevo evento."
@@ -1363,6 +1446,14 @@ fn arrows_move_within_the_list() {
 }
 
 #[test]
+fn the_screens_scale_to_the_window() {
+    assert_eq!(
+        [ui_scale(vec2(1920.0, 1080.0)), ui_scale(vec2(1280.0, 720.0)), ui_scale(vec2(1024.0, 768.0)), ui_scale(vec2(0.0, 0.0))],
+        [1.5, 1.0, 0.8, 0.5]
+    );
+}
+
+#[test]
 fn presses_right_after_starting_the_event_are_ignored() {
     let t0 = Instant::now();
     assert!(!booth_accepts_press(t0, t0 + Duration::from_millis(300)));
@@ -1373,7 +1464,7 @@ fn presses_right_after_starting_the_event_are_ignored() {
 - [ ] **Step 2: Run `cargo test ui`.** Expected: compile errors.
 - [ ] **Step 3: Implement.** Remove the `#[allow(dead_code)]` of every item this task starts using.
 - [ ] **Step 4: Run `cargo test` and clippy.** Expected: all pass.
-- [ ] **Step 5: Run it headless** (release, `--test-pattern --windowed`, a `plantillas` folder holding a copy of `assets/print-template.png` recolored orange with ImageMagick: `convert assets/print-template.png -fill '#D57C2F' -opaque '#C7A34F' plantillas/Naranja.png`). Expected: the event screen with the cursor in the first field; typing "Valentina", Tab, "Mis XV años" updates the preview within about a quarter of a second; choosing "Naranja" switches the color to Naranja; Tab to "Comenzar evento" and Enter shows the booth screen; Esc twice returns with the text kept; a session's print in `fotos/<day>/impresiones` has both lines in both strips.
+- [ ] **Step 5: Run it headless** (release, `--test-pattern --windowed`, a `plantillas` folder holding a copy of `assets/print-template.png` recolored orange with ImageMagick: `convert assets/print-template.png -fill '#D57C2F' -opaque '#C7A34F' plantillas/Naranja.png`). Expected: the event screen, laid out and colored as `Evento.dc.html`, with the cursor in the first field; typing "Valentina", Tab, "Mis XV años" updates the preview within about a quarter of a second; choosing "Naranja" switches the color to Naranja; ArrowRight on "Telón rojo" chooses "Confeti"; Tab to "Comenzar evento" and Enter shows the booth screen; Esc twice returns with the text kept; a session's print in `fotos/<day>/impresiones` has both lines in both strips.
 - [ ] **Step 6: Commit** — "Add the event screen: template, text, color, preview and start".
 
 ---
@@ -1384,10 +1475,10 @@ fn presses_right_after_starting_the_event_are_ignored() {
 - Modify: `src/ui/event_screen.rs`, `src/ui/mod.rs`
 
 **Interfaces:**
-- Consumes: `LastEvent`, `LAST_EVENT_FILE`, `long_date_es` (Task 2); `day_dir`, `prints_dir`, `check_writable`, `clean_old_days` (7); `installed_printers`, `default_printer`, `open_maintenance` (9).
+- Consumes: `LastEvent`, `LAST_EVENT_FILE`, `Background`, `long_date_es` (Task 2); `day_dir`, `prints_dir`, `check_writable`, `clean_old_days` (7); `installed_printers`, `default_printer`, `open_maintenance` (9).
 - Produces:
-  - `#[derive(Debug, Clone, PartialEq, Eq)] pub struct Choices { pub template: Option<String>, pub color: Option<TextColor>, pub printer: Option<String>, pub line1: String, pub line2: String, pub restored_text: bool, pub notes: Vec<String> }` — `template` `None`: the included one; `color` `None`: take the template's suggestion (Dorado when there is none); `printer` `None`: "No imprimir".
-  - `pub fn initial_choices(last: Option<&LastEvent>, templates: &[String], printers: &[String], default_printer: Option<&str>, today: NaiveDate) -> Choices` — the remembered template if it is in `templates`, with its remembered color; the remembered printer if it is in `printers`, a remembered "No imprimir" as is, otherwise `default_printer` if it is in `printers`, otherwise `None`; the lines from `lines_for(today)`. Notes: `"La plantilla «{label}» ya no está en la carpeta de plantillas; se eligió la plantilla incluida."` and `"La impresora «{name}» ya no está instalada; se eligió «{other}»."` (`{other}` is the printer chosen instead, or "No imprimir").
+  - `#[derive(Debug, Clone, PartialEq, Eq)] pub struct Choices { pub template: Option<String>, pub color: Option<TextColor>, pub background: Background, pub printer: Option<String>, pub line1: String, pub line2: String, pub restored_text: bool, pub notes: Vec<String> }` — `template` `None`: the included one; `color` `None`: take the template's suggestion (Dorado when there is none); `printer` `None`: "No imprimir".
+  - `pub fn initial_choices(last: Option<&LastEvent>, templates: &[String], printers: &[String], default_printer: Option<&str>, today: NaiveDate) -> Choices` — the remembered template if it is in `templates`, otherwise the included one; the remembered color when the remembered template is found or was the included one (a missing template's color is dropped, so the included template suggests one); the remembered background, else `Telón rojo`; the remembered printer if it is in `printers`, a remembered "No imprimir" as is, otherwise `default_printer` if it is in `printers`, otherwise `None`; the lines from `lines_for(today)`. Notes: `"La plantilla «{label}» ya no está en la carpeta de plantillas; se eligió la plantilla incluida."` and `"La impresora «{name}» ya no está instalada; se eligió «{other}»."` (`{other}` is the printer chosen instead, or "No imprimir").
   - `pub fn printer_notice(printers: &[String], command: &[String], windows: bool) -> Option<&'static str>` — a command: "Se usa el comando de impresión de photobooth.toml."; on Windows with no printers: "No hay impresoras instaladas: las impresiones solo se guardarán."; otherwise `None`.
   - `pub fn date_line(day: NaiveDate) -> String` ("Hoy es {long_date_es}") and `pub fn folder_line(output_dir: &Path, day: NaiveDate) -> String` ("Las fotos se guardan en: {day_dir}").
 
@@ -1395,7 +1486,7 @@ Behavior:
 - At startup: `initial_choices(LastEvent::load(Path::new(LAST_EVENT_FILE)).as_ref(), &template_files(…), &installed_printers(), default_printer().as_deref(), event_day(now))`; restored lines show "Texto recuperado del evento de hoy. Cámbialo si es otro evento." under the fields; notes show on the event screen. When `Choices.color` is `Some`, the first load of that template keeps it instead of the suggestion; later template choices suggest as in Task 15.
 - "Impresora:" drop-down: the printers, then "No imprimir" (off Windows only "No imprimir"); `printer_notice` under it. On Windows only: "Mantenimiento de la impresora" (`open_maintenance` in a job; failure: "No se pudo abrir el mantenimiento de la impresora: {e}.") and, under it, "Limpieza rápida sin computadora: mantén presionado el botón REANUDAR/CANCELAR de la impresora y suéltalo cuando la luz de alarma parpadee 1 vez."
 - Above "Comenzar evento": `date_line` and `folder_line` for `event_day(now)`, with the absolute `output_dir`.
-- "Comenzar evento" also: saves `LastEvent` (a failure is logged), runs `check_writable` on the day folder and its `impresiones` (a failure sets the red banner, shown on both screens), starts `clean_old_days` in a job whose message shows on the event screen and in the log, and puts the chosen printer in `EventSetup`. The startup write check from Task 13 goes away.
+- "Comenzar evento" also: saves `LastEvent`, the background included (a failure is logged), runs `check_writable` on the day folder and its `impresiones` (a failure sets the red banner, shown on both screens), starts `clean_old_days` in a job whose message shows on the event screen and in the log, and puts the chosen printer in `EventSetup`. The startup write check from Task 13 goes away.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1403,15 +1494,22 @@ Behavior:
 fn day(y: i32, m: u32, d: u32) -> NaiveDate { NaiveDate::from_ymd_opt(y, m, d).unwrap() }
 fn last() -> LastEvent {
     LastEvent { template: Some("Boda naranja.png".into()), line1: "Ana".into(), line2: "Luis".into(),
-        color: TextColor::Naranja, printer: Some("Canon G1010 series".into()), event_day: "2026-12-04".into() }
+        color: TextColor::Naranja, background: Background::Fireworks, printer: Some("Canon G1010 series".into()), event_day: "2026-12-04".into() }
 }
 fn strings(list: &[&str]) -> Vec<String> { list.iter().map(|s| s.to_string()).collect() }
 
 #[test]
 fn everything_is_remembered_on_the_same_event_day() {
     let c = initial_choices(Some(&last()), &strings(&["Boda naranja.png"]), &strings(&["Canon G1010 series", "Microsoft Print to PDF"]), Some("Microsoft Print to PDF"), day(2026, 12, 4));
-    assert_eq!(c, Choices { template: Some("Boda naranja.png".into()), color: Some(TextColor::Naranja), printer: Some("Canon G1010 series".into()),
-        line1: "Ana".into(), line2: "Luis".into(), restored_text: true, notes: vec![] });
+    assert_eq!(c, Choices { template: Some("Boda naranja.png".into()), color: Some(TextColor::Naranja), background: Background::Fireworks,
+        printer: Some("Canon G1010 series".into()), line1: "Ana".into(), line2: "Luis".into(), restored_text: true, notes: vec![] });
+}
+
+#[test]
+fn the_color_is_remembered_with_the_included_template() {
+    let included = LastEvent { template: None, ..last() };
+    let c = initial_choices(Some(&included), &[], &strings(&["Canon G1010 series"]), None, day(2026, 12, 4));
+    assert_eq!((c.template, c.color, c.notes), (None, Some(TextColor::Naranja), vec![]));
 }
 
 #[test]
@@ -1449,7 +1547,7 @@ fn a_remembered_no_printer_stays() {
 #[test]
 fn without_a_last_event_the_defaults_apply() {
     let c = initial_choices(None, &strings(&["Boda naranja.png"]), &strings(&["Canon G1010 series"]), Some("Canon G1010 series"), day(2026, 12, 4));
-    assert_eq!(c, Choices { template: None, color: None, printer: Some("Canon G1010 series".into()),
+    assert_eq!(c, Choices { template: None, color: None, background: Background::RedCurtain, printer: Some("Canon G1010 series".into()),
         line1: String::new(), line2: String::new(), restored_text: false, notes: vec![] });
 }
 
@@ -1472,20 +1570,306 @@ fn date_and_folder_lines() {
 - [ ] **Step 2: Run `cargo test ui`.** Expected: compile errors.
 - [ ] **Step 3: Implement.** Remove the remaining `#[allow(dead_code)]`.
 - [ ] **Step 4: Run `cargo test` and clippy.** Expected: all pass; the dead-code `grep` from Global Constraints prints nothing.
-- [ ] **Step 5: Run it headless** from a temporary folder holding `fotos/<today − 2 years>/old.jpg` and `fotos/<today − 14 days>/` (dates from `date -d`). Expected: "Hoy es …" with today's date, the folder line, "Impresora:" with only "No imprimir". After "Comenzar evento", `ultimo-evento.toml` exists and the old folder is gone; Esc twice shows "Se borró 1 carpeta de fotos de hace más de un año."; restarting the app shows the lines again with "Texto recuperado del evento de hoy…".
+- [ ] **Step 5: Run it headless** from a temporary folder holding `fotos/<today − 2 years>/old.jpg` and `fotos/<today − 14 days>/` (dates from `date -d`). Expected: "Hoy es …" with today's date, the folder line, "Impresora:" with only "No imprimir". After choosing "Fuegos artificiales" and "Comenzar evento", `ultimo-evento.toml` exists with `background = "fireworks"` and the old folder is gone; Esc twice shows "Se borró 1 carpeta de fotos de hace más de un año."; restarting the app shows the lines again with "Texto recuperado del evento de hoy…" and "Fuegos artificiales" chosen.
 - [ ] **Step 6: Commit** — "Event screen: printer, maintenance, date and folder, remembering, cleanup".
 
 ---
 
-### Task 17: The program for the booth, docs and the full check
+### Task 17: The three backgrounds
+
+**Files:**
+- Create: `src/ui/backdrop.rs`
+- Modify: `src/ui/mod.rs` (the module line)
+
+**Interfaces:**
+- Consumes: `Background` (Task 2).
+- Produces:
+  - `pub fn curtain_fabric(width: u32, height: u32, open: f32) -> RgbImage` — `FondoTelon.dc.html`'s `draw()` without the trim, pixel for pixel; `open` 0 is closed, 1 open.
+  - `pub fn curtain_trim(screen: Rect, open: f32) -> Vec<Shape>` — its `trim()` as egui shapes, in screen points.
+  - `pub fn ground(background: Background) -> ColorImage` — 160 × 90, stretched behind everything:
+    - Telón rojo: plain `#2A0509` (shown until its fabric is ready);
+    - Confeti: radial, `#1C5E5B` at (0.5 w, 0.42 h) to `#0A2A2C`, with t = (distance − 0.05 h) / (0.72 max(w, h) − 0.05 h), clamped;
+    - Fuegos artificiales: vertical, `#050817` at the top, `#0D1433` at 65 %, `#1A2350` at the bottom.
+  - `pub struct Confetti` with `pub fn new(seed: u64) -> Confetti`, `pub fn step(&mut self, dt: f32, size: Vec2, festejo: bool)`, `pub fn shapes(&self, origin: Pos2) -> Vec<Shape>`, `pub fn falling(&self) -> usize` and `pub fn bursting(&self) -> usize` — `FondoConfeti.dc.html`'s `piece()`, `step()` and `paint()`.
+  - `pub struct Fireworks` with `pub fn new(seed: u64) -> Fireworks`, `pub fn step(&mut self, dt: f32, size: Vec2, festejo: bool)`, `pub fn shapes(&self, origin: Pos2) -> Vec<Shape>`, `pub fn rockets(&self) -> usize`, `pub fn sparks(&self) -> usize`, `pub fn stars(&self) -> usize` and `pub fn launched(&self) -> usize` (rockets sent up so far) — `FondoFuegos.dc.html`'s `launch()`, `explode()`, `step()` and `paint()`.
+
+The mockups' scripts are the reference: port their numbers as they are. Where the port differs from them:
+- **The curtain:**
+  - The fabric is computed per pixel in `f64` and stored rounded and clamped, as the canvas's `Uint8ClampedArray` does.
+  - The grain is `(((x as u32).wrapping_mul(73856093) ^ (y as u32).wrapping_mul(19349663)) & 255) as f64 / 255.0 - 0.5`.
+  - A private `curtain_geometry(width: f32, height: f32, open: f32)` returns the mockup's `e0`, `eT`, `eB`, `yT`, `top`, `depth`, `swag` and `fold` as the fields `e0`, `e_t`, `e_b`, `y_t`, `top`, `depth`, `swag` and `fold`; the fabric and the trim share it.
+- **Randomness:** a private splitmix64 generator, seeded by `new(seed)`, replaces `Math.random`.
+- **Confetti:**
+  - Each step: move the pieces; drop those below `h + 30`; top the falling pieces up to `round(70 × w × h / 921600)` (the first step spreads them over the screen, later ones start above it); then the cannons.
+  - The first burst comes 0.4 s after `festejo` turns on, then one every 3.8 s.
+- **Fireworks:**
+  - The stars are made again whenever `size` changes: `round(140 × w × h / 921600)` of them, in the top 85 %.
+  - The first step launches a rocket.
+  - A spark's trail is its last 6 positions.
+  - The fireworks keep their own clock for the twinkling.
+- **Shapes:**
+  - A confetti rectangle is a 4-point convex polygon and a dot a 12-point one, rotated and squashed like the canvas transform. A ribbon is a 7-point line.
+  - The canvas's "lighter" blending is egui's additive color (`Color32::additive()`). A flash's glow is a mesh fan from its center color to transparent.
+  - Rockets, trails and spark dots keep the mockup's widths and alphas.
+
+- [ ] **Step 1: Write the failing tests** (in `backdrop.rs`)
+
+```rust
+#[test]
+fn the_curtain_matches_the_mockup() {
+    // FondoTelon.dc.html's draw() without trim(), run in Node at 320 × 180
+    // (/tmp/claude-0/s/590634723599/scratchpad/curtain-ref/fabric.js).
+    let closed = curtain_fabric(320, 180, 0.0);
+    let open = curtain_fabric(320, 180, 1.0);
+    let points = [
+        ((10, 4), [164, 52, 64], [164, 52, 64]),
+        ((32, 12), [94, 11, 23], [94, 11, 23]),
+        ((20, 60), [119, 16, 31], [29, 4, 7]),
+        ((299, 60), [35, 4, 8], [12, 2, 3]),
+        ((160, 86), [97, 10, 23], [97, 10, 23]),
+        ((120, 40), [72, 8, 17], [72, 8, 17]),
+        ((160, 175), [35, 4, 9], [35, 4, 9]),
+        ((30, 119), [44, 4, 10], [96, 30, 38]),
+    ];
+    for ((x, y), want_closed, want_open) in points {
+        for (image, want) in [(&closed, want_closed), (&open, want_open)] {
+            let got = image.get_pixel(x, y).0;
+            assert!(got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 2), "({x}, {y}): {got:?} vs {want:?}");
+        }
+    }
+}
+
+#[test]
+fn the_curtain_opens_to_a_quarter() {
+    let close = |a: f32, b: f32| (a - b).abs() < 0.01;
+    let closed = curtain_geometry(1280.0, 720.0, 0.0);
+    assert!(close(closed.e_t, 211.2) && close(closed.y_t, 475.2) && close(closed.top, 36.0) && close(closed.swag, 256.0));
+    let open = curtain_geometry(1280.0, 720.0, 1.0);
+    assert!(close(open.e0, 105.6) && close(open.e_t, 52.8) && close(open.e_b, 80.0));
+}
+
+#[test]
+fn the_trim_stays_on_the_screen_above_the_stage() {
+    for (w, h) in [(1280.0, 720.0), (1920.0, 1080.0)] {
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, h));
+        let s = w / 1280.0;
+        for open in [0.0, 1.0] {
+            let shapes = curtain_trim(screen, open);
+            assert!(!shapes.is_empty());
+            for shape in shapes {
+                let r = shape.visual_bounding_rect();
+                assert!(screen.expand(12.0 * s).contains_rect(r) && r.bottom() < 0.8 * h, "{w}x{h} {open}: {r:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_grounds_are_the_mockups_colors() {
+    let near = |c: Color32, want: [u8; 3]| [c.r(), c.g(), c.b()].iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 2);
+    assert!(ground(Background::RedCurtain).pixels.iter().all(|c| near(*c, [0x2A, 0x05, 0x09])));
+    let sky = ground(Background::Fireworks);
+    assert!(near(sky[(0, 0)], [0x05, 0x08, 0x17]) && near(sky[(80, 58)], [0x0D, 0x14, 0x33]) && near(sky[(0, 89)], [0x1A, 0x23, 0x50]));
+    let teal = ground(Background::Confetti);
+    assert!(near(teal[(80, 38)], [0x1C, 0x5E, 0x5B]) && teal[(0, 0)].g() < teal[(80, 38)].g());
+}
+
+#[test]
+fn confetti_keeps_the_same_amount() {
+    let (small, big) = (vec2(1280.0, 720.0), vec2(1920.0, 1080.0));
+    let mut confetti = Confetti::new(7);
+    for _ in 0..600 {
+        confetti.step(1.0 / 60.0, small, false);
+        assert_eq!(confetti.falling(), 70);
+    }
+    confetti.step(1.0 / 60.0, big, false);
+    assert_eq!(confetti.falling(), 158);
+    for _ in 0..1800 {
+        confetti.step(1.0 / 60.0, small, false);
+    }
+    assert_eq!(confetti.falling(), 70); // the extra pieces fell off the smaller screen
+}
+
+#[test]
+fn the_cannons_fire_four_tenths_of_a_second_into_festejo() {
+    let size = vec2(1280.0, 720.0);
+    let mut confetti = Confetti::new(7);
+    for _ in 0..60 {
+        confetti.step(1.0 / 60.0, size, false);
+    }
+    for _ in 0..7 {
+        confetti.step(0.05, size, true);
+    }
+    assert_eq!(confetti.bursting(), 0);
+    confetti.step(0.1, size, true);
+    assert_eq!(confetti.bursting(), 90);
+}
+
+#[test]
+fn stars_follow_the_screen_size() {
+    let mut fireworks = Fireworks::new(7);
+    for (size, stars) in [(vec2(1280.0, 720.0), 140), (vec2(1920.0, 1080.0), 315), (vec2(1280.0, 720.0), 140)] {
+        fireworks.step(1.0 / 60.0, size, false);
+        assert_eq!(fireworks.stars(), stars);
+    }
+}
+
+#[test]
+fn the_first_rocket_goes_up_at_once_and_bursts_into_sixty_sparks() {
+    let mut fireworks = Fireworks::new(7);
+    fireworks.step(1.0 / 60.0, vec2(1280.0, 720.0), false);
+    assert_eq!((fireworks.launched(), fireworks.rockets()), (1, 1));
+    for _ in 0..600 {
+        if fireworks.sparks() > 0 {
+            break;
+        }
+        fireworks.step(1.0 / 60.0, vec2(1280.0, 720.0), false);
+    }
+    assert_eq!(fireworks.sparks(), 60);
+}
+
+#[test]
+fn festejo_launches_at_least_twice_as_often() {
+    let launched = |festejo| {
+        let mut fireworks = Fireworks::new(7);
+        for _ in 0..1200 {
+            fireworks.step(1.0 / 60.0, vec2(1280.0, 720.0), festejo);
+        }
+        fireworks.launched()
+    };
+    assert!(launched(true) >= 2 * launched(false), "{} vs {}", launched(true), launched(false));
+}
+
+#[test]
+fn the_same_seed_draws_the_same_picture() {
+    let size = vec2(1280.0, 720.0);
+    let (mut a, mut b) = (Fireworks::new(3), Fireworks::new(3));
+    let (mut c, mut d) = (Confetti::new(3), Confetti::new(3));
+    for _ in 0..120 {
+        a.step(1.0 / 60.0, size, true);
+        b.step(1.0 / 60.0, size, true);
+        c.step(1.0 / 60.0, size, true);
+        d.step(1.0 / 60.0, size, true);
+    }
+    assert!(!a.shapes(Pos2::ZERO).is_empty() && !c.shapes(Pos2::ZERO).is_empty());
+    assert_eq!(a.shapes(Pos2::ZERO), b.shapes(Pos2::ZERO));
+    assert_eq!(c.shapes(Pos2::ZERO), d.shapes(Pos2::ZERO));
+}
+```
+
+- [ ] **Step 2: Run `cargo test ui::backdrop`.** Expected: compile errors.
+- [ ] **Step 3: Implement.** The new public items get `#[allow(dead_code)] // used from Task 18`.
+- [ ] **Step 4: Run `cargo test` and clippy.** Expected: all pass.
+- [ ] **Step 5: Commit** — "Add the three backgrounds: curtain, confetti and fireworks".
+
+---
+
+### Task 18: The booth screen's look
+
+**Files:**
+- Modify: `src/session.rs`, `src/ui/booth_screen.rs`, `src/ui/mod.rs`
+
+**Interfaces:**
+- Consumes: `Background` (Task 2); `EventSetup` (13); `design_scale`, `from_design`, `processing_layout`, `paint_shadowed` (14); `curtain_fabric`, `curtain_trim`, `ground`, `Confetti`, `Fireworks` (17).
+- Produces:
+  - `impl Booth { pub fn countdown_left(&self, now: Instant) -> Option<Duration> }` — the time left in the current countdown, `None` in other phases; `countdown_number` uses it.
+  - `pub struct BoothLayout { pub frame: Rect, pub caption: Rect, pub dial: Rect }` and `pub fn booth_layout(screen: Rect, photo_shape: (u32, u32)) -> BoothLayout` — `Telon-Inicio.dc.html` and `Telon-Cuenta.dc.html` in design numbers: the camera frame is `photo_shape` fitted and centered in (405, 128, 470 × 470); the caption is (330, 612, 620 × 78); the dial is 300 × 300, centered on the frame.
+  - `pub fn ring_left(left: Duration) -> f32` — the part of the countdown ring still shown: full when a number appears, empty when its second ends.
+  - `#[derive(Default)] pub struct CurtainCache` with:
+    - `pub fn needs_job(&mut self, size: [u32; 2]) -> bool` — remembers `size` as the one wanted; true, and a job counts as running, when no job runs and the curtain for `size` is not made yet;
+    - `pub fn finished(&mut self, size: [u32; 2]) -> bool` — true to keep a result made for the wanted size, false to drop one made for an old size;
+    - `pub fn ready(&self) -> bool`.
+
+Painting, with `s = design_scale(screen)` (Global Constraints, "The look"):
+- **The background,** first, over the whole screen:
+  - Telón rojo: the closed fabric, or the open one during "Procesando…", as textures; then `curtain_trim(screen, open)`. One job makes both textures at the screen's size in pixels, when `CurtainCache` says so; until they arrive, the plain ground shows.
+  - Confeti and Fuegos artificiales: the ground texture, then the simulation's shapes. The simulation steps each frame, by the frame time (at most 0.05 s), at the screen's size in points, with `festejo` during "Procesando…"; then the app asks for the next frame.
+  - The background comes from `EventSetup`; the simulators live with the booth screen.
+- **The start:**
+  - the camera frame with a shadow (18·s down, blur 50·s, black at 65 %), the live view in it (mirrored, as now) and a 3·s gold border;
+  - the prompt at 34·s, centered, from the caption's top.
+- **The countdown:** the same frame, and over it the dial:
+  - a circle in `rgba(26, 4, 8, 0.58)`;
+  - a ring of radius 141/150 of the dial's, 6·s wide: the track gold at 28 %; over it, from the top and clockwise, `ring_left` of a full turn in `#E3C574`, with round ends;
+  - the number at 230·s in `#F0D78E`, centered 13·s above the dial's center;
+  - "Foto {n} de {total}" at 38·s, 12·s below the caption's top.
+- **Captured:** the photo just taken, in the frame, with the flash as now.
+- **"Procesando…":** Task 14's painting, over the background.
+- The camera's messages, the banners and the toasts keep their places, painted with `paint_shadowed`.
+
+- [ ] **Step 1: Write the failing tests**
+
+```rust
+// session.rs
+#[test]
+fn countdown_left_counts_down() {
+    let t0 = Instant::now();
+    let mut b = Booth::new(3, Duration::from_secs(5), Duration::from_secs(20));
+    assert_eq!(b.countdown_left(t0), None);
+    assert!(b.press(t0));
+    assert_eq!(b.countdown_left(t0 + Duration::from_millis(1500)), Some(Duration::from_millis(3500)));
+    assert_eq!(b.countdown_left(t0 + Duration::from_secs(7)), Some(Duration::ZERO));
+}
+
+// booth_screen.rs (rect and assert_close are Task 14's)
+#[test]
+fn the_ring_empties_during_each_second() {
+    let ms = Duration::from_millis;
+    assert_eq!(
+        [ring_left(ms(5000)), ring_left(ms(4500)), ring_left(ms(4000)), ring_left(ms(250)), ring_left(ms(0))],
+        [1.0, 0.5, 1.0, 0.25, 0.0]
+    );
+}
+
+#[test]
+fn the_booth_follows_the_mockup_on_a_1280_by_720_screen() {
+    let l = booth_layout(rect(0.0, 0.0, 1280.0, 720.0), (1080, 1080));
+    assert_close(l.frame, rect(405.0, 128.0, 470.0, 470.0));
+    assert_close(l.caption, rect(330.0, 612.0, 620.0, 78.0));
+    assert_close(l.dial, rect(490.0, 213.0, 300.0, 300.0));
+}
+
+#[test]
+fn the_booth_scales_and_centers_on_other_screens() {
+    assert_close(booth_layout(rect(0.0, 0.0, 1920.0, 1080.0), (1080, 1080)).frame, rect(607.5, 192.0, 705.0, 705.0));
+    assert_close(booth_layout(rect(0.0, 0.0, 1024.0, 768.0), (1080, 1080)).frame, rect(324.0, 198.4, 376.0, 376.0));
+    let wide_photo = booth_layout(rect(0.0, 0.0, 1280.0, 720.0), (400, 300));
+    assert_close(wide_photo.frame, rect(405.0, 186.75, 470.0, 352.5));
+    assert_close(wide_photo.dial, rect(490.0, 213.0, 300.0, 300.0));
+}
+
+#[test]
+fn the_curtain_texture_is_made_once_per_size() {
+    let mut cache = CurtainCache::default();
+    assert!(cache.needs_job([1920, 1080]));
+    assert!(!cache.needs_job([1920, 1080])); // one job at a time
+    assert!(!cache.needs_job([1280, 720])); // the window changed size while it runs
+    assert!(!cache.finished([1920, 1080])); // a result for the old size is dropped
+    assert!(!cache.ready());
+    assert!(cache.needs_job([1280, 720]));
+    assert!(cache.finished([1280, 720]));
+    assert!(cache.ready());
+    assert!(!cache.needs_job([1280, 720])); // made once
+}
+```
+
+- [ ] **Step 2: Run `cargo test`.** Expected: compile errors.
+- [ ] **Step 3: Implement.** Remove the `#[allow(dead_code)]` markers Task 17 left.
+- [ ] **Step 4: Run `cargo test` and clippy.** Expected: all pass.
+- [ ] **Step 5: Run it headless** (release, `--test-pattern --windowed`), once per background: on the event screen choose it in "Fondo" with the arrow keys, start the event, and take screenshots of the start (after 5 s, once the curtain is in), the countdown and "Procesando…". Expected: the screens look like the mockups (`Telon-*`, `Confeti-*`, `Fuegos-*`, all at the curtain screens' positions); the ring is part empty in the countdown; "Procesando…" shows the open curtain, the cannons' confetti or more fireworks; consecutive screenshots of confetti and fireworks differ.
+- [ ] **Step 6: Commit** — "Booth screen: the backgrounds, the camera frame and the countdown dial".
+
+---
+
+### Task 19: The program for the booth, docs and the full check
 
 **Files:**
 - Modify: `.github/workflows/ci.yml`, `README.md`, `CLAUDE.md`, `.gitignore`
 
 - [ ] **Step 1: CI download.** In the `test` job, after `cargo test --locked`, two steps with `if: runner.os == 'Windows'`: `cargo build --release --locked`, then `actions/upload-artifact@v7` with `name: photobooth-windows`, `path: target/release/photobooth.exe`, `retention-days: 30`, `if-no-files-found: error`.
 - [ ] **Step 2: `.gitignore`:** add `/fotos/`, `/plantillas/` and `/ultimo-evento.toml`.
-- [ ] **Step 3: README.md** (English): what the booth does now (event screen, Spanish screens, 5 s countdown with beeps, "Procesando…", text on the print, printing to the Canon); getting the program (the latest successful CI run on `main` → Artifacts → `photobooth-windows`; unzip `photobooth.exe` into a fixed folder such as `C:\PhotoBooth`, not Downloads; `fotos`, `plantillas` and `ultimo-evento.toml` appear next to it); first setup of the printer (Canon's driver, 10x15 cm photo paper, borderless, set once in the printer's preferences); the event screen field by field; templates (same layout as the included one; copy PNG or JPEG files into `plantillas`); where photos go and the yearly cleanup (with the clock warning); maintenance (the button, the REANUDAR/CANCELAR hint); settings table from Task 1; troubleshooting (no printers, print errors name the saved file, no sound, wrong date); the list "To check on the real booth" from the spec; development (`cargo test`, fmt, clippy, CI; Linux needs `libclang-dev`; Windows-only code is checked by CI). Remove the `mspaint` advice.
-- [ ] **Step 4: CLAUDE.md:** module map (`event.rs`, `sound.rs`, `print/text.rs`, `print/windows.rs`, `ui/mod.rs`, `ui/event_screen.rs`, `ui/booth_screen.rs`); conventions (on-screen text in Spanish with "tú", everything else in English); the headless recipe now starts on the event screen (Tab to "Comenzar evento", Enter) and finds photos in `fotos/<event day>/`; gotchas: harfrust, skrifa and vello_cpu must stay at the versions egui uses; Windows code can only be built by CI here (`mozjpeg-sys` needs `lib.exe`; the scratch type-check); tests never print; the template is `assets/print-template.png` (drop the "not in the repository yet" note).
+- [ ] **Step 3: README.md** (English): what the booth does now (event screen, Spanish screens in Crimson Pro on the background chosen for the event — red curtain, confetti or fireworks —, 5 s countdown with beeps, "Procesando…", text on the print, printing to the Canon); getting the program (the latest successful CI run on `main` → Artifacts → `photobooth-windows`; unzip `photobooth.exe` into a fixed folder such as `C:\PhotoBooth`, not Downloads; `fotos`, `plantillas` and `ultimo-evento.toml` appear next to it); first setup of the printer (Canon's driver, 10x15 cm photo paper, borderless, set once in the printer's preferences); the event screen field by field; templates (same layout as the included one; copy PNG or JPEG files into `plantillas`); where photos go and the yearly cleanup (with the clock warning); maintenance (the button, the REANUDAR/CANCELAR hint); settings table from Task 1; troubleshooting (no printers, print errors name the saved file, no sound, wrong date); the list "To check on the real booth" from the spec; development (`cargo test`, fmt, clippy, CI; Linux needs `libclang-dev`; Windows-only code is checked by CI). Remove the `mspaint` advice.
+- [ ] **Step 4: CLAUDE.md:** module map (`event.rs`, `sound.rs`, `print/text.rs`, `print/windows.rs`, `ui/mod.rs`, `ui/event_screen.rs`, `ui/booth_screen.rs`, `ui/backdrop.rs`); the look follows the mockups in `docs/superpowers/specs/2026-12-04-backgrounds/` (positions for 1280 × 720, `ui_scale` zooms the screens); conventions (on-screen text in Spanish with "tú", everything else in English); the headless recipe now starts on the event screen (Tab to "Comenzar evento", Enter) and finds photos in `fotos/<event day>/`; gotchas: harfrust, skrifa and vello_cpu must stay at the versions egui uses; Windows code can only be built by CI here (`mozjpeg-sys` needs `lib.exe`; the scratch type-check); tests never print; the template is `assets/print-template.png` (drop the "not in the repository yet" note).
 - [ ] **Step 5: Verify locally.** `python3 -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml'))"`, `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`, the lockfile `diff`, and the dead-code `grep`. Expected: all pass; the `grep` and the `diff` print nothing.
-- [ ] **Step 6: The full headless walk with the keyboard only** (release build, `--test-pattern --windowed`, fresh temporary folder): the event screen opens with the cursor in "Texto 1era línea"; Space then Enter change nothing but a space that trimming removes (Review Focus 5); type "Valentina", Tab, "Mis XV Años" (if `xdotool` cannot type ñ under Xvfb, use "Anos" and say so); Tab to "Comenzar evento" and press Enter twice quickly: the booth screen shows and no countdown starts (Review Focus 1); Space: "Foto 1 de 3" and three photos; "Procesando…" with the photos, the print with both lines in both strips and "Tu foto quedó guardada."; back to the start after 20 s. Files: three 1080 × 1080 photos and one 1200 × 1800 print in `fotos/<event day>/…`, and `ultimo-evento.toml`. Keep the screenshots for the PR.
+- [ ] **Step 6: The full headless walk with the keyboard only** (release build, `--test-pattern --windowed`, fresh temporary folder): the event screen opens with the cursor in "Texto 1era línea"; Space then Enter change nothing but a space that trimming removes (Review Focus 5); type "Valentina", Tab, "Mis XV Años" (if `xdotool` cannot type ñ under Xvfb, use "Anos" and say so); Tab to "Fondo" and ArrowRight to "Confeti"; Tab to "Comenzar evento" and press Enter twice quickly: the booth screen shows and no countdown starts (Review Focus 1); Space: "Foto 1 de 3" and three photos; "Procesando…" with the photos, the print with both lines in both strips and "Tu foto quedó guardada."; back to the start after 20 s. The booth screen shows falling confetti, and the cannons fire during "Procesando…". Files: three 1080 × 1080 photos and one 1200 × 1800 print in `fotos/<event day>/…`, and `ultimo-evento.toml` with `background = "confetti"`. Keep the screenshots for the PR.
 - [ ] **Step 7: Commit and push** — "Windows download in CI; README and CLAUDE.md for the event setup"; wait for CI. Expected: all jobs pass and the Windows run lists the `photobooth-windows` artifact.
