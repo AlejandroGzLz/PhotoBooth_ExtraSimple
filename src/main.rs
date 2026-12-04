@@ -15,7 +15,7 @@ use eframe::egui;
 
 use crate::camera::CameraChoice;
 use crate::cli::Args;
-use crate::print::layout::load_layout;
+use crate::print::layout::Layout;
 
 fn main() -> ExitCode {
     env_logger::Builder::from_env(
@@ -37,8 +37,8 @@ fn main() -> ExitCode {
         ),
         (None, Some(_)) => {} // the warning below says what went wrong
     }
-    let (layout, template_warning) = load_layout(None);
-    let warnings: Vec<String> = loaded.warning.into_iter().chain(template_warning).collect();
+    let layout = Layout::included();
+    let warnings: Vec<String> = loaded.warning.into_iter().collect();
     for warning in &warnings {
         log::warn!("{warning}");
     }

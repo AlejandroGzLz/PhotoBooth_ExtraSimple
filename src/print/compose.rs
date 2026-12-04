@@ -94,7 +94,7 @@ mod tests {
 
     #[test]
     fn each_row_gets_its_photo_in_both_strips() {
-        let layout = Layout::builtin();
+        let layout = Layout::included();
         let colors = [[220, 20, 20], [20, 200, 20], [20, 20, 220]];
         let shots: Vec<RgbImage> = colors
             .iter()
@@ -119,9 +119,12 @@ mod tests {
 
     #[test]
     fn rows_without_a_photo_keep_the_template() {
-        let layout = Layout::builtin();
+        let layout = Layout::included();
         let print = compose_print(&layout, &[RgbImage::from_pixel(64, 64, Rgb([0, 0, 0]))]);
         let s = layout.rows[2][0];
-        assert_eq!(print.get_pixel(s.x + 5, s.y + 5).0, [160, 163, 166]);
+        assert_eq!(
+            print.get_pixel(s.x + 5, s.y + 5),
+            layout.template.get_pixel(s.x + 5, s.y + 5)
+        );
     }
 }
