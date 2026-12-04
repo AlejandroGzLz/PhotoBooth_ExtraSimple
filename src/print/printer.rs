@@ -1,7 +1,10 @@
 //! Where a print goes (the owner's print command, a chosen printer or
-//! nowhere), how it is laid on the page, the bitmap rows and strings the
-//! Windows printing code needs, and the message shown when printing fails.
+//! nowhere) and sending it there, how it is laid on the page, the bitmap
+//! rows and strings the Windows printing code needs, the message shown when
+//! printing fails, the installed printers, the printer's maintenance tool
+//! and opening a folder.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -48,7 +51,7 @@ pub struct Placement {
 /// one of the two is landscape (wider than tall) and the other is not, then
 /// scaled to fit keeping its shape (sides rounded to the nearest pixel) and
 /// centered (offsets rounded down). Empty sizes place nothing.
-#[allow(dead_code)] // used from Task 9
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn place_on_page(image: (u32, u32), area: (i32, i32)) -> Placement {
     let nothing = Placement {
         rotate: false,
@@ -89,7 +92,7 @@ pub fn place_on_page(image: (u32, u32), area: (i32, i32)) -> Placement {
 /// Width, height and top-down rows of BGR bytes (each row padded with zeros
 /// to a multiple of 4 bytes), the way a Windows bitmap wants them. The image
 /// is turned clockwise first when `rotate` is set.
-#[allow(dead_code)] // used from Task 9
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn bgr_rows(image: &RgbImage, rotate: bool) -> (u32, u32, Vec<u8>) {
     let rotated;
     let image = if rotate {
@@ -111,7 +114,7 @@ pub fn bgr_rows(image: &RgbImage, rotate: bool) -> (u32, u32, Vec<u8>) {
 }
 
 /// `text` as UTF-16 with a trailing 0, for Windows calls.
-#[allow(dead_code)] // used from Task 9
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
@@ -134,7 +137,7 @@ pub fn print_error_message(target: &PrintTarget, reason: &str, saved: &Path) -> 
 
 /// Arguments for `rundll32` that open the printer's maintenance dialog.
 /// `Command` quotes the printer name when it runs.
-#[allow(dead_code)] // used from Task 9
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn maintenance_args(printer: &str) -> Vec<String> {
     ["printui.dll,PrintUIEntry", "/e", "/n", printer]
         .map(String::from)
@@ -143,7 +146,7 @@ pub fn maintenance_args(printer: &str) -> Vec<String> {
 
 /// The first path that is Canon's maintenance tool shortcut: a ".lnk" whose
 /// name contains "ij printer assistant tool", ignoring case.
-#[allow(dead_code)] // used from Task 9
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn find_maintenance_shortcut(paths: &[PathBuf]) -> Option<PathBuf> {
     paths
         .iter()
@@ -188,6 +191,138 @@ pub fn send_to_printer(command: &[String], file: &Path) -> anyhow::Result<()> {
         bail!("El comando de impresión «{program}» falló ({status})");
     }
     Ok(())
+}
+
+/// Sends a saved print to `target`: the print command gets the saved
+/// `file`, a chosen printer gets `image` (the same print) through Windows,
+/// and `Nowhere` does nothing.
+#[allow(dead_code)] // used from Task 13
+pub fn send_print(target: &PrintTarget, file: &Path, image: &RgbImage) -> anyhow::Result<()> {
+    match target {
+        PrintTarget::Command(command) => send_to_printer(command, file),
+        PrintTarget::Printer(name) => print_directly(name, file, image),
+        PrintTarget::Nowhere => Ok(()),
+    }
+}
+
+/// Prints `image` on the printer called `name`, listed in Windows' print
+/// queue under the saved file's name.
+#[cfg(windows)]
+fn print_directly(name: &str, file: &Path, image: &RgbImage) -> anyhow::Result<()> {
+    super::windows::print_image(name, &document_name(file), image)
+}
+
+#[cfg(not(windows))]
+fn print_directly(_name: &str, _file: &Path, _image: &RgbImage) -> anyhow::Result<()> {
+    bail!("imprimir directo solo funciona en Windows")
+}
+
+/// The name of a print job in Windows' print queue: "PhotoBooth" and the
+/// saved file's name (the whole path when it has no file name).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn document_name(file: &Path) -> String {
+    match file.file_name() {
+        Some(name) => format!("PhotoBooth {}", name.to_string_lossy()),
+        None => format!("PhotoBooth {}", file.display()),
+    }
+}
+
+/// The printers installed in Windows, sorted ignoring case. Empty on other
+/// systems, and when Windows cannot list them (the reason is logged).
+#[allow(dead_code)] // used from Task 16
+pub fn installed_printers() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        match super::windows::installed_printers() {
+            Ok(mut printers) => {
+                printers.sort_by_key(|name| name.to_lowercase());
+                printers
+            }
+            Err(e) => {
+                log::warn!("Could not list the printers: {e:#}");
+                Vec::new()
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
+/// Windows' default printer, if it has one. `None` on other systems.
+#[allow(dead_code)] // used from Task 16
+pub fn default_printer() -> Option<String> {
+    #[cfg(windows)]
+    {
+        super::windows::default_printer()
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// Opens the printer's maintenance (cleaning, nozzle check…): Canon's IJ
+/// Printer Assistant Tool from its Start menu shortcut, otherwise the chosen
+/// printer's printing preferences, which hold Canon's Maintenance tab. Only
+/// on Windows.
+#[allow(dead_code)] // used from Task 16
+pub fn open_maintenance(printer: Option<&str>) -> anyhow::Result<()> {
+    #[cfg(windows)]
+    {
+        use super::windows::{open_with_shell, start_menu_shortcuts};
+        if let Some(shortcut) = find_maintenance_shortcut(&start_menu_shortcuts()) {
+            match open_with_shell(&shortcut) {
+                Ok(()) => return Ok(()),
+                Err(e) => log::warn!("Could not open {}: {e:#}", shortcut.display()),
+            }
+        }
+        let Some(printer) = printer else {
+            bail!("elige una impresora");
+        };
+        // Not waited for: the preferences stay open as long as the operator
+        // likes.
+        Command::new("rundll32")
+            .args(maintenance_args(printer))
+            .spawn()
+            .context("Windows no pudo abrir las preferencias de la impresora (rundll32)")?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = printer;
+        bail!("abrir el mantenimiento solo funciona en Windows")
+    }
+}
+
+/// Creates `dir` if it is missing and opens it in the file browser
+/// (Explorer on Windows, Finder on macOS).
+#[allow(dead_code)] // used from Task 15
+pub fn open_folder(dir: &Path) -> anyhow::Result<()> {
+    fs::create_dir_all(dir)
+        .with_context(|| format!("no se pudo crear la carpeta {}", dir.display()))?;
+    #[cfg(windows)]
+    {
+        super::windows::open_with_shell(dir)
+    }
+    #[cfg(not(windows))]
+    {
+        let opener = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        let status = Command::new(opener)
+            .arg(dir)
+            .stdin(Stdio::null())
+            .status()
+            .with_context(|| format!("no se pudo ejecutar «{opener}»"))?;
+        if !status.success() {
+            bail!("«{opener}» falló ({status})");
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -412,5 +547,56 @@ mod tests {
             find_maintenance_shortcut(&[start.join("IJ Printer Assistant Tool.exe")]),
             None
         );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn printing_to_a_printer_needs_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = send_print(
+            &PrintTarget::Printer("Canon".into()),
+            &dir.path().join("p.jpg"),
+            &RgbImage::new(4, 6),
+        )
+        .unwrap_err();
+        assert!(format!("{error:#}").contains("Windows"));
+        assert!(installed_printers().is_empty() && default_printer().is_none());
+        assert!(open_maintenance(Some("Canon")).is_err());
+    }
+
+    #[test]
+    fn nowhere_prints_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(
+            send_print(
+                &PrintTarget::Nowhere,
+                &dir.path().join("p.jpg"),
+                &RgbImage::new(4, 6)
+            )
+            .is_ok()
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_printer_list_can_be_read() {
+        let printers = installed_printers();
+        let mut sorted = printers.clone();
+        sorted.sort_by_key(|name| name.to_lowercase());
+        assert_eq!(printers, sorted);
+        assert!(default_printer().is_none_or(|name| !name.is_empty()));
+    }
+
+    #[test]
+    fn print_jobs_are_named_after_the_file() {
+        let saved = Path::new("fotos")
+            .join("2026-12-04")
+            .join("impresiones")
+            .join("photobooth_20261204_210000_print.jpg");
+        assert_eq!(
+            document_name(&saved),
+            "PhotoBooth photobooth_20261204_210000_print.jpg"
+        );
+        assert_eq!(document_name(Path::new("..")), "PhotoBooth ..");
     }
 }

@@ -4,3 +4,5 @@ pub mod compose;
 pub mod layout;
 pub mod printer;
 pub mod text;
+#[cfg(windows)]
+mod windows;
