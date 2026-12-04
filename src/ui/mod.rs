@@ -1,4 +1,5 @@
-//! The photobooth screen: live preview, countdown, photos and the print.
+//! The photobooth's screens: the event screen, where the operator sets up the
+//! event, and the booth screen, where guests take their photos.
 
 use std::path::{self, PathBuf};
 use std::sync::Arc;
@@ -17,7 +18,7 @@ use image::imageops::{self, FilterType};
 use crate::camera::webcam::list_cameras;
 use crate::camera::{CameraChoice, CameraHandle, CameraStatus, next_camera, opener_for};
 use crate::config::{self, Config};
-use crate::event::{Background, event_day};
+use crate::event::{Background, back_to_event_screen, event_day};
 use crate::print::compose::{EventText, compose_print, cover_crop};
 use crate::print::layout::Layout;
 use crate::print::printer::{PrintTarget, print_error_message, print_target, send_print};
@@ -27,7 +28,9 @@ use crate::sound;
 use crate::storage::{self, PHOTO_QUALITY};
 
 mod booth_screen;
-use booth_screen::{sound_for, trigger_allowed};
+mod event_screen;
+use booth_screen::{booth_accepts_press, sound_for, trigger_allowed};
+use event_screen::EventScreen;
 
 /// Keys that work like the big button. USB arcade buttons usually send Space
 /// or Enter; presentation clickers send PageDown, PageUp or the arrows.
@@ -95,6 +98,23 @@ pub fn fit_rect(image_size: Vec2, area: Rect) -> Rect {
     }
     let scale = (area.width() / image_size.x).min(area.height() / image_size.y);
     Rect::from_center_size(area.center(), image_size * scale)
+}
+
+/// The zoom that makes a window of `window_px` pixels measure at least
+/// 1280 x 720 points with the mockups' proportions: `min(width / 1280,
+/// height / 720)`, never below 0.5 (a minimized window).
+pub fn ui_scale(window_px: Vec2) -> f32 {
+    (window_px.x / 1280.0).min(window_px.y / 720.0).max(0.5)
+}
+
+/// Sets egui's zoom to [`ui_scale`] of the window, so both screens can use
+/// the mockups' numbers as points.
+fn fit_zoom(ctx: &egui::Context) {
+    let window_px = ctx.content_rect().size() * ctx.pixels_per_point();
+    let zoom = ui_scale(window_px) / ctx.native_pixels_per_point().unwrap_or(1.0);
+    if (zoom - ctx.zoom_factor()).abs() > 0.001 {
+        ctx.set_zoom_factor(zoom);
+    }
 }
 
 /// The camera's state as the screen treats it, after `quiet_for` without
@@ -204,6 +224,19 @@ enum Report {
         session: u64,
         result: Result<(), String>,
     },
+    /// The template of the event screen's choice number `generation`, or why
+    /// it could not be used.
+    TemplateLoaded {
+        generation: u64,
+        layout: Result<Arc<Layout>, String>,
+    },
+    /// The print preview for the template of choice number `generation`.
+    PreviewReady {
+        generation: u64,
+        image: ColorImage,
+    },
+    /// The templates folder could not be opened; the whole message to show.
+    FolderFailed(String),
 }
 
 /// How far the print of a session has come.
@@ -309,6 +342,15 @@ struct Input {
     trigger: bool,
 }
 
+/// Which screen shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Screen {
+    /// The operator sets up the event.
+    Event,
+    /// The guests take their photos.
+    Booth,
+}
+
 pub struct PhotoboothApp {
     config: Config,
     warnings: Vec<String>,
@@ -325,6 +367,12 @@ pub struct PhotoboothApp {
     /// Why the camera failed, while it is being tried again.
     previous_failure: Option<String>,
     booth: Booth,
+    screen: Screen,
+    event: EventScreen,
+    /// When "Comenzar evento" was pressed, for [`booth_screen::ENTRY_GRACE`].
+    entered_booth_at: Instant,
+    /// The wall-clock time of the last start of the event or of a session.
+    last_activity: NaiveDateTime,
     quit_guard: QuitGuard,
     session: Option<Session>,
     sessions_started: u64,
@@ -352,7 +400,11 @@ impl PhotoboothApp {
     ) -> PhotoboothApp {
         let output_dir =
             path::absolute(&config.output_dir).unwrap_or_else(|_| config.output_dir.clone());
-        let setup = EventSetup::default_for(Local::now().naive_local());
+        let templates_dir =
+            path::absolute(&config.templates_dir).unwrap_or_else(|_| config.templates_dir.clone());
+        let wall_clock = Local::now().naive_local();
+        let setup = EventSetup::default_for(wall_clock);
+        let event = EventScreen::new(templates_dir, setup.layout.clone());
         let save_problem = [
             storage::day_dir(&output_dir, setup.event_day),
             storage::prints_dir(&output_dir, setup.event_day),
@@ -383,6 +435,10 @@ impl PhotoboothApp {
             seen_running: false,
             logged_status: None,
             previous_failure: None,
+            screen: Screen::Event,
+            event,
+            entered_booth_at: now,
+            last_activity: wall_clock,
             quit_guard: QuitGuard::default(),
             session: None,
             sessions_started: 0,
@@ -399,6 +455,7 @@ impl PhotoboothApp {
             toast: None,
         };
         cc.egui_ctx.set_fonts(fonts());
+        cc.egui_ctx.all_styles_mut(event_screen::style);
         app.start_camera(&cc.egui_ctx);
         app
     }
@@ -541,12 +598,13 @@ impl PhotoboothApp {
     }
 
     /// Runs `job` on its own thread; what it reports reaches the screen.
+    /// `Err` says why the thread could not start.
     fn spawn_job(
         &mut self,
         ctx: &egui::Context,
         name: &str,
         job: impl FnOnce(&dyn Fn(Report)) + Send + 'static,
-    ) {
+    ) -> Result<(), String> {
         let (sender, repaint) = (self.reports_tx.clone(), ctx.clone());
         let report = move |report: Report| {
             let _ = sender.send(report);
@@ -557,8 +615,35 @@ impl PhotoboothApp {
             .name(name.into())
             .spawn(move || job(&report))
         {
-            Ok(handle) => self.jobs.push(handle),
-            Err(e) => self.save_problem = Some(format!("no se pudo empezar a guardar ({e})")),
+            Ok(handle) => {
+                self.jobs.push(handle);
+                Ok(())
+            }
+            Err(e) => {
+                log::error!("Could not start the {name} job: {e}");
+                Err(e.to_string())
+            }
+        }
+    }
+
+    /// Back to the event screen: the booth stops and the session in progress
+    /// is dropped; its photos and print keep saving.
+    fn leave_booth(&mut self, ctx: &egui::Context) {
+        log::info!("Back to the event screen");
+        self.screen = Screen::Event;
+        self.booth.reset();
+        self.session = None;
+        self.quit_guard = QuitGuard::default();
+        self.clear_info_toast();
+        self.event.reopen();
+        ctx.request_repaint();
+    }
+
+    /// Removes a message that is not an error, which belongs to the screen
+    /// that is going away.
+    fn clear_info_toast(&mut self) {
+        if self.toast.as_ref().is_some_and(|toast| !toast.error) {
+            self.toast = None;
         }
     }
 
@@ -607,6 +692,13 @@ impl PhotoboothApp {
                     };
                     self.apply_print_state(session, state, now);
                 }
+                Report::TemplateLoaded { generation, layout } => {
+                    self.template_loaded(generation, layout)
+                }
+                Report::PreviewReady { generation, image } => {
+                    self.preview_ready(ctx, generation, image)
+                }
+                Report::FolderFailed(message) => self.folder_failed(message),
             }
         }
     }
@@ -670,31 +762,66 @@ impl PhotoboothApp {
 impl eframe::App for PhotoboothApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        fit_zoom(&ctx);
         let now = Instant::now();
         let (status, has_frame) = self.observe_camera(&ctx, now);
         let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
 
-        // 1. Input.
+        // 1. Input. On the event screen the keyboard and the pointer belong
+        // to the form: trigger keys and taps never start a session there, and
+        // the camera keys only work while nothing has the keyboard. Esc that
+        // closes the template list does not count towards quitting.
+        let popup_open = egui::Popup::is_any_open(&ctx);
+        let keyboard_free = !ctx.egui_wants_keyboard_input();
         let input = read_input(&ctx);
-        if input.quit {
-            if self.quit_guard.press(now) {
-                ctx.send_viewport_cmd(ViewportCommand::Close);
-            } else {
-                self.show_toast("Presiona Esc otra vez para salir", false, INFO_TOAST, now);
-            }
-        }
-        if input.toggle_fullscreen {
-            ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!fullscreen));
-        }
         let failed = matches!(status, CameraStatus::Failed { .. });
-        if input.next_camera {
-            self.switch_to_next_camera(&ctx, now);
-        } else if (input.retry && !matches!(status, CameraStatus::Starting))
-            || (input.trigger && failed)
-        {
-            self.restart_camera(&ctx, &status);
-        } else if input.trigger && trigger_allowed(&status, has_frame) {
-            self.booth.press(now);
+        let retry = input.retry && !matches!(status, CameraStatus::Starting);
+        match self.screen {
+            Screen::Event => {
+                if input.quit && !popup_open {
+                    if self.quit_guard.press(now) {
+                        log::info!("Esc was pressed twice; closing");
+                        ctx.send_viewport_cmd(ViewportCommand::Close);
+                    } else {
+                        self.show_toast("Presiona Esc otra vez para salir", false, INFO_TOAST, now);
+                    }
+                }
+                if keyboard_free {
+                    if input.toggle_fullscreen {
+                        ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!fullscreen));
+                    }
+                    if input.next_camera {
+                        self.switch_to_next_camera(&ctx, now);
+                    } else if retry {
+                        self.restart_camera(&ctx, &status);
+                    }
+                }
+            }
+            Screen::Booth => {
+                if input.quit {
+                    if self.quit_guard.press(now) {
+                        self.leave_booth(&ctx);
+                    } else {
+                        self.show_toast(
+                            "Presiona Esc otra vez para volver a la configuración",
+                            false,
+                            INFO_TOAST,
+                            now,
+                        );
+                    }
+                }
+                if input.toggle_fullscreen {
+                    ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!fullscreen));
+                }
+                let trigger = input.trigger && booth_accepts_press(self.entered_booth_at, now);
+                if input.next_camera {
+                    self.switch_to_next_camera(&ctx, now);
+                } else if retry || (trigger && failed) {
+                    self.restart_camera(&ctx, &status);
+                } else if trigger && trigger_allowed(&status, has_frame) && self.booth.press(now) {
+                    self.last_activity = Local::now().naive_local();
+                }
+            }
         }
 
         // 2. Auto-retry.
@@ -715,11 +842,26 @@ impl eframe::App for PhotoboothApp {
                 self.take_photo(&ctx, shot, &status, now);
             }
         }
+        if self.screen == Screen::Booth
+            && self.booth.phase() == Phase::Idle
+            && back_to_event_screen(
+                self.setup.event_day,
+                self.last_activity,
+                Local::now().naive_local(),
+            )
+        {
+            log::info!("A new event day started while the booth was idle");
+            self.event.new_day();
+            self.leave_booth(&ctx);
+        }
 
         // 5 and 6. The preview was uploaded by `observe_camera`; paint.
-        self.paint_booth(ui.painter(), ui.max_rect(), &status, now);
+        match self.screen {
+            Screen::Event => self.show_event_screen(ui, &status, now),
+            Screen::Booth => self.paint_booth(ui.painter(), ui.max_rect(), &status, now),
+        }
 
-        if fullscreen {
+        if fullscreen && self.screen == Screen::Booth {
             ctx.set_cursor_icon(CursorIcon::None);
         }
         if self.booth.phase() != Phase::Idle {
@@ -768,7 +910,18 @@ fn read_input(ctx: &egui::Context) -> Input {
 /// Uploads `picture` into `slot`, reusing its texture.
 fn set_picture(slot: &mut Option<Picture>, ctx: &egui::Context, name: &str, picture: &RgbImage) {
     let image = texture_image(picture, ctx.input(|i| i.max_texture_side));
-    let (width, height) = picture.dimensions();
+    upload(slot, ctx, name, image, picture.dimensions());
+}
+
+/// Uploads `image` into `slot`, reusing its texture; `(width, height)` is the
+/// size of the picture it shows.
+fn upload(
+    slot: &mut Option<Picture>,
+    ctx: &egui::Context,
+    name: &str,
+    image: ColorImage,
+    (width, height): (u32, u32),
+) {
     match slot {
         Some(existing) => {
             existing.texture.set(image, TextureOptions::LINEAR);
@@ -1011,6 +1164,19 @@ mod tests {
         };
         assert_eq!(shown_status(running.clone(), &reason), running);
     }
+    #[test]
+    fn the_screens_scale_to_the_window() {
+        assert_eq!(
+            [
+                ui_scale(vec2(1920.0, 1080.0)),
+                ui_scale(vec2(1280.0, 720.0)),
+                ui_scale(vec2(1024.0, 768.0)),
+                ui_scale(vec2(0.0, 0.0))
+            ],
+            [1.5, 1.0, 0.8, 0.5]
+        );
+    }
+
     #[test]
     fn quitting_waits_for_saves_but_not_forever() {
         let quick = thread::spawn(|| thread::sleep(Duration::from_millis(50)));

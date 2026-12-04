@@ -295,7 +295,6 @@ pub fn open_maintenance(printer: Option<&str>) -> anyhow::Result<()> {
 
 /// Creates `dir` if it is missing and opens it in the file browser
 /// (Explorer on Windows, Finder on macOS).
-#[allow(dead_code)] // used from Task 15
 pub fn open_folder(dir: &Path) -> anyhow::Result<()> {
     fs::create_dir_all(dir)
         .with_context(|| format!("no se pudo crear la carpeta {}", dir.display()))?;

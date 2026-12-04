@@ -42,12 +42,10 @@ pub const TEXT_BOXES: [Slot; 2] = [
 ];
 
 /// A point on the template's decorative line, in a template of `DESIGN_SIZE`.
-#[allow(dead_code)] // used from Task 15
 pub const COLOR_SAMPLE_AT: (u32, u32) = (298, 1372);
 
 /// Half the width and height of the patch whose average is the decoration
 /// color: 11 x 3 pixels.
-#[allow(dead_code)] // used from Task 15
 const COLOR_PATCH_RADIUS: (u32, u32) = (5, 1);
 
 /// The template that ships inside the program.
@@ -66,7 +64,6 @@ pub fn text_boxes(width: u32, height: u32) -> [Slot; 2] {
 /// The color of the template's decoration: the average of a small patch
 /// around `COLOR_SAMPLE_AT` (moved with the template's size, clamped to the
 /// image).
-#[allow(dead_code)] // used from Task 15
 pub fn decoration_color(template: &RgbImage) -> [u8; 3] {
     let (width, height) = template.dimensions();
     let center_x = COLOR_SAMPLE_AT.0 * width / DESIGN_SIZE.0;
@@ -89,7 +86,6 @@ pub fn decoration_color(template: &RgbImage) -> [u8; 3] {
 
 /// Names of the template images directly in `dir` (`.png`, `.jpg`, `.jpeg`,
 /// any case), sorted by name ignoring case. Empty when `dir` cannot be read.
-#[allow(dead_code)] // used from Task 15
 pub fn template_files(dir: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -111,7 +107,6 @@ pub fn template_files(dir: &Path) -> Vec<String> {
 }
 
 /// How a template is called on screen: its file name without the extension.
-#[allow(dead_code)] // used from Task 15
 pub fn template_label(file_name: &str) -> String {
     Path::new(file_name).file_stem().map_or_else(
         || file_name.to_string(),
@@ -283,7 +278,6 @@ impl Layout {
     }
 
     /// Reads a template from a PNG or JPEG file.
-    #[allow(dead_code)] // used from Task 15
     pub fn from_file(path: &Path) -> anyhow::Result<Layout> {
         let image = image::open(path)
             .map_err(|e| anyhow!("No se pudo abrir la plantilla {}: {e}", path.display()))?;

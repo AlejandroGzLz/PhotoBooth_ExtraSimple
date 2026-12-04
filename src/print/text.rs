@@ -21,7 +21,6 @@ const LINE_BOTTOM: f32 = -231.0;
 pub const LINE_GAP: u32 = 10;
 
 /// Below this size (pixels per em) a line is hard to read on the print.
-#[allow(dead_code)] // used from Task 15
 pub const MIN_READABLE_SIZE: f32 = 32.0;
 
 /// One line of text, sized to fit its area.

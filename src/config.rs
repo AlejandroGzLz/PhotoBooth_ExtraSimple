@@ -41,7 +41,6 @@ pub struct Config {
     /// Where photos go: one folder per day, prints in that folder's `impresiones`.
     pub output_dir: PathBuf,
     /// The templates offered on the event screen.
-    #[allow(dead_code)] // used from Task 15
     pub templates_dir: PathBuf,
     pub fullscreen: bool,
     /// Show the live preview like a mirror. Saved photos are never mirrored.

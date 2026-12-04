@@ -9,11 +9,9 @@ use chrono::{Datelike, NaiveDate, NaiveDateTime};
 use serde::{Deserialize, Serialize};
 
 /// The most characters one line of event text may have.
-#[allow(dead_code)] // used from Task 15
 pub const MAX_LINE_CHARS: usize = 40;
 /// How long the booth must sit idle on a new event day before it goes back to
 /// the event screen.
-#[allow(dead_code)] // used from Task 15
 pub const IDLE_BEFORE_NEW_DAY: Duration = Duration::from_secs(2 * 60 * 60);
 /// The file that remembers the last event, next to the app.
 #[allow(dead_code)] // used from Task 16
@@ -27,7 +25,6 @@ pub fn event_day(now: NaiveDateTime) -> NaiveDate {
 
 /// The lines to print: each trimmed, cut to `MAX_LINE_CHARS` characters and
 /// trimmed again, empty ones dropped, order kept.
-#[allow(dead_code)] // used from Task 15
 pub fn event_lines(first: &str, second: &str) -> Vec<String> {
     [first, second]
         .into_iter()
@@ -42,7 +39,6 @@ fn cut_line(text: &str) -> String {
 }
 
 /// The three text colors of the print.
-#[allow(dead_code)] // used from Task 15
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TextColor {
@@ -51,7 +47,6 @@ pub enum TextColor {
     GrisOscuro,
 }
 
-#[allow(dead_code)] // used from Task 15
 impl TextColor {
     pub const ALL: [TextColor; 3] = [TextColor::Naranja, TextColor::Dorado, TextColor::GrisOscuro];
 
@@ -73,7 +68,6 @@ impl TextColor {
 }
 
 /// The closest text color to `rgb`, if it is within 60 (Euclidean RGB distance).
-#[allow(dead_code)] // used from Task 15
 pub fn suggest_color(rgb: [u8; 3]) -> Option<TextColor> {
     let distance_squared = |color: TextColor| -> i32 {
         color
@@ -99,7 +93,6 @@ pub enum Background {
     Fireworks,
 }
 
-#[allow(dead_code)] // used from Task 15
 impl Background {
     pub const ALL: [Background; 3] = [
         Background::RedCurtain,
@@ -154,7 +147,6 @@ pub fn long_date_es(day: NaiveDate) -> String {
 /// Whether the booth should return to the event screen: it is a new event day
 /// and nothing happened for `IDLE_BEFORE_NEW_DAY`. A clock set back never
 /// counts as idle time.
-#[allow(dead_code)] // used from Task 15
 pub fn back_to_event_screen(
     event_day_now: NaiveDate,
     last_activity: NaiveDateTime,

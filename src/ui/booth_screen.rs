@@ -1,7 +1,7 @@
 //! The guest screen: what the booth shows and does while guests use it.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use chrono::Local;
 use eframe::egui::{
@@ -74,7 +74,7 @@ impl PhotoboothApp {
         let last_shot = shot >= self.booth.shots();
         let print_job =
             last_shot.then(|| (session.id, session.base.clone(), session.shots.clone()));
-        self.spawn_job(ctx, "save photo", move |report| {
+        let spawned = self.spawn_job(ctx, "save photo", move |report| {
             match storage::save_jpeg(&dir, &name, &photo, PHOTO_QUALITY) {
                 Ok(path) => {
                     log::info!("Saved {}", path.display());
@@ -86,11 +86,14 @@ impl PhotoboothApp {
                 }
             }
         });
+        if let Err(e) = spawned {
+            self.save_problem = Some(format!("no se pudo empezar a guardar ({e})"));
+        }
         if let Some((session, base, shots)) = print_job {
             let setup = self.setup.clone();
             let prints_dir = storage::prints_dir(&self.output_dir, setup.event_day);
             let target = print_target(&self.config.print_command, setup.printer.as_deref());
-            self.spawn_job(ctx, "print", move |report| {
+            let spawned = self.spawn_job(ctx, "print", move |report| {
                 let photos: Vec<RgbImage> =
                     shots.iter().map(|shot| RgbImage::clone(shot)).collect();
                 let print = compose_print(&setup.layout, &photos, &setup.text);
@@ -121,6 +124,9 @@ impl PhotoboothApp {
                     report(Report::Printed { session, result });
                 }
             });
+            if let Err(e) = spawned {
+                self.save_problem = Some(format!("no se pudo empezar a guardar ({e})"));
+            }
         }
     }
 
@@ -384,6 +390,16 @@ pub fn paint_shadowed(
     painter.galley_with_override_text_color(pos, galley, color);
 }
 
+/// How long the booth screen ignores presses after "Comenzar evento", so a
+/// double click or a second Enter does not start a session.
+pub const ENTRY_GRACE: Duration = Duration::from_secs(1);
+
+/// Whether a press at `now` counts, the booth screen having shown at
+/// `entered_at`.
+pub fn booth_accepts_press(entered_at: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(entered_at) >= ENTRY_GRACE
+}
+
 /// The sound that goes with an action of the session.
 pub fn sound_for(action: Action) -> Sound {
     match action {
@@ -556,6 +572,13 @@ mod tests {
         assert_eq!((uv.min.y, uv.max.y), (0.0, 1.0));
         let m = crop_uv(crop, 1920, 1080, true);
         assert_eq!((m.min.x, m.max.x), (uv.max.x, uv.min.x));
+    }
+
+    #[test]
+    fn presses_right_after_starting_the_event_are_ignored() {
+        let t0 = Instant::now();
+        assert!(!booth_accepts_press(t0, t0 + Duration::from_millis(300)));
+        assert!(booth_accepts_press(t0, t0 + ENTRY_GRACE));
     }
 
     #[test]
