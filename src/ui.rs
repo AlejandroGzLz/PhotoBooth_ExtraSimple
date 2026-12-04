@@ -293,7 +293,7 @@ impl PhotoboothApp {
         let (reports_tx, reports) = mpsc::channel();
         let now = Instant::now();
         let mut app = PhotoboothApp {
-            booth: Booth::new(layout.shots(), config.countdown(), config.review()),
+            booth: Booth::new(layout.shots(), config.countdown(), config.processing()),
             config,
             warnings,
             layout: Arc::new(layout),

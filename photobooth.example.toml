@@ -1,38 +1,38 @@
 # PhotoBooth settings.
 #
-# Copy this file to photobooth.toml in the folder you start the app from
-# and change what you need. Every setting is optional: anything you leave
-# out (or delete) uses the default shown here.
+# Copy this file to photobooth.toml next to the program. Every setting below
+# is commented out, so the copy changes nothing: remove the "# " in front of
+# a setting to change it. Anything left out uses the default shown here.
 
-# Which camera to use. Press C in the app, or run `photobooth --list-cameras`,
-# to find the number.
-camera_index = 0
+# Which camera to use. Run `photobooth --list-cameras` to find the number.
+# camera_index = 0
 
 # Preferred camera resolution; the closest one the camera supports is used.
-camera_width = 1920
-camera_height = 1080
+# camera_width = 1920
+# camera_height = 1080
 
 # Seconds counted down before each photo (1 to 10).
-countdown_seconds = 3
+# countdown_seconds = 5
 
-# Seconds the finished print stays on screen (1 to 30).
-review_seconds = 5
+# Seconds "Procesando..." stays on screen (1 to 60).
+# processing_seconds = 20
 
-# Where photos are saved. Prints go to its "prints" subfolder.
-output_dir = "photos"
+# Where photos are saved: one folder per day inside it, and the prints go to
+# that folder's "impresiones" folder.
+# output_dir = "fotos"
+
+# The templates offered on the event screen.
+# templates_dir = "plantillas"
 
 # Start in fullscreen. F11 toggles it; --windowed starts in a window.
-fullscreen = true
+# fullscreen = true
 
 # Show the live preview like a mirror. Saved photos are never mirrored.
-mirror_preview = true
+# mirror_preview = true
 
-# Your print design. Photo spots are the large solid-color boxes (like gray
-# boxes); boxes at the same height get the same photo. Unset: built-in design.
-# print_template = "assets/print-template.png"
+# Beeps during the countdown.
+# sound = true
 
-# Program and arguments run for each print; {file} becomes the print's path.
-# Empty: do not print (prints are still saved in the "prints" folder).
-#   macOS and Linux: print_command = ["lp", "{file}"]
-#   Windows:         print_command = ["mspaint", "/pt", "{file}"]
-print_command = []
+# Leave empty on Windows: prints go to the printer chosen on the event screen.
+# Only for macOS and Linux, for example: print_command = ["lp", "{file}"]
+# print_command = []

@@ -36,7 +36,7 @@ fn main() -> ExitCode {
         ),
         (None, Some(_)) => {} // the warning below says what went wrong
     }
-    let (layout, template_warning) = load_layout(config.print_template.as_deref());
+    let (layout, template_warning) = load_layout(None);
     let warnings: Vec<String> = loaded.warning.into_iter().chain(template_warning).collect();
     for warning in &warnings {
         log::warn!("{warning}");
