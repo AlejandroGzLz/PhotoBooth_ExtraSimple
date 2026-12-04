@@ -252,7 +252,13 @@ pub fn draw_lines(image: &mut RgbImage, lines: &[FittedLine], color: [u8; 3]) {
         context.flush();
         context.render(&mut pixmap, &mut resources);
 
-        for (n, pixel) in pixmap.data_as_u8_slice().chunks_exact(4).enumerate() {
+        for (n, pixel) in pixmap
+            .data_as_u8_slice()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+        {
             let alpha = pixel[3] as u32;
             if alpha == 0 {
                 continue;
