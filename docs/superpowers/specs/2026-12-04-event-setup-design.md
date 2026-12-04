@@ -23,8 +23,8 @@ simpler for the staff:
   guests use the booth screen.
 - Guests get a calm, clear sequence:
   - 5 seconds to pose, with a beep each second;
-  - then a 10-second "Procesando…" pause, so each print is sent before the
-    next group starts.
+  - then a 20-second "Procesando…" pause that shows their three photos, so
+    each print is sent before the next group starts.
 - The operator types at most two lines of text, and the app sizes them by
   itself.
 - Each event's photos are easy to find later, and old ones are cleaned up
@@ -41,8 +41,10 @@ These are the owner's requests, with the decisions the conversation settled:
 1. All on-screen text is in Spanish.
 2. The countdown is 5 seconds instead of 3. A beep sounds each second, and a
    different sound plays when the photo is taken.
-3. After the last photo, "Procesando…" shows for 10 seconds, and the button
-   does nothing during that time.
+3. After the last photo, "Procesando…" shows for 20 seconds, with previews of
+   the three photos. The button does nothing during that time. The owner
+   first asked for 10 seconds, then raised it to 20 and asked for the
+   previews.
 4. Photos are saved in one folder per day, so one event's photos are easy to
    find. Folders older than one year are deleted automatically.
 5. The camera picture is cropped to a square, and the saved originals are
@@ -405,15 +407,23 @@ over the suggestion.
 The review phase becomes "Procesando…":
 
 - **After the last photo's 1.5-second pause,** the screen shows:
-  - "Procesando…";
-  - the finished print, as soon as it is composed;
-  - a bar showing the time left;
-  - the print's state: "Enviando a la impresora…", then "¡Listo! Recoge tu
-    foto en la impresora." once the job is handed to Windows, or an error in
-    red. With "No imprimir" it says "Tu foto quedó guardada."
-- **Timing:** it lasts 10 seconds (new setting `processing_seconds`, 1 to 60,
-  replacing `review_seconds`). Button presses are ignored the whole time.
-  Then the booth returns to the start.
+  - "Procesando…" at the top;
+  - the session's three photos, large and side by side, in the order they
+    were taken. They are the square pictures that were saved, not mirrored,
+    so guests see what goes on the print. They appear at once, because the
+    photos are already in memory;
+  - the finished print to the right of the photos, upright, as soon as it is
+    composed. Until then its place says "Preparando tu impresión…";
+  - under the photos, a bar showing the time left;
+  - under the bar, the print's state: "Enviando a la impresora…", then
+    "¡Listo! Recoge tu foto en la impresora." once the job is handed to
+    Windows, or an error in red. With "No imprimir" it says "Tu foto quedó
+    guardada."
+- **The mock** the owner saw (photos on the left, print on the right, bar
+  and state under the photos) is the reference arrangement.
+- **Timing:** it lasts 20 seconds (new setting `processing_seconds`, 1 to 60,
+  default 20, replacing `review_seconds`). Button presses are ignored the
+  whole time. Then the booth returns to the start.
 - **The start screen:**
   - It no longer shows the photo folder; that moves to the event screen.
   - Its prompt becomes "Presiona el botón o toca la pantalla para tomar 3
@@ -588,7 +598,7 @@ and problems become a warning. Changes:
 | Key | Before | After |
 |---|---|---|
 | `countdown_seconds` | default 3 | default **5** |
-| `review_seconds` | 1–30, default 5 | **removed**, replaced by `processing_seconds` (1–60, default **10**) |
+| `review_seconds` | 1–30, default 5 | **removed**, replaced by `processing_seconds` (1–60, default **20**) |
 | `output_dir` | default `photos` | default **`fotos`** |
 | `print_template` | template path | **removed**, replaced by `templates_dir` (default **`plantillas`**) |
 | `sound` | – | **new**, default `true` |
@@ -681,6 +691,8 @@ before:
   - the photo is announced once;
   - presses during "Procesando…" are ignored;
   - the booth returns to the start after `processing_seconds`.
+- **"Procesando…" layout:** on 16:9 and 4:3 screens, the three photos and the
+  print fit on screen, keep their shapes and don't overlap.
 - **Maintenance shortcut:** found among Start menu paths regardless of case;
   none found.
 - **Spanish long date:** "jueves 4 de diciembre de 2026".
