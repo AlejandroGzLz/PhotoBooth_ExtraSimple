@@ -401,7 +401,7 @@ fn lines_are_restored_only_on_the_same_event_day() {
   - Errors in Spanish: an unreadable file gives `"No se pudo abrir la plantilla {file}: {error}"`; no spots gives `"No se encontraron los espacios para las fotos (deben ser recuadros grandes de un solo color)"`.
   - Removed from the program: `BUILTIN_SIZE`, `BUILTIN_SLOTS`, `builtin_template`, `Layout::builtin`, `load_layout`. The drawn template moves into the test module (as `drawn_template()` and `DRAWN_SLOTS`) for the detection tests.
 
-- [ ] **Step 1: Move the template** — `git mv Plantilla_sin_logos.png assets/print-template.png`.
+- [ ] **Step 1: Move the template** — `mkdir -p assets && git mv Plantilla_sin_logos.png assets/print-template.png` (`git mv` does not create the folder).
 - [ ] **Step 2: Write the failing tests** (keep the existing detection tests, now on `drawn_template()`)
 
 ```rust
@@ -625,9 +625,9 @@ fn missing_characters_are_reported_and_left_out() {
 }
 ```
 
-- [ ] **Step 4: Run `cargo test text`.** Expected: compile errors.
+- [ ] **Step 4: Run `cargo test print::text`.** Expected: compile errors.
 - [ ] **Step 5: Implement `src/print/text.rs`** as described above. The spike already drew with vello_cpu this way. If it still cannot, the spec's fallback is `ab_glyph_rasterizer`: then the lockfile `diff` shows exactly that one package, and the commit message says why.
-- [ ] **Step 6: Run `cargo test text`.** Expected: 9 passed. Then the full suite, clippy and the lockfile `diff`.
+- [ ] **Step 6: Run `cargo test print::text`.** Expected: 9 passed. Then the full suite, clippy and the lockfile `diff`.
 - [ ] **Step 7: Commit** — "Draw the event text with Crimson Pro".
 
 ---
@@ -711,7 +711,12 @@ fn square_originals_are_cut_from_the_middle_and_not_mirrored() {
   - `#[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Action { Number(u64), TakePhoto { shot: u32 } }`
   - `impl Booth { pub fn new(shots: u32, countdown: Duration, processing: Duration) -> Booth; pub fn press(&mut self, now: Instant) -> bool; pub fn tick(&mut self, now: Instant) -> Option<Action>; pub fn processing_left(&self, now: Instant) -> Option<f32> }` — `press` is true when it started a session, and only does in `Idle`. `tick` returns at most one action: `TakePhoto` when the countdown ends; otherwise `Number(n)` the first time `countdown_number` shows `n` in this countdown (numbers skipped by a stall are never announced). `processing_left` is 1.0 when "Procesando…" starts, 0.0 at its end, `None` in other phases. `reset`, `countdown_number` and `flash_alpha` stay.
 
-- [ ] **Step 1: Write the failing tests** (with `fn booth() -> Booth { Booth::new(3, secs(5), secs(20)) }`; update the old ones: `press` returns a bool, `TakePhoto` is filtered from the actions, sessions end in `Processing`)
+- [ ] **Step 1: Write the failing tests** (with `fn booth() -> Booth { Booth::new(3, secs(5), secs(20)) }`). Update the old session tests:
+  - Delete `press_during_review_grace_is_ignored_then_starts_new_session`; `presses_during_processing_are_ignored_until_it_ends` below replaces it, and `REVIEW_GRACE` goes away.
+  - Re-time the rest to the 5 s countdown and 20 s "Procesando…"; `countdown_numbers` expects 5, 4, 3, 2, 1.
+  - `press` now returns a bool.
+  - Where an old test asserted `tick(..) == None` during a countdown, it now gets `Some(Action::Number(n))`. Keep only the `TakePhoto` actions where the test is about photos, for example `filter(|a| matches!(a, Action::TakePhoto { .. }))`.
+  - Sessions end in `Phase::Processing`, not `Phase::Review`.
 
 ```rust
 #[test]
@@ -902,14 +907,11 @@ fn a_missing_photos_folder_needs_no_cleanup() {
     assert_eq!(clean_old_days(&dir.path().join("fotos"), day(2026, 12, 4)), CleanupReport::default());
 }
 
-#[test]
-fn errors_are_in_spanish() {
-    let dir = tempfile::tempdir().unwrap();
-    let blocker = dir.path().join("fotos");
-    std::fs::write(&blocker, "not a folder").unwrap();
-    assert!(format!("{:#}", check_writable(&blocker).unwrap_err()).contains("no se pueden guardar archivos en"));
-}
 ```
+
+And change two existing tests instead of adding a new one (no duplicate setup):
+- `check_writable_fails_when_path_is_a_file` also asserts that the message contains `"no se pueden guardar archivos en"`.
+- `save_into_path_that_is_a_file_fails_with_path_in_message` also asserts that it contains `"no se pudo crear la carpeta"`.
 
 - [ ] **Step 2: Run `cargo test storage`.** Expected: compile errors.
 - [ ] **Step 3: Implement.**
@@ -1016,7 +1018,7 @@ fn the_maintenance_shortcut_is_found_regardless_of_case() {
   - `pub fn installed_printers() -> Vec<String>` — sorted case-insensitively; empty off Windows or on error (logged).
   - `pub fn default_printer() -> Option<String>` — `None` off Windows.
   - `pub fn send_print(target: &PrintTarget, file: &Path, image: &RgbImage) -> anyhow::Result<()>` — `Command`: `send_to_printer`; `Printer(name)`: `windows::print_image(name, &format!("PhotoBooth {file name}"), image)`, and off Windows an error `"imprimir directo solo funciona en Windows"`; `Nowhere`: `Ok(())`.
-  - `pub fn open_maintenance(printer: Option<&str>) -> anyhow::Result<()>` — Windows: the Assistant Tool shortcut if found, else `rundll32` with `maintenance_args`, else (no printer chosen) the error `"elige una impresora"`; off Windows an error.
+  - `pub fn open_maintenance(printer: Option<&str>) -> anyhow::Result<()>` — Windows: the Assistant Tool shortcut if found and it opens; otherwise (no shortcut, or opening it failed) `rundll32` with `maintenance_args`, which needs a chosen printer (without one, the error `"elige una impresora"`); if that fails too, its error. Off Windows an error.
   - `pub fn open_folder(dir: &Path) -> anyhow::Result<()>` — creates `dir`, then opens it: Windows with `ShellExecuteW`, macOS `open`, others `xdg-open`.
 - Produces, in `windows.rs`: `installed_printers() -> anyhow::Result<Vec<String>>` (`EnumPrintersW(PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS, null, 4, …)` twice: size, then data; `PRINTER_INFO_4W::pPrinterName`), `default_printer() -> Option<String>` (`GetDefaultPrinterW` twice), `print_image(printer: &str, document: &str, image: &RgbImage) -> anyhow::Result<()>`, `open_with_shell(path: &Path) -> anyhow::Result<()>` (`ShellExecuteW(null, "open", path, null, null, SW_SHOWNORMAL)`, success when the result is above 32), `start_menu_shortcuts() -> Vec<PathBuf>` (`.lnk` files up to 4 levels under `%ProgramData%\Microsoft\Windows\Start Menu\Programs` and `%APPDATA%\Microsoft\Windows\Start Menu\Programs`).
 
@@ -1056,7 +1058,7 @@ fn the_printer_list_can_be_read() {
     let mut sorted = printers.clone();
     sorted.sort_by_key(|name| name.to_lowercase());
     assert_eq!(printers, sorted);
-    let _ = default_printer();
+    assert!(default_printer().is_none_or(|name| !name.is_empty()));
 }
 ```
 
