@@ -47,7 +47,6 @@ pub struct Config {
     /// Show the live preview like a mirror. Saved photos are never mirrored.
     pub mirror_preview: bool,
     /// Beeps during the countdown.
-    #[allow(dead_code)] // used from Task 14
     pub sound: bool,
     /// Program and arguments run for each print; `{file}` becomes its path. Empty: no command.
     pub print_command: Vec<String>,

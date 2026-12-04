@@ -141,7 +141,6 @@ impl Booth {
 
     /// How much of "Procesando…" is left: 1.0 when it starts, 0.0 at its end,
     /// `None` in any other phase.
-    #[allow(dead_code)] // used from Task 14
     pub fn processing_left(&self, now: Instant) -> Option<f32> {
         let Phase::Processing { started_at } = self.phase else {
             return None;

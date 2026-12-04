@@ -4,16 +4,22 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use chrono::Local;
-use eframe::egui::{self, Color32, Painter, Rect, pos2, vec2};
+use eframe::egui::{
+    self, Color32, CornerRadius, Painter, Pos2, Rect, Stroke, StrokeKind, epaint::Shadow, pos2,
+    vec2,
+};
 use image::RgbImage;
 
 use super::{
-    CameraHandle, ERROR_RED, LONG_TOAST, PHOTO_QUALITY, Phase, PhotoboothApp, Picture, PrintTarget,
-    Report, SOFT_WHITE, Session, centered_text, compose_print, cover_crop, fit_rect, label,
-    print_error_message, print_target, send_print, set_picture, shown_status, storage,
+    CameraHandle, ERROR_RED, LONG_TOAST, PHOTO_QUALITY, Phase, PhotoboothApp, Picture,
+    PrintProgress, PrintTarget, Report, SOFT_WHITE, Session, centered_text, compose_print,
+    cover_crop, fit_rect, label, print_error_message, print_target, send_print, set_picture,
+    shown_status, storage,
 };
 use crate::camera::CameraStatus;
 use crate::print::compose::crop_to_shape;
+use crate::session::Action;
+use crate::sound::Sound;
 
 impl PhotoboothApp {
     pub(super) fn take_photo(
@@ -48,9 +54,14 @@ impl PhotoboothApp {
                 shots: Vec::new(),
             });
             self.print = None;
+            self.shot_pictures.clear();
+            self.progress = Some(PrintProgress::new(self.sessions_started));
         }
         let square = Arc::new(crop_to_shape(&frame.image, self.setup.layout.photo_shape()));
         set_picture(&mut self.captured, ctx, "captured", &square);
+        let mut shot_picture = None;
+        set_picture(&mut shot_picture, ctx, "shot", &square);
+        self.shot_pictures.extend(shot_picture);
         let Some(session) = self.session.as_mut() else {
             return;
         };
@@ -184,21 +195,7 @@ impl PhotoboothApp {
                 }
                 self.paint_shot_number(painter, screen, content_top, shot);
             }
-            Phase::Processing { .. } => {
-                let area = Rect::from_min_max(
-                    pos2(screen.left(), content_top),
-                    pos2(screen.right(), band.top()),
-                )
-                .shrink(0.02 * h);
-                match &self.print {
-                    Some(print) => {
-                        let rect = fit_rect(vec2(print.width as f32, print.height as f32), area);
-                        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                        painter.image(print.texture.id(), rect, uv, Color32::WHITE);
-                    }
-                    None => self.paint_photo(painter, self.captured.as_ref(), area, false),
-                }
-            }
+            Phase::Processing { .. } => self.paint_processing(painter, screen, now),
         }
         if let Some(toast) = self.toast.as_ref().filter(|toast| now < toast.until) {
             let fill = if toast.error {
@@ -226,6 +223,67 @@ impl PhotoboothApp {
         }
     }
 
+    /// "Procesando…": the session's photos, the print, the time left and the
+    /// state of the print.
+    fn paint_processing(&self, painter: &Painter, screen: Rect, now: Instant) {
+        let s = design_scale(screen);
+        let print_shape = self
+            .print
+            .as_ref()
+            .map_or((1200, 1800), |print| (print.width, print.height));
+        let layout = processing_layout(
+            screen,
+            self.setup.layout.photo_shape(),
+            print_shape,
+            self.shot_pictures.len().max(self.booth.shots() as usize),
+        );
+        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        let black = Color32::from_black_alpha(153);
+        let text = |rect: Rect, text: &str, size: f32, color: Color32| {
+            let galley = painter.layout_no_wrap(text.to_owned(), super::font(size), color);
+            let pos = rect.center() - galley.size() / 2.0;
+            paint_shadowed(painter, pos, galley, color, s);
+        };
+        text(layout.title, "Procesando…", 46.0 * s, IVORY);
+        for (rect, picture) in layout.photos.iter().zip(&self.shot_pictures) {
+            let shadow = Shadow {
+                offset: [0, (12.0 * s) as i8],
+                blur: (30.0 * s) as u8,
+                spread: 0,
+                color: black,
+            };
+            painter.add(shadow.as_shape(*rect, 0.0));
+            painter.image(picture.texture.id(), *rect, uv, Color32::WHITE);
+            painter.rect_stroke(*rect, 0.0, Stroke::new(2.0 * s, GOLD), StrokeKind::Inside);
+        }
+        match &self.print {
+            Some(print) => {
+                let shadow = Shadow {
+                    offset: [0, (16.0 * s) as i8],
+                    blur: (40.0 * s) as u8,
+                    spread: 0,
+                    color: black,
+                };
+                painter.add(shadow.as_shape(layout.print, 0.0));
+                painter.image(print.texture.id(), layout.print, uv, Color32::WHITE);
+            }
+            None => text(layout.print, "Preparando tu impresión…", 22.0 * s, IVORY),
+        }
+        let corners = CornerRadius::same((5.0 * s) as u8);
+        painter.rect_filled(layout.bar, corners, IVORY.gamma_multiply(0.18));
+        let left = self.booth.processing_left(now).unwrap_or(0.0);
+        if left > 0.0 {
+            let mut fill = layout.bar;
+            fill.set_width(layout.bar.width() * left);
+            painter.rect_filled(fill, corners, GOLD);
+        }
+        let status = self.progress.as_ref().and_then(PrintProgress::status_text);
+        if let Some((message, is_error)) = status {
+            let color = if is_error { ERROR_TEXT } else { IVORY };
+            text(layout.status, &message, 32.0 * s, color);
+        }
+    }
+
     /// A camera picture cropped to the shape of the print's photo spots.
     fn paint_photo(&self, painter: &Painter, picture: Option<&Picture>, area: Rect, mirror: bool) {
         let Some(picture) = picture else {
@@ -249,6 +307,88 @@ impl PhotoboothApp {
             Color32::from_black_alpha(150),
             screen.width(),
         );
+    }
+}
+
+const IVORY: Color32 = Color32::from_rgb(0xF7, 0xEE, 0xDC);
+const GOLD: Color32 = Color32::from_rgb(0xC7, 0xA3, 0x4F);
+/// A red that reads on the dark backgrounds.
+const ERROR_TEXT: Color32 = Color32::from_rgb(0xFF, 0x8A, 0x80);
+
+/// The scale from the mockups' 1280 x 720 box to `screen`.
+pub fn design_scale(screen: Rect) -> f32 {
+    (screen.width() / 1280.0).min(screen.height() / 720.0)
+}
+
+/// A rect given in the mockups' 1280 x 720 box, scaled and placed inside that
+/// box centered on the screen.
+pub fn from_design(screen: Rect, design: Rect) -> Rect {
+    let s = design_scale(screen);
+    let origin = screen.center() - vec2(640.0, 360.0) * s;
+    Rect::from_min_max(
+        origin + design.min.to_vec2() * s,
+        origin + design.max.to_vec2() * s,
+    )
+}
+
+/// Where everything of the "Procesando…" screen goes.
+pub struct ProcessingLayout {
+    pub title: Rect,
+    pub photos: Vec<Rect>,
+    pub print: Rect,
+    pub bar: Rect,
+    pub status: Rect,
+}
+
+pub fn processing_layout(
+    screen: Rect,
+    photo_shape: (u32, u32),
+    print_shape: (u32, u32),
+    photos: usize,
+) -> ProcessingLayout {
+    let design = |x: f32, y: f32, w: f32, h: f32| {
+        from_design(screen, Rect::from_min_size(pos2(x, y), vec2(w, h)))
+    };
+    let shape = |(w, h): (u32, u32)| vec2(w as f32, h as f32);
+    let count = photos.max(1) as f32;
+    let cell_width = (800.0 - 16.0 * (count - 1.0)) / count;
+    let photos = (0..photos)
+        .map(|i| {
+            let x = 96.0 + i as f32 * (cell_width + 16.0);
+            fit_rect(shape(photo_shape), design(x, 200.0, cell_width, 256.0))
+        })
+        .collect();
+    ProcessingLayout {
+        title: design(0.0, 128.0, 1280.0, 46.0),
+        photos,
+        print: fit_rect(shape(print_shape), design(928.0, 200.0, 256.0, 384.0)),
+        bar: design(96.0, 486.0, 800.0, 10.0),
+        status: design(96.0, 516.0, 800.0, 40.0),
+    }
+}
+
+/// Paints a laid-out text with the booth's text shadow: black at 80 % just
+/// below, then the text in `color`.
+pub fn paint_shadowed(
+    painter: &Painter,
+    pos: Pos2,
+    galley: Arc<egui::Galley>,
+    color: Color32,
+    s: f32,
+) {
+    painter.galley_with_override_text_color(
+        pos + vec2(0.0, 2.0 * s),
+        galley.clone(),
+        Color32::from_black_alpha(204),
+    );
+    painter.galley_with_override_text_color(pos, galley, color);
+}
+
+/// The sound that goes with an action of the session.
+pub fn sound_for(action: Action) -> Sound {
+    match action {
+        Action::Number(_) => Sound::Beep,
+        Action::TakePhoto { .. } => Sound::Shutter,
     }
 }
 
@@ -338,6 +478,61 @@ fn paint_camera_status(painter: &Painter, screen: Rect, status: &CameraStatus) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eframe::egui::Rect;
+
+    fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
+        Rect::from_min_size(pos2(x, y), vec2(w, h))
+    }
+
+    fn assert_close(a: Rect, b: Rect) {
+        assert!(
+            (a.min - b.min).length() < 0.01 && (a.max - b.max).length() < 0.01,
+            "{a:?} != {b:?}"
+        );
+    }
+
+    #[test]
+    fn processing_follows_the_mockup_on_a_1280_by_720_screen() {
+        let l = processing_layout(rect(0.0, 0.0, 1280.0, 720.0), (1080, 1080), (1200, 1800), 3);
+        assert_eq!(l.photos.len(), 3);
+        for (photo, x) in l.photos.iter().zip([96.0, 368.0, 640.0]) {
+            assert_close(*photo, rect(x, 200.0, 256.0, 256.0));
+        }
+        assert_close(l.title, rect(0.0, 128.0, 1280.0, 46.0));
+        assert_close(l.print, rect(928.0, 200.0, 256.0, 384.0));
+        assert_close(l.bar, rect(96.0, 486.0, 800.0, 10.0));
+        assert_close(l.status, rect(96.0, 516.0, 800.0, 40.0));
+    }
+
+    #[test]
+    fn processing_scales_and_centers_on_other_screens() {
+        let wide = processing_layout(
+            rect(0.0, 0.0, 1920.0, 1080.0),
+            (1080, 1080),
+            (1200, 1800),
+            3,
+        );
+        assert_close(wide.print, rect(1392.0, 300.0, 384.0, 576.0));
+        let square_ish = rect(0.0, 0.0, 1024.0, 768.0);
+        let l = processing_layout(square_ish, (1080, 1080), (1200, 1800), 3);
+        assert_close(l.photos[0], rect(76.8, 256.0, 204.8, 204.8));
+        let mut all = l.photos.clone();
+        all.extend([l.title, l.print, l.bar, l.status]);
+        assert!(all.iter().all(|r| square_ish.contains_rect(*r)), "{all:?}");
+    }
+
+    #[test]
+    fn other_photo_shapes_are_fitted_in_equal_cells() {
+        let l = processing_layout(rect(0.0, 0.0, 1280.0, 720.0), (400, 300), (1200, 1800), 2);
+        assert_close(l.photos[0], rect(121.333, 200.0, 341.333, 256.0));
+        assert_close(l.photos[1], rect(529.333, 200.0, 341.333, 256.0));
+    }
+
+    #[test]
+    fn numbers_beep_and_photos_click() {
+        assert_eq!(sound_for(Action::Number(3)), Sound::Beep);
+        assert_eq!(sound_for(Action::TakePhoto { shot: 1 }), Sound::Shutter);
+    }
 
     #[test]
     fn trigger_needs_a_running_camera_with_a_picture() {

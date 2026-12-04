@@ -44,7 +44,6 @@ pub fn tone_wav(frequency: f32, millis: u32, fade_millis: u32) -> Vec<u8> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)] // used from Task 14
 pub enum Sound {
     /// One countdown number.
     Beep,
@@ -67,7 +66,6 @@ impl Sound {
 }
 
 /// Starts the sound and returns at once. Silent off Windows.
-#[allow(dead_code)] // used from Task 14
 pub fn play(sound: Sound) {
     #[cfg(windows)]
     {

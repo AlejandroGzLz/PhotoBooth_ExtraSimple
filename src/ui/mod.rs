@@ -23,10 +23,11 @@ use crate::print::layout::Layout;
 use crate::print::printer::{PrintTarget, print_error_message, print_target, send_print};
 use crate::print::text::FONT;
 use crate::session::{Action, Booth, Phase};
+use crate::sound;
 use crate::storage::{self, PHOTO_QUALITY};
 
 mod booth_screen;
-use booth_screen::trigger_allowed;
+use booth_screen::{sound_for, trigger_allowed};
 
 /// Keys that work like the big button. USB arcade buttons usually send Space
 /// or Enter; presentation clickers send PageDown, PageUp or the arrows.
@@ -205,6 +206,55 @@ enum Report {
     },
 }
 
+/// How far the print of a session has come.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrintState {
+    Composing,
+    Sending,
+    Printed,
+    Saved,
+    Failed(String),
+}
+
+/// The print state of one session; reports of other sessions are ignored.
+pub struct PrintProgress {
+    session: u64,
+    state: PrintState,
+}
+
+impl PrintProgress {
+    pub fn new(session: u64) -> PrintProgress {
+        PrintProgress {
+            session,
+            state: PrintState::Composing,
+        }
+    }
+
+    /// Takes `state` if it is about this session; false otherwise.
+    pub fn update(&mut self, session: u64, state: PrintState) -> bool {
+        if session != self.session {
+            return false;
+        }
+        self.state = state;
+        true
+    }
+
+    pub fn state(&self) -> &PrintState {
+        &self.state
+    }
+
+    /// The line to show under the time bar, and whether it is an error.
+    pub fn status_text(&self) -> Option<(String, bool)> {
+        match &self.state {
+            PrintState::Composing => None,
+            PrintState::Sending => Some(("Enviando a la impresora…".into(), false)),
+            PrintState::Printed => Some(("¡Listo! Recoge tu foto en la impresora.".into(), false)),
+            PrintState::Saved => Some(("Tu foto quedó guardada.".into(), false)),
+            PrintState::Failed(message) => Some((message.clone(), true)),
+        }
+    }
+}
+
 /// Everything about the running event that the booth needs.
 #[derive(Clone)]
 pub struct EventSetup {
@@ -286,6 +336,9 @@ pub struct PhotoboothApp {
     preview_seq: Option<u64>,
     captured: Option<Picture>,
     print: Option<Picture>,
+    /// One texture per photo of the current session, in the order taken.
+    shot_pictures: Vec<Picture>,
+    progress: Option<PrintProgress>,
     save_problem: Option<String>,
     toast: Option<Toast>,
 }
@@ -339,6 +392,8 @@ impl PhotoboothApp {
             preview: None,
             preview_seq: None,
             captured: None,
+            shot_pictures: Vec::new(),
+            progress: None,
             print: None,
             save_problem,
             toast: None,
@@ -525,25 +580,50 @@ impl PhotoboothApp {
                     {
                         set_picture(&mut self.print, ctx, "print", &print);
                     }
-                    match saved {
+                    let state = match saved {
                         Ok(file_name) => {
                             self.save_problem = None;
                             log::info!("Print saved as {file_name}; sending: {sending}");
-                            self.show_toast(
-                                format!("Impresión guardada: {file_name}"),
-                                false,
-                                INFO_TOAST,
-                                now,
-                            );
+                            if sending {
+                                PrintState::Sending
+                            } else {
+                                PrintState::Saved
+                            }
                         }
-                        Err(reason) => self.save_problem = Some(reason),
-                    }
+                        Err(reason) => {
+                            self.save_problem = Some(reason.clone());
+                            PrintState::Failed(format!("No se pudo guardar la impresión: {reason}"))
+                        }
+                    };
+                    self.apply_print_state(session, state, now);
                 }
-                Report::Printed { session, result } => match result {
-                    Ok(()) => log::info!("Print of session {session} was sent"),
-                    Err(message) => self.show_toast(message, true, LONG_TOAST, now),
-                },
+                Report::Printed { session, result } => {
+                    let state = match result {
+                        Ok(()) => {
+                            log::info!("Print of session {session} was sent");
+                            PrintState::Printed
+                        }
+                        Err(message) => PrintState::Failed(message),
+                    };
+                    self.apply_print_state(session, state, now);
+                }
             }
+        }
+    }
+
+    /// Records the print state of `session`. A failure that "Procesando…" is
+    /// not showing for that session becomes a red message.
+    fn apply_print_state(&mut self, session: u64, state: PrintState, now: Instant) {
+        let current = self.progress.as_mut().is_some_and(|progress| {
+            let updated = progress.update(session, state.clone());
+            if updated {
+                log::info!("Print of session {session}: {:?}", progress.state());
+            }
+            updated
+        });
+        let shown = current && matches!(self.booth.phase(), Phase::Processing { .. });
+        if let (PrintState::Failed(message), false) = (state, shown) {
+            self.show_toast(message, true, LONG_TOAST, now);
         }
     }
 
@@ -627,8 +707,13 @@ impl eframe::App for PhotoboothApp {
         self.handle_reports(&ctx, now);
 
         // 4. The session.
-        if let Some(Action::TakePhoto { shot }) = self.booth.tick(now) {
-            self.take_photo(&ctx, shot, &status, now);
+        if let Some(action) = self.booth.tick(now) {
+            if self.config.sound {
+                sound::play(sound_for(action));
+            }
+            if let Action::TakePhoto { shot } = action {
+                self.take_photo(&ctx, shot, &status, now);
+            }
         }
 
         // 5 and 6. The preview was uploaded by `observe_camera`; paint.
@@ -747,6 +832,36 @@ mod tests {
     use crate::event::Background;
     use chrono::NaiveDate;
     use egui::{pos2, vec2};
+
+    #[test]
+    fn print_progress_ignores_other_sessions() {
+        let mut progress = PrintProgress::new(2);
+        assert!(!progress.update(1, PrintState::Failed("vieja".into())));
+        assert_eq!(
+            (progress.state(), progress.status_text()),
+            (&PrintState::Composing, None)
+        );
+        assert!(progress.update(2, PrintState::Sending));
+        assert_eq!(
+            progress.status_text(),
+            Some(("Enviando a la impresora…".into(), false))
+        );
+        progress.update(2, PrintState::Printed);
+        assert_eq!(
+            progress.status_text(),
+            Some(("¡Listo! Recoge tu foto en la impresora.".into(), false))
+        );
+        progress.update(2, PrintState::Saved);
+        assert_eq!(
+            progress.status_text(),
+            Some(("Tu foto quedó guardada.".into(), false))
+        );
+        progress.update(2, PrintState::Failed("No se pudo imprimir".into()));
+        assert_eq!(
+            progress.status_text(),
+            Some(("No se pudo imprimir".into(), true))
+        );
+    }
 
     #[test]
     fn the_default_setup_uses_the_included_template_and_the_event_day() {
