@@ -3,6 +3,7 @@
 
 mod cli;
 mod config;
+mod session;
 
 fn main() {
     let args = <cli::Args as clap::Parser>::parse();
