@@ -433,6 +433,33 @@ mod tests {
     }
 
     #[test]
+    fn a_line_limited_by_width_is_centered_vertically() {
+        // Long enough to be limited by the width, and no descenders, so the ink ends at the baseline.
+        let area = Slot {
+            x: 0,
+            y: 0,
+            width: 380,
+            height: 168,
+        };
+        let fitted = fit_lines(&["Valentina Hernandez".into()], area);
+        let size = fitted[0].size;
+        assert!(size < 100.0, "{size}");
+        let baseline = (168.0 - 1138.0 * size / 1024.0) / 2.0 + 918.0 * size / 1024.0;
+        let mut image = RgbImage::from_pixel(380, 168, Rgb([255, 255, 255]));
+        draw_lines(&mut image, &fitted, [0, 0, 0]);
+        let bottom = image
+            .enumerate_pixels()
+            .filter(|(_, _, p)| p.0[0] < 128)
+            .map(|(_, y, _)| y)
+            .max()
+            .unwrap();
+        assert!(
+            (bottom as f32 - baseline).abs() <= 2.0,
+            "{bottom} vs {baseline}"
+        );
+    }
+
+    #[test]
     fn missing_characters_are_reported_and_left_out() {
         assert_eq!(missing_chars("Ana 😀 y Luis 😀🎉"), ['😀', '🎉']);
         assert_eq!(
