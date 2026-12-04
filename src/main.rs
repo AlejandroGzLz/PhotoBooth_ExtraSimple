@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 
 mod cli;
+mod config;
 
 fn main() {
     let args = <cli::Args as clap::Parser>::parse();
