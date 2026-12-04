@@ -45,7 +45,7 @@
 
 The spec leaves these to the builder. The tasks below carry them out, with a test wherever the rule is pure.
 
-- **Text position:** the width fit and the horizontal centering use the shaped ink width (glyph bounds, kerning included). Vertically, the font's line box (ascender + descender) is centered, so lines with and without descenders share a baseline. The spec's "ink centered within 2 px" test is the horizontal one. Sizes are whole pixels (rounded down).
+- **Text position:** the width fit and the horizontal centering use the shaped ink width (glyph bounds, kerning included). Vertically, a line box from the font's ascender down to the lowest point of Spanish text (−231 units, the `j`; the font's own descender is −220 and would cut tails off) is centered, so lines with and without descenders share a baseline. The spec's "ink centered within 2 px" test is the horizontal one. Sizes are whole pixels (rounded down).
 - **Unprintable characters:** they are removed before fitting; a line left empty is dropped, so the other line gets the whole box.
 - **Double press protection:** the booth screen ignores presses for 1 s after "Comenzar evento".
 - **Keyboard on the event screen:** it opens with the cursor in "Texto 1era línea". C, R and F11 work there only while no text field has the cursor. Enter in a text field never starts the event.
@@ -521,8 +521,8 @@ fn from_file_explains_problems_in_spanish() {
 How it works (the tests check the results):
 - **Shaping:** harfrust (`Font::new(Blob::from(FONT), 0)`, `Buffer::push_str`, `guess_segment_properties`, `shape` with `ShaperFont`). Glyph x positions in font units come from the running sum of `x_advance` plus `x_offset`, so kerning applies.
 - **Ink extent:** the union of each glyph's bounds from skrifa's `glyph_metrics(Size::unscaled(), LocationRef::default()).bounds(glyph)`, shifted by the glyph's x position.
-- **Size:** `floor(min(area.height × upm / (ascent − descent), area.width × upm / ink_width))`, with skrifa's metrics (upm 1024, ascent 918, descent −220).
-- **Position:** horizontally, the ink is centered in the area; vertically, the line box (ascent + descent) is centered, so the baseline is `(area.height − (ascent − descent) × scale) / 2 + ascent × scale` below the area's top.
+- **Size:** `floor(min(area.height × upm / (ascent − bottom), area.width × upm / ink_width))`, with skrifa's metrics (upm 1024, ascent 918) and `bottom` −231, the lowest point of the Spanish letters and punctuation (`j`), below the font's −220 descender, so descenders are never cut off (Task 4 review ruling).
+- **Position:** horizontally, the ink is centered in the area; vertically, the line box (ascent − bottom) is centered, so the baseline is `(area.height − (ascent − bottom) × scale) / 2 + ascent × scale` below the area's top.
 - **Drawing:** for each line, a `vello_cpu::RenderContext` the size of its area (`RenderSettings { num_threads: 0, .. }`), glyph outlines from skrifa (`outline_glyphs().get(glyph).draw(DrawSettings::unhinted(Size::new(size), LocationRef::default()), &mut pen)` with a pen that flips y into a `kurbo::BezPath`), filled in opaque white, rendered into a `Pixmap`. Each image pixel moves toward `color` by the pixmap alpha `a`: `(p × (255 − a) + c × a + 127) / 255`. Because the pixmap is the area, nothing lands outside it. epaint 0.38's `text/font_face.rs` (`VelloPen`, `rasterize`) is the reference; the throwaway spike at `/tmp/claude-0/s/590634723599/scratchpad/spike/examples/spike_text.rs` shows the exact calls.
 
 - [ ] **Step 1: Add the font.**
@@ -554,14 +554,14 @@ fn one_line_gets_the_whole_box_two_lines_split_it_with_a_gap() {
 #[test]
 fn a_short_line_is_limited_by_the_box_height() {
     let fitted = fit_lines(&["Ana".into()], text_box());
-    // 168 px × 1024 / (918 + 220) = 151.2
-    assert_eq!(fitted, vec![FittedLine { text: "Ana".into(), size: 151.0, area: text_box() }]);
+    // 168 px × 1024 / (918 + 231) = 149.7
+    assert_eq!(fitted, vec![FittedLine { text: "Ana".into(), size: 149.0, area: text_box() }]);
 }
 
 #[test]
 fn two_short_lines_are_limited_by_their_halves() {
     let fitted = fit_lines(&["Ana".into(), "Luis".into()], text_box());
-    assert_eq!(fitted.iter().map(|l| l.size).collect::<Vec<_>>(), [71.0, 71.0]); // 79 × 1024 / 1138 = 71.1
+    assert_eq!(fitted.iter().map(|l| l.size).collect::<Vec<_>>(), [70.0, 70.0]); // 79 × 1024 / 1149 = 70.4
 }
 
 #[test]
@@ -617,12 +617,12 @@ fn ink_is_centered_horizontally_within_two_pixels() {
 
 #[test]
 fn the_font_line_box_is_centered_vertically() {
-    // Size 151: the line box is 1138 × 151 / 1024 = 167.8 px; the baseline is 0.1 + 918 × 151 / 1024 = 135.5 px down.
+    // Size 149: the line box is 1149 × 149 / 1024 = 167.2 px; the baseline is 0.4 + 918 × 149 / 1024 = 134.0 px down.
     let area = Slot { x: 0, y: 0, width: 380, height: 168 };
     let mut image = RgbImage::from_pixel(380, 168, Rgb([255, 255, 255]));
     draw_lines(&mut image, &fit_lines(&["Ana".into()], area), [0, 0, 0]);
     let bottom = image.enumerate_pixels().filter(|(_, _, p)| p.0[0] < 128).map(|(_, y, _)| y).max().unwrap();
-    assert!((bottom as f32 - 135.5).abs() <= 2.0, "{bottom}");
+    assert!((bottom as f32 - 134.0).abs() <= 2.0, "{bottom}");
 }
 
 #[test]
@@ -632,11 +632,29 @@ fn a_line_limited_by_width_is_centered_vertically() {
     let fitted = fit_lines(&["Valentina Hernandez".into()], area);
     let size = fitted[0].size;
     assert!(size < 100.0, "{size}");
-    let baseline = (168.0 - 1138.0 * size / 1024.0) / 2.0 + 918.0 * size / 1024.0;
+    let baseline = (168.0 - 1149.0 * size / 1024.0) / 2.0 + 918.0 * size / 1024.0;
     let mut image = RgbImage::from_pixel(380, 168, Rgb([255, 255, 255]));
     draw_lines(&mut image, &fitted, [0, 0, 0]);
     let bottom = image.enumerate_pixels().filter(|(_, _, p)| p.0[0] < 128).map(|(_, y, _)| y).max().unwrap();
     assert!((bottom as f32 - baseline).abs() <= 2.0, "{bottom} vs {baseline}");
+}
+
+#[test]
+fn descenders_are_not_cut_off() {
+    // The same line drawn in an area 40 px taller sits exactly 20 px lower, so its ink must be the same.
+    let ink = |line: &FittedLine| {
+        let mut image = RgbImage::from_pixel(400, 300, Rgb([255, 255, 255]));
+        draw_lines(&mut image, std::slice::from_ref(line), [0, 0, 0]);
+        image.pixels().filter(|p| p.0 != [255, 255, 255]).count()
+    };
+    let cases: [&[&str]; 5] = [&["jg"], &["Gaby"], &["¡Hola!"], &["¿Qué?"], &["Ana", "Santiago"]];
+    for texts in cases {
+        let texts: Vec<String> = texts.iter().map(|t| t.to_string()).collect();
+        for fitted in fit_lines(&texts, Slot { x: 0, y: 0, width: 380, height: 168 }) {
+            let taller = FittedLine { area: Slot { height: fitted.area.height + 40, ..fitted.area }, ..fitted.clone() };
+            assert_eq!(ink(&fitted), ink(&taller), "{}", fitted.text);
+        }
+    }
 }
 
 #[test]
@@ -652,7 +670,7 @@ fn missing_characters_are_reported_and_left_out() {
 
 - [ ] **Step 4: Run `cargo test print::text`.** Expected: compile errors.
 - [ ] **Step 5: Implement `src/print/text.rs`** as described above. The spike already drew with vello_cpu this way. If it still cannot, the spec's fallback is `ab_glyph_rasterizer`: then the lockfile `diff` shows exactly that one package, and the commit message says why.
-- [ ] **Step 6: Run `cargo test print::text`.** Expected: 10 passed. Then the full suite, clippy and the lockfile `diff`.
+- [ ] **Step 6: Run `cargo test print::text`.** Expected: 12 passed (with `the_line_box_holds_every_spanish_character`, which checks that every character of `a–z A–Z áéíóúüñ ÁÉÍÓÚÜÑ 0–9 .,;:¡!¿?'"()-&@` lies between −231 and the ascent). Then the full suite, clippy and the lockfile `diff`.
 - [ ] **Step 7: Commit** — "Draw the event text with Crimson Pro".
 
 ---
