@@ -78,6 +78,10 @@ do next.
 - Reading DISM's and SFC's results and explaining them in the app. Windows
   shows its own progress and results in its window.
 - Restarting Windows from the app.
+- Loading Media Foundation only when the camera starts (delay-loading), so
+  that the program would also open on the "N" editions of Windows without
+  the Media Feature Pack. It changes how the program starts and is a change
+  of its own.
 - An installer (still a non-goal of the event setup design).
 - Any change to the guests' screen.
 
@@ -294,23 +298,23 @@ runtime":
    ```
 
    `COMMIT` is `${{ github.event.pull_request.head.sha || github.sha }}`.
-2. **Check the seal with the program itself:** `dist\photobooth.exe
-   --check-program`. The step fails unless it exits with 0.
+2. **Check the seal with the program's own check** *(my call)*: an ignored
+   test, `program::tests::ci_sealed_exe_is_intact`
+   (`#[ignore = "CI runs it on the sealed photobooth.exe"]`), reads the file
+   named by the environment variable `PHOTOBOOTH_SEALED_EXE` and checks it
+   with the same code the panel uses. It fails unless the file is sealed and
+   intact; without the variable it fails and says so. The step sets the
+   variable to the full path of `dist\photobooth.exe` and runs
+   `cargo test --locked -- --ignored --exact program::tests::ci_sealed_exe_is_intact`,
+   which reuses the build of the earlier `cargo test --locked` step. CI does
+   not start `dist\photobooth.exe` itself: the program needs Media
+   Foundation, which a CI runner may lack, and checking it that way would
+   need a command-line flag of its own. The test program already runs on the
+   runner, like the other tests.
 3. **Upload `dist\photobooth.exe`** as the `photobooth-windows` artifact
    (instead of `target\release\photobooth.exe`).
 
-**`--check-program`** is a new flag, documented in English like the others:
-"Check this program file against the fingerprint CI recorded in it, then
-exit".
-
-- It checks only the running file and changes nothing: no backup, no
-  folders, no window.
-- It prints one line and exits with 0 only for an intact file, for example:
-  - `photobooth.exe is intact (version 2026-12-05 5ad7492)`
-  - `photobooth.exe is damaged: it does not match its fingerprint`
-  - `photobooth.exe has no fingerprint: it was not built by CI`
-  - `could not read photobooth.exe: <reason>`
-- Like `--list-cameras`, it runs before the settings load.
+No new command-line flag is added for this.
 
 **Local builds** (`cargo build`, `cargo run`) are not sealed. They never make
 a backup, and the panel says they cannot be checked.
@@ -416,7 +420,8 @@ names it: "El respaldo es la versión del <fecha> (<commit>)."
 
 | Backup (running) | Main program | Message | Then |
 |---|---|---|---|
-| intact | intact | "Estás usando el respaldo. El programa principal está bien." On Windows, also: "Si no abre, prueba «Reparar Windows»." | — |
+| intact | intact, same build | "Estás usando el respaldo. El programa principal está bien." On Windows, also: "Si no abre, prueba «Reparar Windows»." | — |
+| intact | intact, another build | "Estás usando el respaldo. El programa principal está bien, pero es otra versión: la del <fecha> (<commit>). Si no abre, toca «Reinstalar el programa» para poner la versión de este respaldo en su lugar." | offers the reinstall |
 | intact | damaged or unreadable | "Estás usando el respaldo. El programa principal está dañado: toca «Reinstalar el programa»." | offers the reinstall |
 | intact | missing | "Estás usando el respaldo. El programa principal no está: toca «Reinstalar el programa»." | offers the reinstall |
 | intact | not sealed | "Estás usando el respaldo. El programa principal no se puede revisar: toca «Reinstalar el programa» para cambiarlo por el respaldo." | offers the reinstall |
@@ -425,8 +430,10 @@ names it: "El respaldo es la versión del <fecha> (<commit>)."
 | not sealed | anything | "Este programa no se puede revisar porque no es una copia descargada de GitHub." | — |
 | unreadable | anything | "No se pudo revisar el programa: <motivo>." | — |
 
-When the main program is intact but another build, a second line names it:
-"El programa principal es la versión del <fecha> (<commit>)."
+When the main program is intact but another build, the reinstall is offered
+*(my call)*: it puts the backup's version back, so an update that does not
+open on this computer can be undone without a download. "Reparar Windows" is
+not suggested then, because the other version is the likelier cause.
 
 **"Reinstalar el programa"** appears in gold under the result, only when the
 result offers it.
@@ -537,11 +544,11 @@ minimized, so the restore can be a `ViewportCommand` from `ui()`.
     - "Reparar Windows": time, internet, permission and the restart.
   - **Troubleshooting entries:** "The program does not open"; "El programa
     está dañado"; "Windows no dio permiso".
-  - **"Controls" or flags:** `--check-program`.
 - **CLAUDE.md:**
   - the module map;
   - the seal (format, local builds are unsealed, CI seals a copy in `dist\`);
-  - the `--check-program` step in CI;
+  - how CI checks the sealed copy (the ignored test and
+    `PHOTOBOOTH_SEALED_EXE`);
   - the Windows-only type-check recipe now includes the repair's
     Windows-only file.
 
@@ -554,9 +561,9 @@ minimized, so the restore can be a `ViewportCommand` from `ui()`.
 | `src/ui/maintenance.rs` (new) | The panel: layout, buttons, states, and the jobs it starts |
 | `src/ui/event_screen.rs` | "Mantenimiento" in the start row; the notes about the backup and a damaged program |
 | `src/ui/mod.rs` | The startup job; new `Report` variants; minimizing and restoring the window; Esc closing the panel |
-| `src/main.rs`, `src/cli.rs` | `--check-program`; the version in the log |
+| `src/main.rs` | The program file and its version in the log at startup |
 | `Cargo.toml` | `sha2` (default features off); the `windows-sys` features `Win32_System_Registry` (`ShellExecuteExW` and `SHELLEXECUTEINFOW` need it) and `Win32_System_Threading` (waiting on the process), plus `Win32_System_Com` if COM is initialized |
-| `.github/workflows/ci.yml` | Seal a copy in `dist\`, check it, upload it |
+| `.github/workflows/ci.yml` | Seal a copy in `dist\`, check it with the ignored test, upload it |
 | `README.md`, `CLAUDE.md` | Decision 7 |
 
 **Dependency added:** `sha2`. Its reason is in
@@ -615,13 +622,12 @@ Pure, unit-tested on every system, each starting with a failing test:
   texts.
 - **The panel's layout:** it fits 1280 × 720 and scales on 16:9 and 4:3,
   the buttons are at least 64 points tall, and the parts do not overlap.
-- **The flag:** `--check-program` parses.
 
 **What CI checks:**
 
-- The sealed `photobooth.exe` passes `--check-program` before it is
-  uploaded. This checks the CI script and the program's check against each
-  other.
+- The sealed `photobooth.exe` passes the program's own check (the ignored
+  test `program::tests::ci_sealed_exe_is_intact`) before it is uploaded.
+  This checks the CI script and the program's check against each other.
 - The Windows-only repair code is compiled and linted there, but it cannot
   be run there.
 
