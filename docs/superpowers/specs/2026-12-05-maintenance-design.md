@@ -1,7 +1,8 @@
 # Maintenance on the event screen: design
 
 - **Date:** 2026-12-05
-- **Status:** draft for the owner's approval.
+- **Status:** approved by the owner on 2026-12-05. Plan:
+  [2026-12-05-maintenance.md](../plans/2026-12-05-maintenance.md).
 - **Builds on:** [the event setup design](2026-12-04-event-setup-design.md)
   (merged in PR #2). Everything there still holds unless this document
   changes it. This document changes the event screen's start row
@@ -288,13 +289,18 @@ runtime":
 
 1. **Copy** `target\release\photobooth.exe` to `dist\photobooth.exe` and seal
    the copy. `target\` stays untouched, so a cached or reused build is never
-   sealed twice. The sealing, in PowerShell 7:
+   sealed twice. The sealing, in PowerShell 7, appends to the file rather
+   than joining byte arrays, which PowerShell would turn into a slow
+   20 MB object array:
 
    ```pwsh
+   $exe = 'dist\photobooth.exe'
    $version = '{0:yyyy-MM-dd} {1}' -f (Get-Date).ToUniversalTime(), $env:COMMIT.Substring(0, 7)
-   $bytes = [IO.File]::ReadAllBytes('dist\photobooth.exe') + [Text.Encoding]::ASCII.GetBytes($version.PadRight(32))
-   $hash = [Security.Cryptography.SHA256]::HashData($bytes)
-   [IO.File]::WriteAllBytes('dist\photobooth.exe', $bytes + $hash + [Text.Encoding]::ASCII.GetBytes('PhotoBooth seal1'))
+   $s = [IO.File]::Open($exe, [IO.FileMode]::Append, [IO.FileAccess]::Write)
+   try { $b = [Text.Encoding]::ASCII.GetBytes($version.PadRight(32)); $s.Write($b, 0, $b.Length) } finally { $s.Dispose() }
+   $hash = [Convert]::FromHexString((Get-FileHash -Algorithm SHA256 $exe).Hash)
+   $s = [IO.File]::Open($exe, [IO.FileMode]::Append, [IO.FileAccess]::Write)
+   try { $m = [Text.Encoding]::ASCII.GetBytes('PhotoBooth seal1'); $s.Write($hash, 0, 32); $s.Write($m, 0, 16) } finally { $s.Dispose() }
    ```
 
    `COMMIT` is `${{ github.event.pull_request.head.sha || github.sha }}`.
