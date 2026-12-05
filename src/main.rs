@@ -3,6 +3,7 @@ mod cli;
 mod config;
 mod event;
 mod print;
+mod program;
 mod session;
 mod sound;
 mod storage;
