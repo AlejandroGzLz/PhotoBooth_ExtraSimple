@@ -1,0 +1,5 @@
+# Link the C runtime into photobooth.exe on Windows, so that the booth needs
+# no Visual C++ Redistributable (VCRUNTIME140.dll). CI checks the DLLs the
+# release exe needs.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

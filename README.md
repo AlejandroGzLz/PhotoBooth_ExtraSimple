@@ -60,7 +60,9 @@ down the middle and two guests each take home a strip.
 ## Getting the program
 
 Windows needs nothing installed: every successful run of the CI on `main`
-builds `photobooth.exe`.
+builds `photobooth.exe`, a single file with everything the booth needs. Only
+the "N" editions of Windows, sold without media apps, first need Microsoft's
+Media Feature Pack for the camera.
 
 1. Open the
    [successful CI runs on `main`](https://github.com/AlejandroGzLz/PhotoBooth_ExtraSimple/actions/workflows/ci.yml?query=branch%3Amain+is%3Asuccess)
@@ -417,8 +419,9 @@ slower.
 Continuous integration (`.github/workflows/ci.yml`) checks the formatting
 and runs clippy with `-D warnings` and the tests with `--locked` on Ubuntu,
 Windows and macOS, for every pull request and every push to `main`. The
-Windows job also builds the release program and uploads it as
-`photobooth-windows`. The Windows-only code (printing, sounds, opening the
+Windows job also builds the release program, checks that it needs no Visual
+C++ runtime (`.cargo/config.toml` links the C runtime into it), and uploads it
+as `photobooth-windows`. The Windows-only code (printing, sounds, opening the
 maintenance tool) is built only on Windows, so that job is what checks it.
 `CLAUDE.md` has notes for AI-assisted sessions, including how to check the
 screens without a display.

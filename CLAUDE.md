@@ -31,8 +31,9 @@ cargo clippy --all-targets -- -D warnings
 
 CI (`.github/workflows/ci.yml`) runs fmt, clippy with `-D warnings` and the
 tests with `--locked` on Ubuntu, Windows and macOS. On Windows it also builds
-the release program and uploads `photobooth.exe` as the `photobooth-windows`
-artifact (kept 30 days): that is how the owner gets the program.
+the release program, checks that it needs no Visual C++ runtime, and uploads
+`photobooth.exe` as the `photobooth-windows` artifact (kept 30 days): that is
+how the owner gets the program.
 
 ## Module map
 
@@ -162,6 +163,11 @@ says "La cámara no funciona", with "Probar otra cámara" under it.
   "impresiones"; }` in its `lib.rs`, and run `cargo check --target
   x86_64-pc-windows-msvc --all-targets` (the target comes from `rustup target
   add`). Then let the "Lint and test (windows-latest)" CI job pass.
+- `.cargo/config.toml` links the C runtime into the Windows build
+  (`+crt-static`), so the booth needs no Visual C++ Redistributable. CI fails
+  when `dumpbin /dependents` lists `VCRUNTIME140.dll` or `MSVCP*.dll` for
+  `photobooth.exe`. A new C or C++ dependency must build with the static
+  runtime too (the `cc` crate follows the setting).
 - Tests never print and never open windows: they cover the pure parts and
   printing nowhere; sending to a printer, opening a folder or the maintenance
   tool is only tried by hand on the booth.
