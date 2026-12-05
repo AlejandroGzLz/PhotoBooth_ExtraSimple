@@ -1,4 +1,5 @@
-//! Print templates: finding the photo spots, and the built-in design.
+//! Print templates: the included design, finding the photo spots, and the
+//! text boxes and decoration color that go with them.
 //!
 //! A template is an image whose photo spots are large boxes of one solid color
 //! (like gray placeholder boxes). Spots at the same height form a row, and
@@ -7,8 +8,8 @@
 
 use std::path::Path;
 
-use anyhow::bail;
-use image::{Rgb, RgbImage};
+use anyhow::{anyhow, bail};
+use image::RgbImage;
 
 /// A photo spot, in template pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,85 +20,98 @@ pub struct Slot {
     pub height: u32,
 }
 
-/// The built-in template: 4x6 inches at 300 dpi.
-pub const BUILTIN_SIZE: (u32, u32) = (1200, 1800);
+/// The size the included template and the text boxes are designed for: 4x6
+/// inches at 300 dpi.
+pub const DESIGN_SIZE: (u32, u32) = (1200, 1800);
 
-const fn spot(x: u32, y: u32) -> Slot {
+/// Where the two lines of event text go, in a template of `DESIGN_SIZE`: one
+/// box per strip.
+pub const TEXT_BOXES: [Slot; 2] = [
     Slot {
-        x,
-        y,
-        width: 431,
-        height: 430,
-    }
-}
-
-/// The built-in template's spots, copied from the owner's design: two strips
-/// (cut apart at x = 600) with three photos each. Row by row, left then right.
-pub const BUILTIN_SLOTS: [Slot; 6] = [
-    spot(83, 15),
-    spot(683, 15),
-    spot(83, 461),
-    spot(683, 461),
-    spot(83, 907),
-    spot(683, 907),
+        x: 108,
+        y: 1385,
+        width: 380,
+        height: 168,
+    },
+    Slot {
+        x: 708,
+        y: 1385,
+        width: 380,
+        height: 168,
+    },
 ];
 
-const BACKGROUND: [u8; 3] = [246, 246, 246];
-const SPOT_GRAY: [u8; 3] = [160, 163, 166];
-const CUT_LINE: [u8; 3] = [120, 120, 120];
-const GOLD: [u8; 3] = [201, 162, 74];
+/// A point on the template's decorative line, in a template of `DESIGN_SIZE`.
+pub const COLOR_SAMPLE_AT: (u32, u32) = (298, 1372);
 
-/// A plain version of the owner's design: same photo spots, a dotted cut
-/// line, and two gold lines per strip around the space for event text.
-pub fn builtin_template() -> RgbImage {
-    let (width, height) = BUILTIN_SIZE;
-    let mut template = RgbImage::from_pixel(width, height, Rgb(BACKGROUND));
-    for slot in BUILTIN_SLOTS {
-        fill(&mut template, slot, SPOT_GRAY);
-    }
-    for y in (0..height).step_by(12) {
-        fill(
-            &mut template,
-            Slot {
-                x: 599,
-                y,
-                width: 2,
-                height: 6,
-            },
-            CUT_LINE,
-        );
-    }
-    for strip_x in [0, 600] {
-        fill(
-            &mut template,
-            Slot {
-                x: strip_x + 100,
-                y: 1372,
-                width: 397,
-                height: 3,
-            },
-            GOLD,
-        );
-        fill(
-            &mut template,
-            Slot {
-                x: strip_x + 126,
-                y: 1565,
-                width: 344,
-                height: 3,
-            },
-            GOLD,
-        );
-    }
-    template
+/// Half the width and height of the patch whose average is the decoration
+/// color: 11 x 3 pixels.
+const COLOR_PATCH_RADIUS: (u32, u32) = (5, 1);
+
+/// The template that ships inside the program.
+pub const INCLUDED_TEMPLATE_PNG: &[u8] = include_bytes!("../../assets/print-template.png");
+
+/// The text boxes for a template of `width` x `height` pixels.
+pub fn text_boxes(width: u32, height: u32) -> [Slot; 2] {
+    TEXT_BOXES.map(|b| Slot {
+        x: b.x * width / DESIGN_SIZE.0,
+        y: b.y * height / DESIGN_SIZE.1,
+        width: b.width * width / DESIGN_SIZE.0,
+        height: b.height * height / DESIGN_SIZE.1,
+    })
 }
 
-fn fill(image: &mut RgbImage, area: Slot, color: [u8; 3]) {
-    for y in area.y..(area.y + area.height).min(image.height()) {
-        for x in area.x..(area.x + area.width).min(image.width()) {
-            image.put_pixel(x, y, Rgb(color));
+/// The color of the template's decoration: the average of a small patch
+/// around `COLOR_SAMPLE_AT` (moved with the template's size, clamped to the
+/// image).
+pub fn decoration_color(template: &RgbImage) -> [u8; 3] {
+    let (width, height) = template.dimensions();
+    let center_x = COLOR_SAMPLE_AT.0 * width / DESIGN_SIZE.0;
+    let center_y = COLOR_SAMPLE_AT.1 * height / DESIGN_SIZE.1;
+    let (radius_x, radius_y) = COLOR_PATCH_RADIUS;
+    let xs = center_x.saturating_sub(radius_x)..=(center_x + radius_x).min(width - 1);
+    let ys = center_y.saturating_sub(radius_y)..=(center_y + radius_y).min(height - 1);
+    let mut sums = [0u64; 3];
+    let mut count = 0u64;
+    for y in ys {
+        for x in xs.clone() {
+            for (sum, value) in sums.iter_mut().zip(template.get_pixel(x, y).0) {
+                *sum += u64::from(value);
+            }
+            count += 1;
         }
     }
+    sums.map(|sum| ((sum + count / 2) / count) as u8)
+}
+
+/// Names of the template images directly in `dir` (`.png`, `.jpg`, `.jpeg`,
+/// any case), sorted by name ignoring case. Empty when `dir` cannot be read.
+pub fn template_files(dir: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| {
+            Path::new(name).extension().is_some_and(|ext| {
+                ["png", "jpg", "jpeg"]
+                    .iter()
+                    .any(|wanted| ext.eq_ignore_ascii_case(wanted))
+            })
+        })
+        .collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    names
+}
+
+/// How a template is called on screen: its file name without the extension.
+pub fn template_label(file_name: &str) -> String {
+    Path::new(file_name).file_stem().map_or_else(
+        || file_name.to_string(),
+        |stem| stem.to_string_lossy().into_owned(),
+    )
 }
 
 /// Colors tried as the spot color: the most common ones.
@@ -245,7 +259,9 @@ impl Layout {
     pub fn from_template(template: RgbImage) -> anyhow::Result<Layout> {
         let slots = detect_slots(&template);
         if slots.is_empty() {
-            bail!("no photo spots found (they must be large boxes of one solid color)");
+            bail!(
+                "No se encontraron los espacios para las fotos (deben ser recuadros grandes de un solo color)"
+            );
         }
         Ok(Layout {
             rows: group_rows(&slots),
@@ -253,11 +269,24 @@ impl Layout {
         })
     }
 
-    pub fn builtin() -> Layout {
-        Layout {
-            template: builtin_template(),
-            rows: group_rows(&BUILTIN_SLOTS),
-        }
+    /// The template that ships inside the program.
+    pub fn included() -> Layout {
+        let template = image::load_from_memory(INCLUDED_TEMPLATE_PNG)
+            .expect("the included template is a valid image")
+            .to_rgb8();
+        Layout::from_template(template).expect("the included template has photo spots")
+    }
+
+    /// Reads a template from a PNG or JPEG file.
+    pub fn from_file(path: &Path) -> anyhow::Result<Layout> {
+        let image = image::open(path)
+            .map_err(|e| anyhow!("No se pudo abrir la plantilla {}: {e}", path.display()))?;
+        Layout::from_template(image.to_rgb8())
+    }
+
+    /// The two text boxes, scaled to this template's size.
+    pub fn text_boxes(&self) -> [Slot; 2] {
+        text_boxes(self.template.width(), self.template.height())
     }
 
     /// Photos per session: one per row.
@@ -273,37 +302,95 @@ impl Layout {
     }
 }
 
-/// The template at `path`, or the built-in one with a warning when it cannot
-/// be used. `None` means the built-in template.
-pub fn load_layout(path: Option<&Path>) -> (Layout, Option<String>) {
-    let Some(path) = path else {
-        return (Layout::builtin(), None);
-    };
-    let loaded = image::open(path)
-        .map_err(anyhow::Error::new)
-        .and_then(|image| Layout::from_template(image.to_rgb8()));
-    match loaded {
-        Ok(layout) => (layout, None),
-        Err(e) => (
-            Layout::builtin(),
-            Some(format!(
-                "Problem with print template {}: {e:#}. Using the built-in template.",
-                path.display()
-            )),
-        ),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::Rgb;
     use image::codecs::jpeg::JpegEncoder;
 
+    const fn spot(x: u32, y: u32) -> Slot {
+        Slot {
+            x,
+            y,
+            width: 431,
+            height: 430,
+        }
+    }
+
+    /// The drawn template's spots, copied from the owner's design: two strips
+    /// (cut apart at x = 600) with three photos each. Row by row, left then right.
+    const DRAWN_SLOTS: [Slot; 6] = [
+        spot(83, 15),
+        spot(683, 15),
+        spot(83, 461),
+        spot(683, 461),
+        spot(83, 907),
+        spot(683, 907),
+    ];
+
+    const BACKGROUND: [u8; 3] = [246, 246, 246];
+    const SPOT_GRAY: [u8; 3] = [160, 163, 166];
+    const CUT_LINE: [u8; 3] = [120, 120, 120];
+    const GOLD: [u8; 3] = [201, 162, 74];
+
+    /// A plain drawing of a design: same photo spots, a dotted cut
+    /// line, and two gold lines per strip around the space for event text.
+    fn drawn_template() -> RgbImage {
+        let (width, height) = DESIGN_SIZE;
+        let mut template = RgbImage::from_pixel(width, height, Rgb(BACKGROUND));
+        for slot in DRAWN_SLOTS {
+            fill(&mut template, slot, SPOT_GRAY);
+        }
+        for y in (0..height).step_by(12) {
+            fill(
+                &mut template,
+                Slot {
+                    x: 599,
+                    y,
+                    width: 2,
+                    height: 6,
+                },
+                CUT_LINE,
+            );
+        }
+        for strip_x in [0, 600] {
+            fill(
+                &mut template,
+                Slot {
+                    x: strip_x + 100,
+                    y: 1372,
+                    width: 397,
+                    height: 3,
+                },
+                GOLD,
+            );
+            fill(
+                &mut template,
+                Slot {
+                    x: strip_x + 126,
+                    y: 1565,
+                    width: 344,
+                    height: 3,
+                },
+                GOLD,
+            );
+        }
+        template
+    }
+
+    fn fill(image: &mut RgbImage, area: Slot, color: [u8; 3]) {
+        for y in area.y..(area.y + area.height).min(image.height()) {
+            for x in area.x..(area.x + area.width).min(image.width()) {
+                image.put_pixel(x, y, Rgb(color));
+            }
+        }
+    }
+
     #[test]
-    fn builtin_template_has_the_owners_geometry() {
-        let t = builtin_template();
-        assert_eq!(t.dimensions(), BUILTIN_SIZE);
-        let s = BUILTIN_SLOTS[0];
+    fn the_drawn_template_has_the_expected_geometry() {
+        let t = drawn_template();
+        assert_eq!(t.dimensions(), DESIGN_SIZE);
+        let s = DRAWN_SLOTS[0];
         assert_eq!(
             s,
             Slot {
@@ -317,20 +404,20 @@ mod tests {
     }
 
     #[test]
-    fn detects_builtin_spots_exactly() {
-        assert_eq!(detect_slots(&builtin_template()), BUILTIN_SLOTS.to_vec());
+    fn detects_drawn_spots_exactly() {
+        assert_eq!(detect_slots(&drawn_template()), DRAWN_SLOTS.to_vec());
     }
 
     #[test]
     fn detects_spots_after_jpeg_compression() {
         let mut bytes = Vec::new();
-        builtin_template()
+        drawn_template()
             .write_with_encoder(JpegEncoder::new_with_quality(&mut bytes, 85))
             .unwrap();
         let decoded = image::load_from_memory(&bytes).unwrap().to_rgb8();
         let found = detect_slots(&decoded);
         assert_eq!(found.len(), 6);
-        for (got, want) in found.iter().zip(BUILTIN_SLOTS) {
+        for (got, want) in found.iter().zip(DRAWN_SLOTS) {
             for (a, b) in [
                 (got.x, want.x),
                 (got.y, want.y),
@@ -381,52 +468,119 @@ mod tests {
 
     #[test]
     fn rows_group_spots_at_the_same_height() {
-        let rows = group_rows(&BUILTIN_SLOTS);
+        let rows = group_rows(&DRAWN_SLOTS);
         assert_eq!(rows.len(), 3);
         assert!(rows.iter().all(|r| r.len() == 2 && r[0].x < r[1].x));
         assert!(rows[0][0].y < rows[1][0].y && rows[1][0].y < rows[2][0].y);
     }
 
     #[test]
-    fn builtin_layout_takes_three_square_photos() {
-        let layout = Layout::builtin();
+    fn the_included_template_takes_three_square_photos() {
+        let layout = Layout::included();
+        assert_eq!(layout.template.dimensions(), DESIGN_SIZE);
         assert_eq!(layout.shots(), 3);
-        assert_eq!(layout.photo_shape(), (431, 430));
+        assert_eq!(layout.photo_shape(), (431, 431));
+        assert!(layout.rows.iter().all(|row| row.len() == 2));
     }
 
     #[test]
-    fn load_layout_falls_back_with_a_warning() {
-        let dir = tempfile::tempdir().unwrap();
-        let plain = dir.path().join("plain.png");
-        RgbImage::from_pixel(100, 100, Rgb([255, 255, 255]))
-            .save(&plain)
-            .unwrap();
-        for path in [dir.path().join("missing.png"), plain] {
-            let (layout, warning) = load_layout(Some(&path));
-            assert_eq!(layout.shots(), 3);
-            assert!(
-                warning
-                    .unwrap()
-                    .contains(path.file_name().unwrap().to_str().unwrap())
-            );
-        }
-        assert!(load_layout(None).1.is_none());
-    }
-
-    #[test]
-    fn load_layout_reads_a_custom_template() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("one-strip.png");
-        let mut t = RgbImage::from_pixel(600, 1800, Rgb([240, 240, 240]));
-        for (y0, y1) in [(20, 420), (440, 840)] {
-            for y in y0..y1 {
-                for x in 40..560 {
-                    t.put_pixel(x, y, Rgb([128, 128, 128]));
+    fn text_boxes_scale_with_the_template() {
+        assert_eq!(text_boxes(1200, 1800), TEXT_BOXES);
+        assert_eq!(
+            text_boxes(600, 900),
+            [
+                Slot {
+                    x: 54,
+                    y: 692,
+                    width: 190,
+                    height: 84
+                },
+                Slot {
+                    x: 354,
+                    y: 692,
+                    width: 190,
+                    height: 84
                 }
+            ]
+        );
+        assert_eq!(Layout::included().text_boxes(), TEXT_BOXES);
+    }
+
+    #[test]
+    fn the_owners_decoration_is_gold() {
+        assert_eq!(
+            decoration_color(&Layout::included().template),
+            [0xC7, 0xA3, 0x4F]
+        );
+    }
+
+    #[test]
+    fn decoration_is_sampled_where_the_line_is_at_any_size() {
+        let mut template = RgbImage::from_pixel(600, 900, Rgb([255, 255, 255]));
+        for x in 140..160 {
+            for y in 684..=688 {
+                template.put_pixel(x, y, Rgb([213, 124, 47]));
             }
         }
-        t.save(&path).unwrap();
-        let (layout, warning) = load_layout(Some(&path));
-        assert_eq!((layout.shots(), warning), (2, None));
+        assert_eq!(decoration_color(&template), [213, 124, 47]);
+    }
+
+    #[test]
+    fn template_files_lists_images_sorted_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["b.png", "A.JPG", "c.jpeg", "notas.txt", "d.gif"] {
+            std::fs::write(dir.path().join(name), b"x").unwrap();
+        }
+        std::fs::create_dir(dir.path().join("e.png")).unwrap();
+        assert_eq!(template_files(dir.path()), ["A.JPG", "b.png", "c.jpeg"]);
+        assert_eq!(
+            template_files(&dir.path().join("missing")),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn template_labels_drop_the_extension() {
+        assert_eq!(template_label("Boda dorada.png"), "Boda dorada");
+        assert_eq!(template_label("XV.naranja.JPEG"), "XV.naranja");
+    }
+
+    #[test]
+    fn from_file_reads_png_and_jpeg() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("dorada.png");
+        std::fs::write(&png, INCLUDED_TEMPLATE_PNG).unwrap();
+        assert_eq!(Layout::from_file(&png).unwrap().shots(), 3);
+        let jpeg = dir.path().join("dorada.jpg");
+        Layout::included()
+            .template
+            .write_with_encoder(JpegEncoder::new_with_quality(
+                std::fs::File::create(&jpeg).unwrap(),
+                90,
+            ))
+            .unwrap();
+        assert_eq!(Layout::from_file(&jpeg).unwrap().shots(), 3);
+    }
+
+    #[test]
+    fn from_file_explains_problems_in_spanish() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = format!(
+            "{:#}",
+            Layout::from_file(&dir.path().join("no.png")).unwrap_err()
+        );
+        assert!(
+            missing.contains("No se pudo abrir la plantilla"),
+            "{missing}"
+        );
+        let plain = dir.path().join("blanca.png");
+        RgbImage::from_pixel(120, 180, Rgb([255, 255, 255]))
+            .save(&plain)
+            .unwrap();
+        let no_spots = format!("{:#}", Layout::from_file(&plain).unwrap_err());
+        assert!(
+            no_spots.contains("No se encontraron los espacios para las fotos"),
+            "{no_spots}"
+        );
     }
 }

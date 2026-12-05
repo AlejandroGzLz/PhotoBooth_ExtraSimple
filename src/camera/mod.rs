@@ -116,7 +116,7 @@ impl CameraHandle {
                     }));
                     if outcome.is_err() {
                         lock(&shared).status = CameraStatus::Failed {
-                            reason: "The camera driver crashed.".into(),
+                            reason: "El controlador de la cámara falló.".into(),
                         };
                         notify();
                     }
@@ -203,7 +203,7 @@ fn run(opener: SourceOpener, shared: &Mutex<Shared>, stop: &AtomicBool, notify: 
                 errors += 1;
                 if errors >= MAX_CONSECUTIVE_ERRORS {
                     lock(shared).status = CameraStatus::Failed {
-                        reason: format!("The camera stopped sending pictures: {error}"),
+                        reason: format!("La cámara dejó de enviar imágenes: {error}"),
                     };
                     notify();
                     return;
@@ -363,6 +363,10 @@ mod tests {
             cam.status(),
             CameraStatus::Failed { .. }
         )));
+        let CameraStatus::Failed { reason } = cam.status() else {
+            unreachable!()
+        };
+        assert_eq!(reason, "El controlador de la cámara falló.");
     }
 
     #[test]
