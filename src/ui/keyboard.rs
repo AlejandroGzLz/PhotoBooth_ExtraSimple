@@ -7,7 +7,8 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Align2, Color32, Event, Id, Order, Painter, Rect, Sense, Stroke, StrokeKind,
+    self, Align2, Color32, Event, Id, LayerId, Order, Painter, PointerButton, Rect, Response,
+    Sense, Stroke, StrokeKind, SurrenderFocusOn,
     epaint::Shadow,
     pos2,
     text::{CCursor, CCursorRange},
@@ -115,8 +116,6 @@ pub struct Keyboard {
     /// When Mayús was last tapped, while that tap can still be the first of
     /// two.
     shift_tapped: Option<Instant>,
-    /// The selection of the field it types into, as the last frame left it.
-    selection: Option<CCursorRange>,
 }
 
 impl Keyboard {
@@ -132,7 +131,6 @@ impl Keyboard {
             },
             accent: false,
             shift_tapped: None,
-            selection: None,
         }
     }
 
@@ -357,11 +355,11 @@ pub(super) enum Shown {
 
 impl Keyboard {
     /// The keyboard for one frame, open for the text field `id` that holds
-    /// `line` and was drawn this frame; the fields can be tapped at `fields`
-    /// (spec decision 16). It closes with "Listo", when the real keyboard
-    /// types, and when a press lands outside it and the fields; that key or
-    /// press still does what it would. A key tapped types into the field,
-    /// which keeps the focus and its selection.
+    /// `line` and was drawn this frame with [`draw_field`]; the fields can be
+    /// tapped at `fields` (spec decision 16). It closes with "Listo", when the
+    /// real keyboard types, and when a press lands outside it and the fields;
+    /// that key or press still does what it would. A key tapped types into
+    /// the field at its cursor or over its selection.
     pub(super) fn show(
         &mut self,
         ctx: &egui::Context,
@@ -375,34 +373,20 @@ impl Keyboard {
         if ctx.input(|input| closed_by(&input.events, panel, fields)) {
             return Shown::Closed;
         }
-        let clicked = show_panel(ctx, panel, &self.rows());
-        if clicked == Some(Key::Done) {
+        let Some(key) = show_panel(ctx, panel, &self.rows()) else {
+            return Shown::Open;
+        };
+        if key == Key::Done {
             return Shown::Closed;
         }
-        if !ctx.memory(|memory| memory.has_focus(id)) {
-            // A tap on the panel is a click away from the field: drawing the
-            // field in that click's frame, egui took the focus from it and
-            // then cut its selection down to the cursor. Both go back before
-            // a key acts on the selection.
-            if let Some(selection) = self.selection {
-                select(ctx, id, selection);
-            }
-            ctx.memory_mut(|memory| memory.request_focus(id));
-            // The field shows its cursor again at once.
-            ctx.request_repaint();
-        }
-        let mut shown = Shown::Open;
-        if let Some(key) = clicked {
-            let selection = field_selection(ctx, id, line);
-            if let Some((line, cursor)) = self.press(key, line, selection, now) {
-                select(ctx, id, CCursorRange::one(CCursor::new(cursor)));
-                shown = Shown::Typed(line);
-            }
-            // The keys show their new labels at once.
-            ctx.request_repaint();
-        }
-        self.selection = selection_of(ctx, id);
-        shown
+        // The keys show their new labels at once.
+        ctx.request_repaint();
+        let selection = field_selection(ctx, id, line);
+        let Some((line, cursor)) = self.press(key, line, selection, now) else {
+            return Shown::Open;
+        };
+        place_cursor(ctx, id, cursor);
+        Shown::Typed(line)
     }
 }
 
@@ -423,8 +407,9 @@ fn closed_by(events: &[Event], panel: Rect, fields: &[Rect]) -> bool {
 /// The keys sense clicks only: they never hold the focus, and Tab never lands
 /// on them.
 fn show_panel(ctx: &egui::Context, panel: Rect, rows: &[Vec<KeyCap>; 4]) -> Option<Key> {
-    egui::Area::new(Id::unique("on-screen keyboard"))
-        .order(Order::Foreground)
+    let layer = panel_layer();
+    egui::Area::new(layer.id)
+        .order(layer.order)
         .fixed_pos(panel.min)
         // Kept on the panel: egui guesses an area's size on its first frame,
         // and keeping that guess on screen would move the area up over the
@@ -475,22 +460,47 @@ fn paint_key(painter: &Painter, rect: Rect, cap: &KeyCap) {
     );
 }
 
-/// The selection of the text field `id`, as egui keeps it between frames.
-fn selection_of(ctx: &egui::Context, id: Id) -> Option<CCursorRange> {
-    TextEditState::load(ctx, id).and_then(|state| state.cursor.char_range())
+/// The panel's layer: an area of its own, above the screen.
+fn panel_layer() -> LayerId {
+    LayerId::new(Order::Foreground, Id::unique("on-screen keyboard"))
 }
 
-/// Gives the text field `id` the selection `selection`.
-fn select(ctx: &egui::Context, id: Id, selection: CCursorRange) {
-    let mut state = TextEditState::load(ctx, id).unwrap_or_default();
-    state.cursor.set_char_range(Some(selection));
-    state.store(ctx, id);
+/// Draws a text field the keyboard types into with `draw`, so that a tap on
+/// the panel leaves the field its focus, and with it its cursor, outline and
+/// selection.
+///
+/// egui takes the focus from a field as it draws it in the frame of a click
+/// elsewhere. As egui's own completion popup does (`text_edit/completion.rs`),
+/// the field does not give it up while the pointer is on the panel. The
+/// panel's layer exists only while the keyboard shows.
+pub(super) fn draw_field<R>(ctx: &egui::Context, draw: impl FnOnce() -> R) -> R {
+    let on_panel = ctx
+        .pointer_interact_pos()
+        .and_then(|pos| ctx.layer_id_at(pos))
+        == Some(panel_layer());
+    let surrender = ctx.options(|options| options.input_options.surrender_focus_on);
+    if on_panel {
+        ctx.options_mut(|options| {
+            options.input_options.surrender_focus_on = SurrenderFocusOn::Never;
+        });
+    }
+    let drawn = draw();
+    ctx.options_mut(|options| options.input_options.surrender_focus_on = surrender);
+    drawn
+}
+
+/// Whether the text field drawn with `field` wants the keyboard, `open` or
+/// not. A tap or a click opens it for the field; Space and Enter, which egui
+/// can count as a click on a focused widget, never do. While it is open, it
+/// follows the focus, however the field took it: a tap, a long press, a drag.
+pub(super) fn wants_keyboard(field: &Response, open: bool) -> bool {
+    field.clicked_by(PointerButton::Primary) || open && field.has_focus()
 }
 
 /// The selection of the text field `id` in characters, sorted (start = end
 /// for a plain cursor); the end of `line` when the field has none.
 fn field_selection(ctx: &egui::Context, id: Id, line: &str) -> Range<usize> {
-    match selection_of(ctx, id) {
+    match TextEditState::load(ctx, id).and_then(|state| state.cursor.char_range()) {
         Some(selection) => {
             let range = selection.as_sorted_char_range();
             range.start.0..range.end.0
@@ -500,6 +510,15 @@ fn field_selection(ctx: &egui::Context, id: Id, line: &str) -> Range<usize> {
             end..end
         }
     }
+}
+
+/// Puts the cursor of the text field `id` before character `cursor`.
+fn place_cursor(ctx: &egui::Context, id: Id, cursor: usize) {
+    let mut state = TextEditState::load(ctx, id).unwrap_or_default();
+    state
+        .cursor
+        .set_char_range(Some(CCursorRange::one(CCursor::new(cursor))));
+    state.store(ctx, id);
 }
 
 #[cfg(test)]
@@ -760,36 +779,65 @@ mod tests {
     }
 
     /// One frame of a screen in memory: a text field holding `line`, then the
-    /// keyboard open for it, as the event screen draws them.
-    fn frame(ctx: &egui::Context, keyboard: &mut Keyboard, line: &mut String, events: Vec<Event>) {
+    /// keyboard open for it, as the event screen draws them. Returns whether
+    /// the field had the focus as it was drawn.
+    fn frame(
+        ctx: &egui::Context,
+        keyboard: &mut Keyboard,
+        line: &mut String,
+        events: Vec<Event>,
+    ) -> bool {
         let input = egui::RawInput {
             screen_rect: Some(screen()),
             events,
             ..Default::default()
         };
+        let mut focused = false;
         ctx.run_ui(input, |ui| {
-            let field = ui.add(egui::TextEdit::singleline(line).id(field_id()));
+            let ctx = ui.ctx().clone();
+            let field = draw_field(&ctx, || {
+                ui.add(egui::TextEdit::singleline(line).id(field_id()))
+            });
+            focused = field.has_focus();
             let fields = [field.interact_rect];
-            match keyboard.show(ui.ctx(), screen(), field.id, line, &fields, Instant::now()) {
+            match keyboard.show(&ctx, screen(), field.id, line, &fields, Instant::now()) {
                 Shown::Open => {}
                 Shown::Typed(typed) => *line = typed,
                 Shown::Closed => panic!("the keyboard closed"),
             }
         })
         .drop_without_applying_deltas();
+        focused
+    }
+
+    /// The operator has tapped the field: it has the focus, and the keyboard
+    /// shows (egui measures a new area on its first frame).
+    fn start(ctx: &egui::Context, keyboard: &mut Keyboard, line: &mut String) {
+        ctx.memory_mut(|memory| memory.request_focus(field_id()));
+        for _ in 0..2 {
+            frame(ctx, keyboard, line, vec![]);
+        }
     }
 
     /// The pointer moves to `spot`, presses and lets go, a frame each.
-    fn tap_at(ctx: &egui::Context, keyboard: &mut Keyboard, line: &mut String, spot: egui::Pos2) {
+    /// Returns whether the field had the focus as it was drawn in all three.
+    fn tap_at(
+        ctx: &egui::Context,
+        keyboard: &mut Keyboard,
+        line: &mut String,
+        spot: egui::Pos2,
+    ) -> bool {
         let button = |pressed| Event::PointerButton {
             pos: spot,
             button: egui::PointerButton::Primary,
             pressed,
             modifiers: egui::Modifiers::NONE,
         };
+        let mut focused = true;
         for event in [Event::PointerMoved(spot), button(true), button(false)] {
-            frame(ctx, keyboard, line, vec![event]);
+            focused &= frame(ctx, keyboard, line, vec![event]);
         }
+        focused
     }
 
     /// Where the keys show now, row by row.
@@ -797,7 +845,8 @@ mod tests {
         key_rects(keyboard_panel(screen()), &keyboard.rows())
     }
 
-    fn tap_key(ctx: &egui::Context, keyboard: &mut Keyboard, line: &mut String, key: Key) {
+    /// Taps `key`; see [`tap_at`].
+    fn tap_key(ctx: &egui::Context, keyboard: &mut Keyboard, line: &mut String, key: Key) -> bool {
         let rows = keyboard.rows();
         let spots = spots(keyboard);
         let (_, spot) = rows
@@ -806,7 +855,13 @@ mod tests {
             .zip(spots.iter().flatten())
             .find(|(cap, _)| cap.key == key)
             .expect("the key shows");
-        tap_at(ctx, keyboard, line, spot.center());
+        tap_at(ctx, keyboard, line, spot.center())
+    }
+
+    /// Between the first two keys of the top row.
+    fn gap(keyboard: &Keyboard) -> egui::Pos2 {
+        let q = spots(keyboard)[0][0];
+        pos2(q.right() + KEY_GAP / 2.0, q.center().y)
     }
 
     /// The operator selects all of `line` in the field.
@@ -827,7 +882,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut line = "Luis".to_string();
         let mut keyboard = Keyboard::open_for(&line);
-        frame(&ctx, &mut keyboard, &mut line, vec![]);
+        start(&ctx, &mut keyboard, &mut line);
         select_all(&ctx, &line);
         frame(&ctx, &mut keyboard, &mut line, vec![]);
         tap_key(&ctx, &mut keyboard, &mut line, Key::Char('m'));
@@ -837,15 +892,219 @@ mod tests {
         select_all(&ctx, &line);
         frame(&ctx, &mut keyboard, &mut line, vec![]);
         tap_key(&ctx, &mut keyboard, &mut line, Key::Shift);
-        let q = spots(&keyboard)[0][0];
-        tap_at(
-            &ctx,
-            &mut keyboard,
-            &mut line,
-            pos2(q.right() + KEY_GAP / 2.0, q.center().y),
-        );
+        let between = gap(&keyboard);
+        tap_at(&ctx, &mut keyboard, &mut line, between);
         tap_key(&ctx, &mut keyboard, &mut line, Key::Char('p'));
         assert_eq!(line, "P");
+    }
+
+    /// One frame of a lone text field holding `line`, with the keyboard `open`
+    /// or not: whether the field wants the keyboard, and where the field is.
+    fn lone_field(
+        ctx: &egui::Context,
+        line: &mut String,
+        open: bool,
+        events: Vec<Event>,
+    ) -> (bool, Rect) {
+        let input = egui::RawInput {
+            screen_rect: Some(screen()),
+            events,
+            ..Default::default()
+        };
+        let mut wants = (false, Rect::NOTHING);
+        ctx.run_ui(input, |ui| {
+            let field = ui.add(egui::TextEdit::singleline(line).id(field_id()));
+            wants = (wants_keyboard(&field, open), field.interact_rect);
+        })
+        .drop_without_applying_deltas();
+        wants
+    }
+
+    fn key_press(key: egui::Key) -> Event {
+        Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn space_and_enter_never_open_the_keyboard() {
+        // egui counts Space and Enter on a focused widget as a click on it,
+        // and the guest button sends one of them.
+        let ctx = egui::Context::default();
+        let mut line = "Ana".to_string();
+        ctx.memory_mut(|memory| memory.request_focus(field_id()));
+        let (_, field) = lone_field(&ctx, &mut line, false, vec![]);
+        for key in [egui::Key::Space, egui::Key::Enter] {
+            ctx.memory_mut(|memory| memory.request_focus(field_id()));
+            lone_field(&ctx, &mut line, false, vec![]);
+            assert!(ctx.memory(|memory| memory.has_focus(field_id())));
+            let (wants, _) = lone_field(&ctx, &mut line, false, vec![key_press(key)]);
+            assert!(!wants, "{key:?}");
+        }
+        // A tap on the field opens it.
+        let spot = field.center();
+        let button = |pressed| Event::PointerButton {
+            pos: spot,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        lone_field(&ctx, &mut line, false, vec![Event::PointerMoved(spot)]);
+        lone_field(&ctx, &mut line, false, vec![button(true)]);
+        assert!(lone_field(&ctx, &mut line, false, vec![button(false)]).0);
+    }
+
+    #[test]
+    fn the_field_keeps_the_focus_through_every_tap_on_the_keyboard() {
+        // Drawn without the focus, even for one frame, the field would show
+        // no cursor, no outline and no selection, and the IME would go off.
+        let ctx = egui::Context::default();
+        let mut line = "Luis".to_string();
+        let mut keyboard = Keyboard::open_for(&line);
+        start(&ctx, &mut keyboard, &mut line);
+        assert!(tap_key(&ctx, &mut keyboard, &mut line, Key::Char('m')));
+        let between = gap(&keyboard);
+        assert!(tap_at(&ctx, &mut keyboard, &mut line, between));
+        assert!(tap_key(&ctx, &mut keyboard, &mut line, Key::Shift));
+        assert_eq!(line, "Luism");
+    }
+
+    /// Two text fields and the keyboard in memory, wired as the event screen
+    /// wires them: each field drawn with `draw_field` and asked
+    /// `wants_keyboard`, then the keyboard.
+    struct TwoFields {
+        ctx: egui::Context,
+        lines: [String; 2],
+        keyboard: Option<(usize, Keyboard)>,
+        /// Where the fields were last drawn.
+        spots: [Rect; 2],
+    }
+
+    impl TwoFields {
+        fn new(lines: [&str; 2]) -> TwoFields {
+            let mut fields = TwoFields {
+                ctx: egui::Context::default(),
+                lines: lines.map(String::from),
+                keyboard: None,
+                spots: [Rect::NOTHING; 2],
+            };
+            fields.frame(vec![]);
+            fields
+        }
+
+        fn id(field: usize) -> Id {
+            Id::unique(("line field", field))
+        }
+
+        fn frame(&mut self, events: Vec<Event>) {
+            let input = egui::RawInput {
+                screen_rect: Some(screen()),
+                events,
+                ..Default::default()
+            };
+            let ctx = self.ctx.clone();
+            ctx.run_ui(input, |ui| {
+                for field in 0..2 {
+                    let line = &mut self.lines[field];
+                    let response = draw_field(&ctx, || {
+                        ui.add(egui::TextEdit::singleline(line).id(Self::id(field)))
+                    });
+                    if wants_keyboard(&response, self.keyboard.is_some())
+                        && self.open_for() != Some(field)
+                    {
+                        self.keyboard = Some((field, Keyboard::open_for(&self.lines[field])));
+                    }
+                    self.spots[field] = response.interact_rect;
+                }
+                if let Some((field, mut keyboard)) = self.keyboard.take() {
+                    let line = &self.lines[field];
+                    let now = Instant::now();
+                    match keyboard.show(&ctx, screen(), Self::id(field), line, &self.spots, now) {
+                        Shown::Open => {}
+                        Shown::Typed(line) => self.lines[field] = line,
+                        Shown::Closed => return,
+                    }
+                    self.keyboard = Some((field, keyboard));
+                }
+            })
+            .drop_without_applying_deltas();
+        }
+
+        /// The pointer moves to `from`, presses, moves to `to` and lets go
+        /// there, a frame each; then two frames without input, so that a
+        /// keyboard just opened shows.
+        fn gesture(&mut self, from: egui::Pos2, to: egui::Pos2) {
+            let button = |pos, pressed| Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            self.frame(vec![Event::PointerMoved(from)]);
+            self.frame(vec![button(from, true)]);
+            self.frame(vec![Event::PointerMoved(to)]);
+            self.frame(vec![button(to, false)]);
+            self.frame(vec![]);
+            self.frame(vec![]);
+        }
+
+        fn tap(&mut self, spot: egui::Pos2) {
+            self.gesture(spot, spot);
+        }
+
+        fn tap_key(&mut self, key: Key) {
+            let (_, keyboard) = self.keyboard.as_ref().expect("the keyboard shows");
+            let rows = keyboard.rows();
+            let spots = key_rects(keyboard_panel(screen()), &rows);
+            let (_, spot) = rows
+                .iter()
+                .flatten()
+                .zip(spots.iter().flatten())
+                .find(|(cap, _)| cap.key == key)
+                .expect("the key shows");
+            self.tap(spot.center());
+        }
+
+        fn open_for(&self) -> Option<usize> {
+            self.keyboard.as_ref().map(|(field, _)| *field)
+        }
+
+        /// What the key at `row` and `index` reads.
+        fn label(&self, row: usize, index: usize) -> String {
+            let (_, keyboard) = self.keyboard.as_ref().expect("the keyboard shows");
+            keyboard.rows()[row][index].label.clone()
+        }
+    }
+
+    #[test]
+    fn the_keyboard_follows_the_focus_to_the_other_field() {
+        let mut screen = TwoFields::new(["Ana", ""]);
+        let [first, second] = screen.spots;
+        // A tap on the first field opens the keyboard for it.
+        screen.tap(first.center());
+        assert_eq!(screen.open_for(), Some(0));
+        // A tap on it again keeps the keyboard as it is, here on its signs.
+        screen.tap_key(Key::Signs);
+        screen.tap(first.center());
+        assert_eq!(
+            (screen.open_for(), screen.label(3, 0)),
+            (Some(0), "abc".into())
+        );
+        // A press on the other field that moves along it before letting go
+        // is no tap, but the field takes the focus: the keyboard follows it,
+        // opened again for that line.
+        screen.gesture(second.left_center() + vec2(10.0, 0.0), second.center());
+        assert_eq!(screen.open_for(), Some(1));
+        assert_eq!(
+            (screen.label(0, 0), screen.label(3, 0)),
+            ("Q".into(), "123".into())
+        );
+        screen.tap_key(Key::Char('l'));
+        assert_eq!(screen.lines, ["Ana".to_string(), "L".to_string()]);
     }
 
     #[test]

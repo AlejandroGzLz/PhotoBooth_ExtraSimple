@@ -15,7 +15,7 @@ use eframe::egui::{
 };
 
 use super::booth_screen::crop_uv;
-use super::keyboard::{Keyboard, Shown};
+use super::keyboard::{Keyboard, Shown, draw_field, wants_keyboard};
 use super::widgets::{
     FIELD_BORDER, FIELD_FILL, GROUND, IVORY, ROW_HEIGHT, choice_row, drop_down, focus_outline,
     form_row, message, outline_button, side_button, text_width,
@@ -419,8 +419,8 @@ impl EventScreen {
         }
     }
 
-    /// The line field `field` was tapped or clicked: the on-screen keyboard
-    /// opens for it, unless it is already open for it.
+    /// The line field `field` wants the keyboard (see [`wants_keyboard`]): the
+    /// on-screen keyboard opens for it, unless it is already open for it.
     fn open_keyboard(&mut self, field: usize) {
         if self
             .keyboard
@@ -732,7 +732,8 @@ impl PhotoboothApp {
     }
 
     /// A text field for one line of the print. A tap or click on it opens the
-    /// on-screen keyboard for it.
+    /// on-screen keyboard for it, and an open keyboard follows the focus to it.
+    /// A tap on the keyboard leaves it the focus (see [`draw_field`]).
     fn line_field(&mut self, ui: &mut Ui, field: usize) {
         let text = self.event.line_mut(field);
         let frame = egui::Frame::new()
@@ -740,17 +741,20 @@ impl PhotoboothApp {
             .stroke(Stroke::new(1.0, FIELD_BORDER))
             .corner_radius(8)
             .inner_margin(Margin::symmetric(12, 0));
-        let response = ui.add(
-            TextEdit::singleline(text)
-                .id_salt(("line", field))
-                .char_limit(MAX_LINE_CHARS)
-                .font(font(22.0))
-                .text_color(IVORY)
-                .frame(frame)
-                .desired_width(420.0)
-                .min_size(vec2(420.0, ROW_HEIGHT))
-                .align(Align2::LEFT_CENTER),
-        );
+        let ctx = ui.ctx().clone();
+        let response = draw_field(&ctx, || {
+            ui.add(
+                TextEdit::singleline(text)
+                    .id_salt(("line", field))
+                    .char_limit(MAX_LINE_CHARS)
+                    .font(font(22.0))
+                    .text_color(IVORY)
+                    .frame(frame)
+                    .desired_width(420.0)
+                    .min_size(vec2(420.0, ROW_HEIGHT))
+                    .align(Align2::LEFT_CENTER),
+            )
+        });
         if response.changed() {
             self.event.text_changed();
         }
@@ -758,7 +762,7 @@ impl PhotoboothApp {
             self.event.focus_first_line = false;
             response.request_focus();
         }
-        if response.clicked() {
+        if wants_keyboard(&response, self.event.keyboard.is_some()) {
             self.event.open_keyboard(field);
         }
         self.event.line_fields[field] = Some((response.id, response.interact_rect));
