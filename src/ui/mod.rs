@@ -30,6 +30,7 @@ use crate::storage::{self, CleanupReport, PHOTO_QUALITY};
 mod backdrop;
 mod booth_screen;
 mod event_screen;
+mod keyboard;
 mod widgets;
 use booth_screen::{Scenery, booth_accepts_press, sound_for, trigger_allowed};
 use event_screen::EventScreen;

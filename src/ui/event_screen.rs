@@ -8,13 +8,14 @@ use std::time::Instant;
 
 use chrono::{Local, NaiveDate};
 use eframe::egui::{
-    self, Align2, Color32, ColorImage, CornerRadius, Margin, Painter, Pos2, Rect, ScrollArea,
+    self, Align2, Color32, ColorImage, CornerRadius, Id, Margin, Painter, Pos2, Rect, ScrollArea,
     Sense, Stroke, TextEdit, Ui, UiBuilder, Vec2, ViewportCommand,
     epaint::{RectShape, Shadow},
     pos2, vec2,
 };
 
 use super::booth_screen::crop_uv;
+use super::keyboard::{Keyboard, Shown};
 use super::widgets::{
     FIELD_BORDER, FIELD_FILL, GROUND, IVORY, ROW_HEIGHT, choice_row, drop_down, focus_outline,
     form_row, message, outline_button, side_button, text_width,
@@ -40,8 +41,8 @@ use crate::storage::{self, CleanupReport, clean_old_days};
 // The look of `Evento.dc.html`, besides its widgets' (in `widgets`). Sizes
 // are points; the window always measures at least 1280 x 720 points (see
 // `ui_scale`).
-const GOLD: Color32 = Color32::from_rgb(0xC7, 0xA3, 0x4F);
-const NOTE: Color32 = Color32::from_rgb(0xCB, 0xBD, 0xA9);
+pub(super) const GOLD: Color32 = Color32::from_rgb(0xC7, 0xA3, 0x4F);
+pub(super) const NOTE: Color32 = Color32::from_rgb(0xCB, 0xBD, 0xA9);
 const WARNING: Color32 = Color32::from_rgb(0xE8, 0xCD, 0x86);
 const ERROR: Color32 = Color32::from_rgb(0xFF, 0x8A, 0x80);
 const CAMERA_READY: Color32 = Color32::from_rgb(0x5B, 0xBF, 0x7A);
@@ -322,6 +323,10 @@ pub(super) struct EventScreen {
     preview_ppp: f32,
     /// Put the cursor in the first line on the next frame.
     focus_first_line: bool,
+    /// The on-screen keyboard while it shows, and the line it types into.
+    keyboard: Option<(usize, Keyboard)>,
+    /// Each line's text field and where it can be tapped, as last drawn.
+    line_fields: [Option<(Id, Rect)>; 2],
 }
 
 impl EventScreen {
@@ -357,12 +362,16 @@ impl EventScreen {
             preview: None,
             preview_ppp: 0.0,
             focus_first_line: true,
+            keyboard: None,
+            line_fields: [None; 2],
         }
     }
 
-    /// The screen shows again: the cursor goes back to the first line.
+    /// The screen shows again: the cursor goes back to the first line, and
+    /// the on-screen keyboard is closed.
     pub(super) fn reopen(&mut self) {
         self.focus_first_line = true;
+        self.keyboard = None;
     }
 
     /// A new event day: the text belonged to the last event.
@@ -372,6 +381,19 @@ impl EventScreen {
         self.text_changed();
         self.restored_text = false;
         self.note = Some(NEW_DAY_NOTE.to_string());
+        self.keyboard = None;
+    }
+
+    fn line(&self, field: usize) -> &str {
+        if field == 0 { &self.line1 } else { &self.line2 }
+    }
+
+    fn line_mut(&mut self, field: usize) -> &mut String {
+        if field == 0 {
+            &mut self.line1
+        } else {
+            &mut self.line2
+        }
     }
 
     fn text(&self) -> EventText {
@@ -395,6 +417,41 @@ impl EventScreen {
                 Some((format!("Elige otra plantilla: {reason}"), ERROR))
             }
         }
+    }
+
+    /// The line field `field` was tapped or clicked: the on-screen keyboard
+    /// opens for it, unless it is already open for it.
+    fn open_keyboard(&mut self, field: usize) {
+        if self
+            .keyboard
+            .as_ref()
+            .is_none_or(|(open, _)| *open != field)
+        {
+            self.keyboard = Some((field, Keyboard::open_for(self.line(field))));
+        }
+    }
+
+    /// The on-screen keyboard while it is open (see [`Keyboard::show`]), after
+    /// the fields are drawn.
+    fn on_screen_keyboard(&mut self, ctx: &egui::Context, screen: Rect, now: Instant) {
+        let Some((field, mut keyboard)) = self.keyboard.take() else {
+            return;
+        };
+        let Some((id, _)) = self.line_fields[field] else {
+            return;
+        };
+        let fields = self
+            .line_fields
+            .map(|drawn| drawn.map_or(Rect::NOTHING, |(_, rect)| rect));
+        match keyboard.show(ctx, screen, id, self.line(field), &fields, now) {
+            Shown::Open => {}
+            Shown::Typed(line) => {
+                *self.line_mut(field) = line;
+                self.text_changed();
+            }
+            Shown::Closed => return,
+        }
+        self.keyboard = Some((field, keyboard));
     }
 }
 
@@ -497,6 +554,8 @@ impl PhotoboothApp {
             ui.painter()
                 .galley(rect.center() - galley.size() / 2.0, galley, color);
         }
+        // Over the start row while it shows; "Listo" closes it.
+        self.event.on_screen_keyboard(&ctx, screen, now);
         self.refresh_preview(&ctx);
     }
 
@@ -672,13 +731,10 @@ impl PhotoboothApp {
         }
     }
 
-    /// A text field for one line of the print.
+    /// A text field for one line of the print. A tap or click on it opens the
+    /// on-screen keyboard for it.
     fn line_field(&mut self, ui: &mut Ui, field: usize) {
-        let text = if field == 0 {
-            &mut self.event.line1
-        } else {
-            &mut self.event.line2
-        };
+        let text = self.event.line_mut(field);
         let frame = egui::Frame::new()
             .fill(FIELD_FILL)
             .stroke(Stroke::new(1.0, FIELD_BORDER))
@@ -702,6 +758,10 @@ impl PhotoboothApp {
             self.event.focus_first_line = false;
             response.request_focus();
         }
+        if response.clicked() {
+            self.event.open_keyboard(field);
+        }
+        self.event.line_fields[field] = Some((response.id, response.interact_rect));
         focus_outline(ui.painter(), &response, 8.0);
     }
 
