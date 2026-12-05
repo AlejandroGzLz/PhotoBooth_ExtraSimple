@@ -178,8 +178,9 @@ pub fn is_virtual_printer(name: &str) -> bool {
 }
 
 /// The note under the printer list: the print command from `photobooth.toml`
-/// wins over the list; on Windows, no installed printer means prints are only
-/// saved.
+/// wins over the list; on Windows, no real printer means prints are only
+/// saved. Virtual printers ([`is_virtual_printer`]) do not count: Windows
+/// almost always has "Microsoft Print to PDF".
 pub fn printer_notice(
     printers: &[String],
     command: &[String],
@@ -187,7 +188,7 @@ pub fn printer_notice(
 ) -> Option<&'static str> {
     if !command.is_empty() {
         Some("Se usa el comando de impresión de photobooth.toml.")
-    } else if windows && printers.is_empty() {
+    } else if windows && printers.iter().all(|name| is_virtual_printer(name)) {
         Some("No hay impresoras instaladas: las impresiones solo se guardarán.")
     } else {
         None
@@ -1367,6 +1368,35 @@ mod tests {
     }
 
     #[test]
+    fn the_default_printer_wins_among_real_printers() {
+        let c = initial_choices(
+            None,
+            &[],
+            &strings(&["Canon G1010 series", "Epson L3250"]),
+            Some("Epson L3250"),
+            day(2026, 12, 4),
+        );
+        assert_eq!(c.printer.as_deref(), Some("Epson L3250"));
+    }
+
+    #[test]
+    fn a_remembered_virtual_printer_that_is_still_installed_stays() {
+        let pdf = "Microsoft Print to PDF";
+        let remembered = LastEvent {
+            printer: Some(pdf.into()),
+            ..last()
+        };
+        let c = initial_choices(
+            Some(&remembered),
+            &strings(&["Boda naranja.png"]),
+            &strings(&["Canon G1010 series", pdf]),
+            Some("Canon G1010 series"),
+            day(2026, 12, 4),
+        );
+        assert_eq!((c.printer.as_deref(), c.notes), (Some(pdf), vec![]));
+    }
+
+    #[test]
     fn a_remembered_blank_text_is_not_marked_as_restored() {
         let blank = LastEvent {
             line1: String::new(),
@@ -1395,6 +1425,22 @@ mod tests {
         );
         assert_eq!(printer_notice(&strings(&["Canon"]), &[], true), None);
         assert_eq!(printer_notice(&[], &[], false), None);
+    }
+
+    #[test]
+    fn only_virtual_printers_count_as_no_printers() {
+        assert_eq!(
+            printer_notice(&strings(&["Microsoft Print to PDF", "Fax"]), &[], true),
+            Some("No hay impresoras instaladas: las impresiones solo se guardarán.")
+        );
+        assert_eq!(
+            printer_notice(
+                &strings(&["Microsoft Print to PDF", "Canon G1010 series"]),
+                &[],
+                true
+            ),
+            None
+        );
     }
 
     #[test]
