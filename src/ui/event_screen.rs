@@ -9,7 +9,7 @@ use std::time::Instant;
 use chrono::{Local, NaiveDate};
 use eframe::egui::{
     self, Align2, Color32, ColorImage, CornerRadius, Id, Margin, Painter, Pos2, Rect, ScrollArea,
-    Sense, Stroke, TextEdit, Ui, UiBuilder, Vec2, ViewportCommand,
+    Stroke, TextEdit, Ui, UiBuilder, Vec2, ViewportCommand,
     epaint::{RectShape, Shadow},
     pos2, vec2,
 };
@@ -18,7 +18,7 @@ use super::booth_screen::crop_uv;
 use super::keyboard::{Keyboard, Shown, draw_field, wants_keyboard};
 use super::widgets::{
     FIELD_BORDER, FIELD_FILL, GROUND, IVORY, ROW_HEIGHT, choice_row, drop_down, focus_outline,
-    form_row, message, outline_button, side_button, text_width,
+    form_row, gold_button, message, outline_button, side_button, text_width,
 };
 use super::{
     ERROR_RED, EventSetup, PhotoboothApp, Picture, QuitGuard, Report, Screen, TRY_ANOTHER_CAMERA,
@@ -41,11 +41,10 @@ use crate::storage::{self, CleanupReport, clean_old_days};
 // The look of `Evento.dc.html`, besides its widgets' (in `widgets`). Sizes
 // are points; the window always measures at least 1280 x 720 points (see
 // `ui_scale`).
-pub(super) const GOLD: Color32 = Color32::from_rgb(0xC7, 0xA3, 0x4F);
 pub(super) const NOTE: Color32 = Color32::from_rgb(0xCB, 0xBD, 0xA9);
 const WARNING: Color32 = Color32::from_rgb(0xE8, 0xCD, 0x86);
-const ERROR: Color32 = Color32::from_rgb(0xFF, 0x8A, 0x80);
-const CAMERA_READY: Color32 = Color32::from_rgb(0x5B, 0xBF, 0x7A);
+pub(super) const ERROR: Color32 = Color32::from_rgb(0xFF, 0x8A, 0x80);
+pub(super) const CAMERA_READY: Color32 = Color32::from_rgb(0x5B, 0xBF, 0x7A);
 /// The date and folder lines.
 const DAY_TEXT: Color32 = Color32::from_rgb(0xE6, 0xDA, 0xCA);
 
@@ -402,6 +401,18 @@ impl EventScreen {
         self.keyboard = None;
     }
 
+    /// Closes the on-screen keyboard, if it is open.
+    pub(super) fn close_keyboard(&mut self) {
+        self.keyboard = None;
+    }
+
+    /// Shows `note` under the form until the event starts, once.
+    pub(super) fn add_note(&mut self, note: &str) {
+        if !self.notes.iter().any(|n| n == note) {
+            self.notes.push(note.to_string());
+        }
+    }
+
     /// A new event day: the text belonged to the last event.
     pub(super) fn new_day(&mut self) {
         self.line1.clear();
@@ -504,6 +515,18 @@ fn printer_entries(printers: &[String]) -> Vec<Option<String>> {
         .collect()
 }
 
+/// The start row's three buttons, placed from the right, 16 apart: "Comenzar
+/// evento" takes what is left, then "Mantenimiento" and "Salir".
+pub(super) fn start_row(row: Rect, maintenance_width: f32, quit_width: f32) -> [Rect; 3] {
+    let quit = Rect::from_min_max(pos2(row.right() - quit_width, row.top()), row.max);
+    let maintenance = Rect::from_min_max(
+        pos2(quit.left() - 16.0 - maintenance_width, row.top()),
+        pos2(quit.left() - 16.0, row.bottom()),
+    );
+    let start = Rect::from_min_max(row.min, pos2(maintenance.left() - 16.0, row.bottom()));
+    [start, maintenance, quit]
+}
+
 fn printer_label(entry: Option<&str>) -> &str {
     entry.unwrap_or(NO_PRINTER)
 }
@@ -585,6 +608,7 @@ impl PhotoboothApp {
         }
         // Over the start row while it shows; "Listo" closes it.
         self.event.on_screen_keyboard(&ctx, screen, now);
+        self.show_maintenance(&ctx, screen);
         self.refresh_preview(&ctx);
     }
 
@@ -1006,34 +1030,21 @@ impl PhotoboothApp {
         }
     }
 
-    /// "Comenzar evento" and "Salir".
+    /// "Comenzar evento", "Mantenimiento" and "Salir", in the order Tab
+    /// reaches them.
     fn show_start_row(&mut self, ui: &mut Ui, row: Rect, now: Instant) {
+        let maintenance_width = text_width(ui, "Mantenimiento", 22.0) + 56.0;
         let quit_width = text_width(ui, "Salir", 22.0) + 56.0;
-        let quit = Rect::from_min_max(pos2(row.right() - quit_width, row.top()), row.max);
-        let start = Rect::from_min_max(row.min, pos2(quit.left() - 16.0, row.bottom()));
+        let [start, maintenance, quit] = start_row(row, maintenance_width, quit_width);
         let ready = matches!(self.event.load, TemplateLoad::Ready(_));
-        let sense = if ready {
-            Sense::click()
-        } else {
-            Sense::hover()
-        };
-        let response = ui.interact(start, ui.make_persistent_id("start event"), sense);
-        let fill = match (ready, response.hovered()) {
-            (false, _) => GOLD.gamma_multiply(0.4),
-            (true, true) => Color32::from_rgb(0xD4, 0xB2, 0x62),
-            (true, false) => GOLD,
-        };
-        ui.painter().rect_filled(start, 10.0, fill);
-        ui.painter().text(
-            start.center(),
-            Align2::CENTER_CENTER,
-            "Comenzar evento",
-            font(30.0),
-            GROUND,
-        );
-        focus_outline(ui.painter(), &response, 10.0);
-        if response.clicked() {
+        let id = ui.make_persistent_id("start event");
+        if gold_button(ui, start, id, "Comenzar evento", 30.0, ready).clicked() {
             self.start_event(ui.ctx(), now);
+        }
+        let id = ui.make_persistent_id("maintenance");
+        if outline_button(ui, maintenance, id, "Mantenimiento", 22.0, 10.0).clicked() {
+            log::info!("Mantenimiento was pressed");
+            self.open_maintenance(ui.ctx());
         }
         let id = ui.make_persistent_id("quit");
         if outline_button(ui, quit, id, "Salir", 22.0, 10.0).clicked() {
@@ -1282,6 +1293,27 @@ mod tests {
     fn day(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()
     }
+    #[test]
+    fn a_note_is_added_once() {
+        let mut event = EventScreen::new(PathBuf::from("plantillas"), Arc::new(Layout::included()));
+        event.add_note(crate::program::DAMAGED_NOTE);
+        event.add_note(crate::program::DAMAGED_NOTE);
+        assert_eq!(event.notes, vec![crate::program::DAMAGED_NOTE.to_string()]);
+    }
+
+    #[test]
+    fn the_start_row_puts_maintenance_between_start_and_quit() {
+        let row = Rect::from_min_max(pos2(48.0, 616.0), pos2(884.0, 680.0));
+        assert_eq!(
+            start_row(row, 196.0, 101.0),
+            [
+                Rect::from_min_max(pos2(48.0, 616.0), pos2(555.0, 680.0)),
+                Rect::from_min_max(pos2(571.0, 616.0), pos2(767.0, 680.0)),
+                Rect::from_min_max(pos2(783.0, 616.0), pos2(884.0, 680.0)),
+            ]
+        );
+    }
+
     fn last() -> LastEvent {
         LastEvent {
             template: Some("Boda naranja.png".into()),

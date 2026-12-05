@@ -1,0 +1,936 @@
+//! The state of the "Mantenimiento" panel on the event screen: which buttons
+//! are enabled, which texts show, one program job at a time, the repair's
+//! confirmation and its events, and the leftover retries. No drawing here.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, Frame, Galley, Id, Modal, Order, Rect, Sense, Stroke,
+    StrokeKind, epaint::Shadow, pos2, text::LayoutJob, text::TextFormat, vec2,
+};
+
+use super::booth_screen::DIM;
+use super::event_screen::{CAMERA_READY, ERROR, NOTE};
+use super::font;
+use super::widgets::{GOLD, GROUND, IVORY, gold_button, outline_button_enabled};
+use crate::program::{CheckMessage, Tone};
+use crate::repair::RepairError;
+
+pub const CHECK_PROMPT: &str = "Revisa que el programa y su respaldo no estén dañados.";
+pub const CHECKING: &str = "Revisando…";
+pub const REINSTALL_TEXT: &str = "El programa se cerrará y se abrirá de nuevo. Las fotos, las plantillas y los ajustes no se tocan.";
+pub const REINSTALLING: &str = "Reinstalando…";
+pub const NOT_REOPENED: &str = "El programa quedó reinstalado, pero no se pudo abrir: cierra este programa y abre photobooth.exe con doble clic.";
+pub const REPAIR_TEXT: &str = "Repara los archivos dañados de Windows con DISM y SFC. Tarda de 30 a 90 minutos o más y necesita internet.";
+pub const REPAIR_CONFIRM: &str = "No uses la cabina mientras tanto y no apagues la computadora. Windows te pedirá permiso. Al terminar, reinicia la computadora.";
+pub const REPAIR_RUNNING: &str =
+    "La reparación está corriendo en la ventana «Reparar Windows». No apagues la computadora.";
+pub const REPAIR_ENDED: &str =
+    "Se cerró la ventana de la reparación. Si llegó a «Listo», reinicia la computadora.";
+pub const REPAIR_REFUSED: &str = "Windows no dio permiso, así que la reparación no empezó.";
+
+/// How many times the leftovers are tried in all (the startup job's try is the first).
+const LEFTOVER_TRIES: u32 = 12;
+/// The wait between two tries.
+pub(super) const LEFTOVER_GAP: Duration = Duration::from_secs(5);
+
+/// The jobs on the program's files; only one runs at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProgramJob {
+    Startup,
+    Check,
+    Reinstall,
+    Leftovers,
+}
+
+/// What the repair's thread reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepairEvent {
+    Started,
+    Ended,
+    Refused,
+    Failed(String),
+}
+
+impl RepairEvent {
+    /// How the repair ended, as an event.
+    pub fn ended(result: Result<(), RepairError>) -> RepairEvent {
+        match result {
+            Ok(()) => RepairEvent::Ended,
+            Err(RepairError::Refused) => RepairEvent::Refused,
+            Err(RepairError::Failed(reason)) => RepairEvent::Failed(reason),
+        }
+    }
+}
+
+/// A button and the text beside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Button {
+    pub enabled: bool,
+    pub lines: Vec<(String, Tone)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepairView {
+    pub button: Button,
+    /// Whether the two confirmation buttons show.
+    pub confirm: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PanelView {
+    pub version: Option<String>,
+    pub check: Button,
+    pub reinstall: Option<Button>,
+    pub repair: Option<RepairView>,
+    pub can_close: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RepairStage {
+    Idle,
+    /// The confirmation shows.
+    Asking,
+    /// Confirmed; the caller is starting the repair.
+    Starting,
+    Running,
+}
+
+pub struct MaintenancePanel {
+    version: Option<String>,
+    open: bool,
+    job: Option<ProgramJob>,
+    result: Option<Vec<(String, Tone)>>,
+    offer: bool,
+    reinstall_failure: Option<String>,
+    repair: RepairStage,
+    repair_note: Option<(String, Tone)>,
+    leftover_tries: u32,
+    leftover_left: bool,
+    last_try: Option<Instant>,
+}
+
+fn one(text: impl Into<String>, tone: Tone) -> Vec<(String, Tone)> {
+    vec![(text.into(), tone)]
+}
+
+impl MaintenancePanel {
+    /// `version` is the version line as shown, `None` for an unsealed program.
+    pub fn new(version: Option<String>) -> MaintenancePanel {
+        MaintenancePanel {
+            version,
+            open: false,
+            job: None,
+            result: None,
+            offer: false,
+            reinstall_failure: None,
+            repair: RepairStage::Idle,
+            repair_note: None,
+            leftover_tries: 0,
+            leftover_left: false,
+            last_try: None,
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn open(&mut self) {
+        self.open = true;
+    }
+
+    /// Closes the panel; refused (`false`) while a reinstall runs.
+    pub fn close(&mut self) -> bool {
+        if self.job == Some(ProgramJob::Reinstall) {
+            return false;
+        }
+        self.open = false;
+        true
+    }
+
+    /// Starts a program job; `false`, changing nothing, while another runs.
+    pub fn start(&mut self, job: ProgramJob) -> bool {
+        if self.job.is_some() {
+            return false;
+        }
+        self.job = Some(job);
+        match job {
+            ProgramJob::Check => {
+                self.result = None;
+                self.offer = false;
+                self.reinstall_failure = None;
+            }
+            ProgramJob::Reinstall => self.reinstall_failure = None,
+            ProgramJob::Startup | ProgramJob::Leftovers => {}
+        }
+        true
+    }
+
+    pub fn finished(&mut self, job: ProgramJob) {
+        if self.job == Some(job) {
+            self.job = None;
+        }
+    }
+
+    pub fn checked(&mut self, message: CheckMessage) {
+        self.result = Some(message.lines);
+        self.offer = message.offer_reinstall;
+        self.reinstall_failure = None;
+    }
+
+    /// The reinstall failed: its message replaces the reinstall's text.
+    pub fn reinstall_failed(&mut self, message: String) {
+        self.reinstall_failure = Some(message);
+    }
+
+    /// The program was reinstalled but did not open again.
+    pub fn not_reopened(&mut self) {
+        self.result = Some(one(NOT_REOPENED, Tone::Problem));
+        self.offer = false;
+        self.reinstall_failure = None;
+    }
+
+    pub fn repair_pressed(&mut self) {
+        if self.repair == RepairStage::Idle {
+            self.repair = RepairStage::Asking;
+        }
+    }
+
+    pub fn repair_cancelled(&mut self) {
+        if self.repair == RepairStage::Asking {
+            self.repair = RepairStage::Idle;
+        }
+    }
+
+    /// `true` once per confirmation; the caller then starts the repair.
+    pub fn repair_confirmed(&mut self) -> bool {
+        if self.repair != RepairStage::Asking {
+            return false;
+        }
+        self.repair = RepairStage::Starting;
+        self.repair_note = None;
+        true
+    }
+
+    /// Any event but `Started` also opens the panel, so its message shows.
+    pub fn repair_event(&mut self, event: RepairEvent) {
+        let note = match event {
+            RepairEvent::Started => {
+                self.repair = RepairStage::Running;
+                return;
+            }
+            RepairEvent::Ended => (REPAIR_ENDED.to_string(), Tone::Note),
+            RepairEvent::Refused => (REPAIR_REFUSED.to_string(), Tone::Problem),
+            RepairEvent::Failed(reason) => (
+                format!("No se pudo empezar la reparación: {reason}."),
+                Tone::Problem,
+            ),
+        };
+        self.repair = RepairStage::Idle;
+        self.repair_note = Some(note);
+        self.open = true;
+    }
+
+    /// Records a try of the leftovers and whether something is still there.
+    pub fn leftovers_tried(&mut self, left: bool, now: Instant) {
+        self.leftover_tries += 1;
+        self.leftover_left = left;
+        self.last_try = Some(now);
+    }
+
+    pub fn leftover_try_due(&self, now: Instant) -> bool {
+        self.leftover_left
+            && self.leftover_tries < LEFTOVER_TRIES
+            && self.job.is_none()
+            && self
+                .last_try
+                .is_some_and(|last| now.saturating_duration_since(last) >= LEFTOVER_GAP)
+    }
+
+    /// What the panel shows; the repair only on Windows.
+    pub fn view(&self, windows: bool) -> PanelView {
+        let idle = self.job.is_none();
+        let check_lines = if self.job == Some(ProgramJob::Check) {
+            one(CHECKING, Tone::Note)
+        } else {
+            self.result
+                .clone()
+                .unwrap_or_else(|| one(CHECK_PROMPT, Tone::Note))
+        };
+        let reinstall = self.offer.then(|| Button {
+            enabled: idle,
+            lines: if self.job == Some(ProgramJob::Reinstall) {
+                one(REINSTALLING, Tone::Note)
+            } else if let Some(failure) = &self.reinstall_failure {
+                one(failure.clone(), Tone::Problem)
+            } else {
+                one(REINSTALL_TEXT, Tone::Note)
+            },
+        });
+        let repair = windows.then(|| {
+            let (enabled, lines) = match self.repair {
+                RepairStage::Asking => (false, one(REPAIR_CONFIRM, Tone::Note)),
+                RepairStage::Starting => (false, one(REPAIR_TEXT, Tone::Note)),
+                RepairStage::Running => (false, one(REPAIR_RUNNING, Tone::Note)),
+                RepairStage::Idle => (
+                    true,
+                    match &self.repair_note {
+                        Some((text, tone)) => one(text.clone(), *tone),
+                        None => one(REPAIR_TEXT, Tone::Note),
+                    },
+                ),
+            };
+            RepairView {
+                button: Button { enabled, lines },
+                confirm: self.repair == RepairStage::Asking,
+            }
+        });
+        PanelView {
+            version: self.version.clone(),
+            check: Button {
+                enabled: idle,
+                lines: check_lines,
+            },
+            reinstall,
+            repair,
+            can_close: self.job != Some(ProgramJob::Reinstall),
+        }
+    }
+}
+
+/// The result when the check could not run: only a problem, no offer.
+pub fn check_failure(reason: &str) -> CheckMessage {
+    CheckMessage {
+        lines: vec![(
+            format!("No se pudo revisar el programa: {reason}."),
+            Tone::Problem,
+        )],
+        offer_reinstall: false,
+    }
+}
+
+pub const PANEL_WIDTH: f32 = 1000.0;
+pub const TEXT_WIDTH: f32 = 608.0;
+const PADDING: f32 = 32.0;
+const BUTTON_WIDTH: f32 = 300.0;
+const SHORT_BUTTON_WIDTH: f32 = 200.0;
+const BUTTON_HEIGHT: f32 = 64.0;
+/// The gap between a button and its text, and between a panel's rows.
+const TEXT_GAP: f32 = 28.0;
+const ROW_GAP: f32 = 20.0;
+const TITLE_HEIGHT: f32 = 48.0;
+const VERSION_HEIGHT: f32 = 28.0;
+const MAX_TEXT_ROWS: usize = 4;
+
+pub fn tone_color(tone: Tone) -> Color32 {
+    match tone {
+        Tone::Good => CAMERA_READY,
+        Tone::Problem => ERROR,
+        Tone::Note => NOTE,
+    }
+}
+
+/// `lines` one under the other in their tones: 20 points, [`TEXT_WIDTH`]
+/// wide, at most four rows and then "…".
+pub fn text_galley(painter: &egui::Painter, lines: &[(String, Tone)]) -> Arc<Galley> {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = TEXT_WIDTH;
+    job.wrap.max_rows = MAX_TEXT_ROWS;
+    job.wrap.overflow_character = Some('…');
+    for (index, (text, tone)) in lines.iter().enumerate() {
+        let text = if index + 1 < lines.len() {
+            format!("{text}\n")
+        } else {
+            text.clone()
+        };
+        job.append(
+            &text,
+            0.0,
+            TextFormat::simple(font(20.0), tone_color(*tone)),
+        );
+    }
+    painter.layout_job(job)
+}
+
+/// Which rows show, with the texts' measured heights.
+pub struct PanelParts {
+    pub version: bool,
+    pub check_text: f32,
+    pub reinstall_text: Option<f32>,
+    pub repair_text: Option<f32>,
+    /// Whether the repair's two confirmation buttons show.
+    pub confirm: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PanelLayout {
+    pub panel: Rect,
+    pub title: Rect,
+    pub version: Option<Rect>,
+    pub check: Rect,
+    pub check_text: Rect,
+    pub reinstall: Option<Rect>,
+    pub reinstall_text: Option<Rect>,
+    pub repair: Option<Rect>,
+    pub repair_text: Option<Rect>,
+    pub start_repair: Option<Rect>,
+    pub cancel_repair: Option<Rect>,
+    pub close: Rect,
+}
+
+/// Where everything goes: the panel centered on `screen`, its rows from the
+/// top, "Cerrar" at the bottom right.
+pub fn panel_layout(screen: Rect, parts: &PanelParts) -> PanelLayout {
+    let inner = PANEL_WIDTH - 2.0 * PADDING;
+    // Positions relative to the panel's top-left corner.
+    let mut y = PADDING;
+    let rect = |x: f32, y: f32, width: f32, height: f32| {
+        Rect::from_min_size(pos2(x, y), vec2(width, height))
+    };
+    let title = rect(PADDING, y, inner, TITLE_HEIGHT);
+    y += TITLE_HEIGHT;
+    let version = parts.version.then(|| {
+        y += 4.0;
+        let version = rect(PADDING, y, inner, VERSION_HEIGHT);
+        y += VERSION_HEIGHT;
+        version
+    });
+    y += 24.0;
+    // A button with its text, both centered on the row.
+    let row = |text_height: f32, y: &mut f32| {
+        let height = text_height.max(BUTTON_HEIGHT);
+        let button = rect(
+            PADDING,
+            *y + (height - BUTTON_HEIGHT) / 2.0,
+            BUTTON_WIDTH,
+            BUTTON_HEIGHT,
+        );
+        let text = rect(
+            PADDING + BUTTON_WIDTH + TEXT_GAP,
+            *y + (height - text_height) / 2.0,
+            TEXT_WIDTH,
+            text_height,
+        );
+        *y += height + ROW_GAP;
+        (button, text)
+    };
+    let (check, check_text) = row(parts.check_text, &mut y);
+    let reinstall = parts.reinstall_text.map(|height| row(height, &mut y));
+    let repair = parts.repair_text.map(|height| row(height, &mut y));
+    let (start_repair, cancel_repair) = if parts.confirm {
+        let start = rect(PADDING, y, BUTTON_WIDTH, BUTTON_HEIGHT);
+        let cancel = rect(
+            PADDING + BUTTON_WIDTH + ROW_GAP,
+            y,
+            SHORT_BUTTON_WIDTH,
+            BUTTON_HEIGHT,
+        );
+        y += BUTTON_HEIGHT + ROW_GAP;
+        (Some(start), Some(cancel))
+    } else {
+        (None, None)
+    };
+    let close = rect(
+        PADDING + inner - SHORT_BUTTON_WIDTH,
+        y,
+        SHORT_BUTTON_WIDTH,
+        BUTTON_HEIGHT,
+    );
+    y += BUTTON_HEIGHT + PADDING;
+
+    let size = vec2(PANEL_WIDTH, y);
+    let origin = (screen.center() - size / 2.0).to_vec2();
+    let place = |r: Rect| r.translate(origin);
+    PanelLayout {
+        panel: Rect::from_min_size(origin.to_pos2(), size),
+        title: place(title),
+        version: version.map(place),
+        check: place(check),
+        check_text: place(check_text),
+        reinstall: reinstall.map(|(button, _)| place(button)),
+        reinstall_text: reinstall.map(|(_, text)| place(text)),
+        repair: repair.map(|(button, _)| place(button)),
+        repair_text: repair.map(|(_, text)| place(text)),
+        start_repair: start_repair.map(place),
+        cancel_repair: cancel_repair.map(place),
+        close: place(close),
+    }
+}
+
+/// What the operator did in the panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelAction {
+    Check,
+    Reinstall,
+    /// "Reparar Windows": ask first.
+    Repair,
+    /// "Empezar la reparación".
+    StartRepair,
+    /// "Cancelar" the repair's question.
+    CancelRepair,
+    Close,
+}
+
+/// Shows the panel over the dimmed screen: the operator's tap outside it or
+/// Esc closes it, as «Cerrar» does.
+pub(super) fn show_panel(
+    ctx: &egui::Context,
+    screen: Rect,
+    view: &PanelView,
+) -> Option<PanelAction> {
+    let measure = ctx.layer_painter(egui::LayerId::new(
+        Order::Foreground,
+        Id::unique("panel text"),
+    ));
+    let check_text = text_galley(&measure, &view.check.lines);
+    let reinstall_text = view
+        .reinstall
+        .as_ref()
+        .map(|button| text_galley(&measure, &button.lines));
+    let repair_text = view
+        .repair
+        .as_ref()
+        .map(|repair| text_galley(&measure, &repair.button.lines));
+    let parts = PanelParts {
+        version: view.version.is_some(),
+        check_text: check_text.size().y,
+        reinstall_text: reinstall_text.as_ref().map(|galley| galley.size().y),
+        repair_text: repair_text.as_ref().map(|galley| galley.size().y),
+        confirm: view.repair.as_ref().is_some_and(|repair| repair.confirm),
+    };
+    let layout = panel_layout(screen, &parts);
+    let id = Id::unique("maintenance panel");
+    let area = Modal::default_area(id).anchor(Align2::LEFT_TOP, layout.panel.min - screen.min);
+    let modal = Modal::new(id)
+        .backdrop_color(DIM)
+        .frame(Frame::NONE)
+        .area(area)
+        .show(ctx, |ui| {
+            // Takes the taps on the panel, so they are not taps on the backdrop.
+            let (panel, _) = ui.allocate_exact_size(layout.panel.size(), Sense::hover());
+            let shift = panel.min - layout.panel.min;
+            let at = |r: Rect| r.translate(shift);
+            let painter = ui.painter();
+            let corner = CornerRadius::from(14.0);
+            let shadow = Shadow {
+                offset: [0, 18],
+                blur: 50,
+                spread: 0,
+                color: Color32::from_black_alpha(166),
+            };
+            painter.add(shadow.as_shape(panel, corner));
+            painter.rect(
+                panel,
+                corner,
+                GROUND,
+                Stroke::new(2.0, GOLD),
+                StrokeKind::Inside,
+            );
+            painter.text(
+                at(layout.title).left_center(),
+                Align2::LEFT_CENTER,
+                "Mantenimiento",
+                font(40.0),
+                IVORY,
+            );
+            if let (Some(version), Some(rect)) = (&view.version, layout.version) {
+                painter.text(
+                    at(rect).left_center(),
+                    Align2::LEFT_CENTER,
+                    version,
+                    font(20.0),
+                    NOTE,
+                );
+            }
+            painter.galley(at(layout.check_text).min, check_text, NOTE);
+            let mut action = None;
+            let check = outline_button_enabled(
+                ui,
+                at(layout.check),
+                id.with("check"),
+                "Revisar el programa",
+                22.0,
+                10.0,
+                view.check.enabled,
+            );
+            if check.clicked() {
+                action = Some(PanelAction::Check);
+            }
+            if let (Some(button), Some(rect), Some(text)) =
+                (&view.reinstall, layout.reinstall, layout.reinstall_text)
+            {
+                if let Some(galley) = reinstall_text {
+                    painter.galley(at(text).min, galley, NOTE);
+                }
+                let reinstall = gold_button(
+                    ui,
+                    at(rect),
+                    id.with("reinstall"),
+                    "Reinstalar el programa",
+                    22.0,
+                    button.enabled,
+                );
+                if reinstall.clicked() {
+                    action = Some(PanelAction::Reinstall);
+                }
+            }
+            if let (Some(repair), Some(rect), Some(text)) =
+                (&view.repair, layout.repair, layout.repair_text)
+            {
+                if let Some(galley) = repair_text {
+                    painter.galley(at(text).min, galley, NOTE);
+                }
+                let button = outline_button_enabled(
+                    ui,
+                    at(rect),
+                    id.with("repair"),
+                    "Reparar Windows",
+                    22.0,
+                    10.0,
+                    repair.button.enabled,
+                );
+                if button.clicked() {
+                    action = Some(PanelAction::Repair);
+                }
+                if let (Some(start), Some(cancel)) = (layout.start_repair, layout.cancel_repair) {
+                    let start = gold_button(
+                        ui,
+                        at(start),
+                        id.with("start repair"),
+                        "Empezar la reparación",
+                        22.0,
+                        true,
+                    );
+                    if start.clicked() {
+                        action = Some(PanelAction::StartRepair);
+                    }
+                    let cancel = outline_button_enabled(
+                        ui,
+                        at(cancel),
+                        id.with("cancel repair"),
+                        "Cancelar",
+                        22.0,
+                        10.0,
+                        true,
+                    );
+                    if cancel.clicked() {
+                        action = Some(PanelAction::CancelRepair);
+                    }
+                }
+            }
+            let close = outline_button_enabled(
+                ui,
+                at(layout.close),
+                id.with("close"),
+                "Cerrar",
+                22.0,
+                10.0,
+                view.can_close,
+            );
+            if close.clicked() {
+                action = Some(PanelAction::Close);
+            }
+            action
+        });
+    let closing = modal.should_close();
+    modal.inner.or(closing.then_some(PanelAction::Close))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::{LayerId, Painter, Pos2};
+
+    fn text(text: &str, tone: Tone) -> Vec<(String, Tone)> {
+        vec![(text.to_string(), tone)]
+    }
+
+    fn offer() -> CheckMessage {
+        CheckMessage {
+            lines: text("El programa está dañado.", Tone::Problem),
+            offer_reinstall: true,
+        }
+    }
+
+    #[test]
+    fn only_one_program_job_runs_at_a_time() {
+        let mut panel = MaintenancePanel::new(None);
+        assert!(panel.start(ProgramJob::Startup));
+        assert!(!panel.start(ProgramJob::Check));
+        assert_eq!(
+            panel.view(false).check,
+            Button {
+                enabled: false,
+                lines: text(CHECK_PROMPT, Tone::Note)
+            }
+        );
+        panel.finished(ProgramJob::Startup);
+        assert!(panel.view(false).check.enabled);
+        assert!(panel.start(ProgramJob::Check));
+        assert!(!panel.start(ProgramJob::Check));
+        assert_eq!(
+            panel.view(false).check,
+            Button {
+                enabled: false,
+                lines: text(CHECKING, Tone::Note)
+            }
+        );
+    }
+
+    #[test]
+    fn a_check_shows_its_result_and_may_offer_the_reinstall() {
+        let mut panel =
+            MaintenancePanel::new(Some("Versión del 5 de diciembre de 2026 (5ad7492)".into()));
+        panel.start(ProgramJob::Check);
+        panel.checked(offer());
+        panel.finished(ProgramJob::Check);
+        let view = panel.view(false);
+        assert_eq!(
+            view.version.as_deref(),
+            Some("Versión del 5 de diciembre de 2026 (5ad7492)")
+        );
+        assert_eq!(
+            view.check,
+            Button {
+                enabled: true,
+                lines: text("El programa está dañado.", Tone::Problem)
+            }
+        );
+        assert_eq!(
+            view.reinstall,
+            Some(Button {
+                enabled: true,
+                lines: text(REINSTALL_TEXT, Tone::Note)
+            })
+        );
+        panel.start(ProgramJob::Check);
+        assert_eq!(panel.view(false).reinstall, None);
+    }
+
+    #[test]
+    fn close_is_refused_while_reinstalling() {
+        let mut panel = MaintenancePanel::new(None);
+        panel.open();
+        panel.start(ProgramJob::Check);
+        panel.checked(offer());
+        panel.finished(ProgramJob::Check);
+        assert!(panel.start(ProgramJob::Reinstall));
+        let view = panel.view(false);
+        assert!(!view.can_close && !view.check.enabled);
+        assert_eq!(
+            view.reinstall,
+            Some(Button {
+                enabled: false,
+                lines: text(REINSTALLING, Tone::Note)
+            })
+        );
+        assert!(!panel.close() && panel.is_open());
+        let failed = "No se pudo reinstalar el programa: x. Todo quedó como estaba.";
+        panel.reinstall_failed(failed.into());
+        panel.finished(ProgramJob::Reinstall);
+        let view = panel.view(false);
+        assert!(view.can_close);
+        assert_eq!(
+            view.reinstall,
+            Some(Button {
+                enabled: true,
+                lines: text(failed, Tone::Problem)
+            })
+        );
+        assert!(panel.close() && !panel.is_open());
+    }
+
+    #[test]
+    fn a_reinstalled_program_that_did_not_open_says_so() {
+        let mut panel = MaintenancePanel::new(None);
+        panel.start(ProgramJob::Check);
+        panel.checked(offer());
+        panel.finished(ProgramJob::Check);
+        panel.start(ProgramJob::Reinstall);
+        panel.not_reopened();
+        panel.finished(ProgramJob::Reinstall);
+        let view = panel.view(false);
+        assert_eq!(
+            (view.check.lines, view.reinstall, view.can_close),
+            (text(NOT_REOPENED, Tone::Problem), None, true)
+        );
+    }
+
+    #[test]
+    fn a_repair_result_becomes_an_event() {
+        assert_eq!(RepairEvent::ended(Ok(())), RepairEvent::Ended);
+        assert_eq!(
+            RepairEvent::ended(Err(RepairError::Refused)),
+            RepairEvent::Refused
+        );
+        assert_eq!(
+            RepairEvent::ended(Err(RepairError::Failed("x".into()))),
+            RepairEvent::Failed("x".into())
+        );
+    }
+
+    #[test]
+    fn the_repair_asks_first_and_reports_how_it_went() {
+        let mut panel = MaintenancePanel::new(None);
+        assert_eq!(panel.view(false).repair, None);
+        let repair = |panel: &MaintenancePanel| panel.view(true).repair.unwrap();
+        assert_eq!(
+            repair(&panel),
+            RepairView {
+                button: Button {
+                    enabled: true,
+                    lines: text(REPAIR_TEXT, Tone::Note)
+                },
+                confirm: false
+            }
+        );
+        assert!(!panel.repair_confirmed());
+        panel.repair_pressed();
+        assert_eq!(
+            repair(&panel),
+            RepairView {
+                button: Button {
+                    enabled: false,
+                    lines: text(REPAIR_CONFIRM, Tone::Note)
+                },
+                confirm: true
+            }
+        );
+        panel.repair_cancelled();
+        assert!(!repair(&panel).confirm && !panel.repair_confirmed());
+        panel.repair_pressed();
+        assert!(panel.repair_confirmed());
+        assert!(!panel.repair_confirmed());
+        assert!(!repair(&panel).button.enabled);
+        panel.repair_event(RepairEvent::Started);
+        assert_eq!(
+            repair(&panel).button,
+            Button {
+                enabled: false,
+                lines: text(REPAIR_RUNNING, Tone::Note)
+            }
+        );
+        panel.repair_event(RepairEvent::Ended);
+        assert_eq!(
+            repair(&panel).button,
+            Button {
+                enabled: true,
+                lines: text(REPAIR_ENDED, Tone::Note)
+            }
+        );
+        assert!(panel.is_open());
+        panel.repair_pressed();
+        panel.repair_confirmed();
+        panel.repair_event(RepairEvent::Refused);
+        assert_eq!(
+            repair(&panel).button.lines,
+            text(REPAIR_REFUSED, Tone::Problem)
+        );
+        panel.repair_pressed();
+        panel.repair_confirmed();
+        panel.repair_event(RepairEvent::Failed("Acceso denegado. (os error 5)".into()));
+        let failed = "No se pudo empezar la reparación: Acceso denegado. (os error 5).";
+        assert_eq!(repair(&panel).button.lines, text(failed, Tone::Problem));
+    }
+
+    #[test]
+    fn leftovers_are_tried_for_about_a_minute() {
+        let mut panel = MaintenancePanel::new(None);
+        let start = Instant::now();
+        panel.leftovers_tried(true, start);
+        assert!(!panel.leftover_try_due(start + Duration::from_millis(4900)));
+        assert!(panel.start(ProgramJob::Check));
+        assert!(!panel.leftover_try_due(start + Duration::from_secs(5)));
+        panel.finished(ProgramJob::Check);
+        let mut now = start;
+        for _ in 2..=12 {
+            now += Duration::from_secs(5);
+            assert!(panel.leftover_try_due(now));
+            assert!(panel.start(ProgramJob::Leftovers));
+            panel.leftovers_tried(true, now);
+            panel.finished(ProgramJob::Leftovers);
+        }
+        assert!(!panel.leftover_try_due(now + Duration::from_secs(60)));
+        let mut done = MaintenancePanel::new(None);
+        done.leftovers_tried(false, start);
+        assert!(!done.leftover_try_due(start + Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn a_check_that_cannot_run_says_why() {
+        assert_eq!(
+            check_failure("sin permiso"),
+            CheckMessage {
+                lines: text(
+                    "No se pudo revisar el programa: sin permiso.",
+                    Tone::Problem
+                ),
+                offer_reinstall: false,
+            }
+        );
+    }
+
+    fn painter(screen: Rect) -> Painter {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(super::super::fonts());
+        Painter::new(ctx, LayerId::background(), screen)
+    }
+
+    fn longest(screen: Rect) -> Arc<Galley> {
+        text_galley(&painter(screen), &[("palabra ".repeat(200), Tone::Note)])
+    }
+
+    #[test]
+    fn a_long_text_stops_at_four_rows() {
+        let galley = longest(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0)));
+        assert!(galley.elided && galley.rows.len() == 4 && galley.size().x <= TEXT_WIDTH);
+    }
+
+    #[test]
+    fn the_fullest_panel_fits_and_nothing_overlaps() {
+        for size in [vec2(1280.0, 720.0), vec2(1280.0, 960.0)] {
+            let screen = Rect::from_min_size(Pos2::ZERO, size);
+            let tallest = longest(screen).size().y;
+            let parts = PanelParts {
+                version: true,
+                check_text: tallest,
+                reinstall_text: Some(tallest),
+                repair_text: Some(tallest),
+                confirm: true,
+            };
+            let l = panel_layout(screen, &parts);
+            assert!(
+                screen.contains_rect(l.panel) && l.panel.width() == PANEL_WIDTH,
+                "{size:?}: {:?}",
+                l.panel
+            );
+            assert!((l.panel.center() - screen.center()).length() < 1.0);
+            let buttons = [
+                Some(l.check),
+                l.reinstall,
+                l.repair,
+                l.start_repair,
+                l.cancel_repair,
+                Some(l.close),
+            ]
+            .map(Option::unwrap);
+            assert!(buttons.iter().all(|button| button.height() >= 64.0));
+            let texts = [
+                l.title,
+                l.version.unwrap(),
+                l.check_text,
+                l.reinstall_text.unwrap(),
+                l.repair_text.unwrap(),
+            ];
+            let all: Vec<Rect> = buttons.into_iter().chain(texts).collect();
+            for (i, a) in all.iter().enumerate() {
+                assert!(l.panel.contains_rect(*a), "{a:?}");
+                for b in &all[i + 1..] {
+                    assert!(!a.intersects(*b), "{a:?} and {b:?}");
+                }
+            }
+        }
+    }
+}

@@ -119,6 +119,15 @@ pub fn long_date_es(day: NaiveDate) -> String {
         "sábado",
         "domingo",
     ];
+    format!(
+        "{} {}",
+        WEEKDAYS[day.weekday().num_days_from_monday() as usize],
+        date_es(day)
+    )
+}
+
+/// A date like "4 de diciembre de 2026", without the weekday.
+pub fn date_es(day: NaiveDate) -> String {
     const MONTHS: [&str; 12] = [
         "enero",
         "febrero",
@@ -134,8 +143,7 @@ pub fn long_date_es(day: NaiveDate) -> String {
         "diciembre",
     ];
     format!(
-        "{} {} de {} de {}",
-        WEEKDAYS[day.weekday().num_days_from_monday() as usize],
+        "{} de {} de {}",
         day.day(),
         MONTHS[day.month0() as usize],
         day.year()
@@ -281,6 +289,15 @@ mod tests {
         assert_eq!(suggest_color([59, 59, 119]), Some(TextColor::GrisOscuro)); // exactly 60 away
         assert_eq!(suggest_color([59, 59, 120]), None); // 61 away
         assert_eq!(suggest_color([30, 90, 200]), None);
+    }
+
+    #[test]
+    fn date_es_leaves_out_the_weekday() {
+        assert_eq!(date_es(day(2026, 12, 5)), "5 de diciembre de 2026");
+        assert_eq!(
+            long_date_es(day(2026, 12, 5)),
+            "sábado 5 de diciembre de 2026"
+        );
     }
 
     #[test]

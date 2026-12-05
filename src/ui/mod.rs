@@ -23,6 +23,11 @@ use crate::print::compose::{EventText, compose_print, cover_crop};
 use crate::print::layout::Layout;
 use crate::print::printer::{PrintTarget, print_error_message, print_target, send_print};
 use crate::print::text::FONT;
+use crate::program::{
+    self, CheckMessage, ProgramFiles, Startup, check_message, check_program, seal_of_file,
+    version_text,
+};
+use crate::repair::run_repair;
 use crate::session::{Action, Booth, Phase};
 use crate::sound;
 use crate::storage::{self, CleanupReport, PHOTO_QUALITY};
@@ -31,12 +36,16 @@ mod backdrop;
 mod booth_screen;
 mod event_screen;
 mod keyboard;
+mod maintenance;
 mod widgets;
 use booth_screen::{
     Answer, CornerHold, Hold, Scenery, answer_question, booth_accepts_press, corner_spot,
     question_layout, sound_for, trigger_allowed,
 };
 use event_screen::EventScreen;
+use maintenance::{
+    LEFTOVER_GAP, MaintenancePanel, PanelAction, ProgramJob, RepairEvent, check_failure, show_panel,
+};
 
 /// Keys that work like the big button. USB arcade buttons usually send Space
 /// or Enter; presentation clickers send PageDown, PageUp or the arrows.
@@ -250,6 +259,17 @@ enum Report {
     /// The printer's maintenance could not be opened; the whole message to
     /// show.
     MaintenanceFailed(String),
+    /// What "Revisar el programa" found.
+    ProgramChecked(CheckMessage),
+    /// What the startup job found and did.
+    ProgramStartup(Startup),
+    /// The reinstall ended: the program's new file, or the whole message to
+    /// show.
+    Reinstalled(Result<PathBuf, String>),
+    /// A try at the leftover files ended; whether one is still there.
+    LeftoversTried(bool),
+    /// The Windows repair started, ended or could not start.
+    Repair(RepairEvent),
     /// The cleanup of old photo folders ended.
     CleanedUp(CleanupReport),
     /// The curtain's fabric, closed and open, drawn for a screen of `size`
@@ -450,6 +470,10 @@ pub struct PhotoboothApp {
     /// The booth screen's background: the curtain's textures, the confetti
     /// and the fireworks.
     scenery: Scenery,
+    /// The "Mantenimiento" panel on the event screen.
+    panel: MaintenancePanel,
+    /// Where the program and its backup are, or why that is not known.
+    program: Result<ProgramFiles, String>,
 }
 
 impl PhotoboothApp {
@@ -468,6 +492,20 @@ impl PhotoboothApp {
         let event = EventScreen::new(templates_dir, setup.layout.clone());
         let (reports_tx, reports) = mpsc::channel();
         let now = Instant::now();
+        let program = ProgramFiles::current();
+        let version = match &program {
+            Ok(files) => match seal_of_file(&files.running) {
+                Ok(seal) => seal.map(|seal| version_text(&seal.version)),
+                Err(e) => {
+                    log::warn!("Could not read the program's version: {e}");
+                    None
+                }
+            },
+            Err(e) => {
+                log::warn!("Could not find the program's own file: {e}");
+                None
+            }
+        };
         let mut app = PhotoboothApp {
             booth: Booth::new(
                 setup.layout.shots(),
@@ -507,11 +545,14 @@ impl PhotoboothApp {
             save_problem: None,
             toast: None,
             scenery: Scenery::new(),
+            panel: MaintenancePanel::new(version),
+            program,
         };
         cc.egui_ctx.set_fonts(fonts());
         cc.egui_ctx.all_styles_mut(widgets::style);
         app.start_camera(&cc.egui_ctx);
         app.restore_last_event(&cc.egui_ctx);
+        app.start_program_startup(&cc.egui_ctx);
         app
     }
 
@@ -684,6 +725,209 @@ impl PhotoboothApp {
         }
     }
 
+    /// Like [`Self::spawn_job`], but the thread is not kept in `jobs`, so
+    /// quitting does not wait for it (the repair can take hours).
+    fn spawn_detached(
+        &self,
+        ctx: &egui::Context,
+        name: &str,
+        job: impl FnOnce(&dyn Fn(Report)) + Send + 'static,
+    ) -> Result<(), String> {
+        let (sender, repaint) = (self.reports_tx.clone(), ctx.clone());
+        let report = move |report: Report| {
+            let _ = sender.send(report);
+            repaint.request_repaint();
+        };
+        thread::Builder::new()
+            .name(name.into())
+            .spawn(move || job(&report))
+            .map(drop)
+            .map_err(|e| {
+                log::error!("Could not start the {name} thread: {e}");
+                e.to_string()
+            })
+    }
+
+    /// Opens the "Mantenimiento" panel. The form lets go of the keyboard
+    /// first, so Tab reaches the panel's first button.
+    fn open_maintenance(&mut self, ctx: &egui::Context) {
+        self.event.close_keyboard();
+        ctx.memory_mut(|memory| memory.stop_text_input());
+        self.panel.open();
+    }
+
+    /// Shows the panel while it is open and does what the operator asked.
+    fn show_maintenance(&mut self, ctx: &egui::Context, screen: Rect) {
+        if !self.panel.is_open() {
+            return;
+        }
+        let view = self.panel.view(cfg!(windows));
+        match show_panel(ctx, screen, &view) {
+            Some(PanelAction::Check) => self.check_program(ctx),
+            Some(PanelAction::Reinstall) => self.reinstall_program(ctx),
+            Some(PanelAction::Repair) => self.panel.repair_pressed(),
+            Some(PanelAction::CancelRepair) => self.panel.repair_cancelled(),
+            Some(PanelAction::StartRepair) => self.start_repair(ctx),
+            Some(PanelAction::Close) if self.panel.close() => {
+                ctx.memory_mut(|memory| memory.stop_text_input());
+            }
+            Some(PanelAction::Close) | None => {}
+        }
+    }
+
+    /// "Revisar el programa": the check runs in the background, once at a time.
+    fn check_program(&mut self, ctx: &egui::Context) {
+        let files = match &self.program {
+            Ok(files) => files.clone(),
+            Err(e) => {
+                self.panel.checked(check_failure(e));
+                return;
+            }
+        };
+        if !self.panel.start(ProgramJob::Check) {
+            return;
+        }
+        log::info!("Checking the program");
+        let spawned = self.spawn_job(ctx, "program check", move |report| {
+            let checked = check_program(&files);
+            report(Report::ProgramChecked(check_message(
+                &checked,
+                files.as_backup,
+                cfg!(windows),
+            )));
+        });
+        if let Err(e) = spawned {
+            self.panel.checked(check_failure(&e));
+            self.panel.finished(ProgramJob::Check);
+        }
+    }
+
+    /// "Empezar la reparación": the repair runs in its own window; this
+    /// thread only waits for it.
+    fn start_repair(&mut self, ctx: &egui::Context) {
+        if !self.panel.repair_confirmed() {
+            return;
+        }
+        log::info!("Starting the Windows repair");
+        let spawned = self.spawn_detached(ctx, "windows repair", move |report| {
+            let result = run_repair(|| report(Report::Repair(RepairEvent::Started)));
+            report(Report::Repair(RepairEvent::ended(result)));
+        });
+        if let Err(e) = spawned {
+            self.panel.repair_event(RepairEvent::Failed(e));
+        }
+    }
+
+    /// The repair's thread reported: the booth steps aside while the repair's
+    /// window is open and comes back when it ends.
+    fn repair_reported(&mut self, ctx: &egui::Context, event: RepairEvent) {
+        log::info!("Windows repair: {event:?}");
+        if event == RepairEvent::Started {
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+        } else {
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+        }
+        self.panel.repair_event(event);
+    }
+
+    /// The startup job: the leftovers, then the backup.
+    fn start_program_startup(&mut self, ctx: &egui::Context) {
+        let Ok(files) = &self.program else {
+            return;
+        };
+        let files = files.clone();
+        if !self.panel.start(ProgramJob::Startup) {
+            return;
+        }
+        let spawned = self.spawn_job(ctx, "program startup", move |report| {
+            report(Report::ProgramStartup(program::startup(&files)));
+        });
+        if let Err(e) = spawned {
+            log::warn!("The program's startup job did not start: {e}");
+            self.panel.finished(ProgramJob::Startup);
+        }
+    }
+
+    /// Tries the leftover files again when one is still there and it is time.
+    fn try_leftovers(&mut self, ctx: &egui::Context, now: Instant) {
+        if !self.panel.leftover_try_due(now) {
+            return;
+        }
+        let Ok(files) = &self.program else {
+            return;
+        };
+        let files = files.clone();
+        if !self.panel.start(ProgramJob::Leftovers) {
+            return;
+        }
+        let spawned = self.spawn_job(ctx, "program leftovers", move |report| {
+            report(Report::LeftoversTried(program::delete_leftovers(&files)));
+        });
+        if let Err(e) = spawned {
+            log::warn!("The leftovers job did not start: {e}");
+            self.panel.finished(ProgramJob::Leftovers);
+            self.leftovers_recorded(ctx, true, now);
+        }
+    }
+
+    /// Records a try at the leftovers; the next one is due in a few seconds.
+    fn leftovers_recorded(&mut self, ctx: &egui::Context, left: bool, now: Instant) {
+        self.panel.leftovers_tried(left, now);
+        if left {
+            ctx.request_repaint_after(LEFTOVER_GAP);
+        }
+    }
+
+    /// "Reinstalar el programa": the reinstall runs in the background.
+    fn reinstall_program(&mut self, ctx: &egui::Context) {
+        let Ok(files) = &self.program else {
+            return;
+        };
+        let files = files.clone();
+        if !self.panel.start(ProgramJob::Reinstall) {
+            return;
+        }
+        log::info!("Reinstalling the program");
+        let spawned = self.spawn_job(ctx, "program reinstall", move |report| {
+            report(Report::Reinstalled(program::reinstall(&files)));
+        });
+        if let Err(e) = spawned {
+            self.panel
+                .reinstall_failed(program::reinstall_failed(&e, true));
+            self.panel.finished(ProgramJob::Reinstall);
+        }
+    }
+
+    /// The reinstall ended: close this program and open the new one, or say
+    /// why not.
+    fn reinstalled(&mut self, ctx: &egui::Context, result: Result<PathBuf, String>) {
+        let target = match result {
+            Ok(target) => target,
+            Err(message) => {
+                log::warn!("The reinstall failed: {message}");
+                self.panel.reinstall_failed(message);
+                self.panel.finished(ProgramJob::Reinstall);
+                return;
+            }
+        };
+        log::info!("Reinstalled the program as {}", target.display());
+        // The new program needs the camera.
+        self.stop_camera();
+        match program::start_program(&target) {
+            Ok(()) => {
+                log::info!("Started the reinstalled program; closing this one");
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+            Err(e) => {
+                log::warn!("Could not start the reinstalled program: {e}");
+                self.panel.not_reopened();
+                self.panel.finished(ProgramJob::Reinstall);
+                self.start_camera(ctx);
+            }
+        }
+    }
+
     /// Back to the event screen: the booth stops and the session in progress
     /// is dropped; its photos and print keep saving. The question closes and
     /// a hold on the corner is dropped.
@@ -820,6 +1064,31 @@ impl PhotoboothApp {
                 }
                 Report::FolderFailed(message) => self.folder_failed(message),
                 Report::MaintenanceFailed(message) => self.maintenance_failed(message),
+                Report::ProgramChecked(message) => {
+                    for (line, _) in &message.lines {
+                        log::info!("Program check: {line}");
+                    }
+                    self.panel.checked(message);
+                    self.panel.finished(ProgramJob::Check);
+                }
+                Report::ProgramStartup(startup) => {
+                    self.panel.finished(ProgramJob::Startup);
+                    if let Some(note) = startup.note {
+                        self.event.add_note(note);
+                    }
+                    match &startup.backup {
+                        Some(Ok(())) => log::info!("The program's backup is up to date"),
+                        Some(Err(e)) => log::warn!("The program's backup was not made: {e}"),
+                        None => {}
+                    }
+                    self.leftovers_recorded(ctx, startup.leftovers, now);
+                }
+                Report::Reinstalled(result) => self.reinstalled(ctx, result),
+                Report::LeftoversTried(left) => {
+                    self.panel.finished(ProgramJob::Leftovers);
+                    self.leftovers_recorded(ctx, left, now);
+                }
+                Report::Repair(event) => self.repair_reported(ctx, event),
                 Report::CleanedUp(report) => self.cleanup_finished(report),
                 Report::CurtainDrawn { size, fabric } => self.curtain_drawn(ctx, size, fabric),
             }
@@ -883,6 +1152,15 @@ impl PhotoboothApp {
 }
 
 impl eframe::App for PhotoboothApp {
+    /// Background results are handled here, not in `ui`: eframe runs `logic`
+    /// on every pass, also while the window is minimized (the repair's
+    /// restore command must reach it), and runs `ui` only when it is shown.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let now = Instant::now();
+        self.handle_reports(ctx, now);
+        self.try_leftovers(ctx, now);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         fit_zoom(&ctx);
@@ -900,9 +1178,12 @@ impl eframe::App for PhotoboothApp {
         let input = read_input(&ctx);
         let failed = matches!(status, CameraStatus::Failed { .. });
         let retry = input.retry && !matches!(status, CameraStatus::Starting);
+        // The panel's Esc closes the panel (see `show_panel`), and while it is
+        // open the form's keys are not the operator's.
+        let panel_open = self.panel.is_open();
         let hold = match self.screen {
             Screen::Event => {
-                if input.quit && !popup_open {
+                if input.quit && !popup_open && !panel_open {
                     if self.quit_guard.press(now) {
                         log::info!("Esc was pressed twice; closing");
                         ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -910,7 +1191,7 @@ impl eframe::App for PhotoboothApp {
                         self.show_toast("Presiona Esc otra vez para salir", false, INFO_TOAST, now);
                     }
                 }
-                if keyboard_free {
+                if keyboard_free && !panel_open {
                     if input.toggle_fullscreen {
                         ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!fullscreen));
                     }
@@ -957,10 +1238,7 @@ impl eframe::App for PhotoboothApp {
         }
         let (status, _) = self.observe_camera(&ctx, now);
 
-        // 3. Background results.
-        self.handle_reports(&ctx, now);
-
-        // 4. The session.
+        // 3. The session.
         if let Some(action) = self.booth.tick(now) {
             if self.config.sound {
                 sound::play(sound_for(action));

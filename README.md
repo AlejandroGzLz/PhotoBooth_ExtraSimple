@@ -60,7 +60,9 @@ down the middle and two guests each take home a strip.
 ## Getting the program
 
 Windows needs nothing installed: every successful run of the CI on `main`
-builds `photobooth.exe`.
+builds `photobooth.exe`, a single file with everything the booth needs. Only
+the "N" editions of Windows, sold without media apps, first need Microsoft's
+Media Feature Pack for the camera.
 
 1. Open the
    [successful CI runs on `main`](https://github.com/AlejandroGzLz/PhotoBooth_ExtraSimple/actions/workflows/ci.yml?query=branch%3Amain+is%3Asuccess)
@@ -84,9 +86,20 @@ folder when you double-click it:
   evento".
 - `photobooth.toml`: optional settings (see [Settings](#settings)).
 
+- `photobooth-respaldo.exe`: a backup copy of the program. The first start
+  makes it next to `photobooth.exe`. A later start makes it again only when
+  the downloaded program is intact and the backup is missing or another
+  version; "Revisar el programa" also repairs a damaged backup (see
+  [Maintenance](#maintenance)).
+
+The downloaded `photobooth.exe` is sealed by the CI, so the program can tell
+whether it is intact. A copy you build yourself is not sealed and cannot be
+checked.
+
 A black console window opens with the program and shows its log. Leave it
-open: closing it closes the booth. To update, replace `photobooth.exe` with
-the newest one; photos, templates and settings stay.
+open: closing it closes the booth. To update, replace only `photobooth.exe`
+with the newest one; the program updates its backup by itself, and photos,
+templates and settings stay.
 
 On macOS or Linux, build it from source (see [Development](#development)).
 
@@ -133,7 +146,9 @@ From top to bottom:
 - At the bottom, the date ("Hoy es viernes 4 de diciembre de 2026") and where
   the photos go ("Las fotos se guardan en: C:\PhotoBooth\fotos\2026-12-04").
   Check the date: the photo folders and the yearly cleanup depend on it.
-- **Comenzar evento** starts the event. **Salir** closes the program.
+- **Comenzar evento** starts the event. **Mantenimiento** opens the
+  program's check, backup and repair (see [Maintenance](#maintenance)).
+  **Salir** closes the program.
 
 **The on-screen keyboard** has the letters with ñ, "Mayús" (one tap: the
 next letter in uppercase; two quick taps: uppercase until it is tapped
@@ -241,6 +256,49 @@ computer: "Limpieza rápida sin computadora: mantén presionado el botón
 REANUDAR/CANCELAR de la impresora y suéltalo cuando la luz de alarma
 parpadee 1 vez."
 
+## Maintenance
+
+**Mantenimiento**, on the event screen next to "Comenzar evento", opens a
+panel over it. It shows the program's version ("Versión del 5 de diciembre de
+2026 (5ad7492)": the date the program was built, which is the date of the
+GitHub run you downloaded it from) and these actions. "Cerrar", a tap
+outside the panel or Esc closes it. It works by touch, by mouse and with Tab,
+Enter and Esc.
+
+- **Revisar el programa** ("Revisa que el programa y su respaldo no estén
+  dañados."): checks that `photobooth.exe` and its backup are intact and says
+  so in plain words, for example "El programa está bien. El respaldo
+  también." If the backup is missing, old or damaged, it makes a new one and
+  says so. A program you built yourself says "Este programa no se puede
+  revisar porque no es una copia descargada de GitHub."
+- **Reinstalar el programa** appears only after a check, and only when the
+  backup is good and the program is damaged ("El programa está dañado. El
+  respaldo está bien: toca «Reinstalar el programa».") or a copy you built
+  yourself. When you are running
+  the backup, it appears if the main program is missing, damaged, cannot be
+  checked or is another version; if the main program is fine and the same
+  version ("Estás usando el respaldo. El programa principal está bien.") there
+  is no button. The program closes and opens again with the good copy
+  in place; the damaged one is moved to `photobooth-viejo.exe` and the program
+  deletes it by itself shortly after. Photos, templates and settings are never touched. If it
+  fails, the message says what went wrong and where the files are.
+- **Reparar Windows** (Windows only) repairs Windows' own damaged files with
+  DISM and then SFC. It takes 30 to 90 minutes or more, needs internet, and
+  the booth cannot be used meanwhile. Tap it, read the question, and tap
+  "Empezar la reparación" ("Cancelar" backs out). Windows asks for
+  permission: answer yes. A window called "Reparar Windows" shows the
+  progress and ends with "Listo. Reinicia la computadora." Close that window
+  when it is done, and restart the computer. If you answer no, the panel
+  says "Windows no dio permiso, así que la reparación no empezó."
+
+**The program does not open.** Double-click `photobooth-respaldo.exe` in the
+same folder: it is the same program, with the same photos, templates and
+settings. Windows' SmartScreen may ask once: click "Más información", then
+"Ejecutar de todas formas". Once it is open, tap "Mantenimiento", "Revisar el
+programa" and, if it offers it, "Reinstalar el programa": `photobooth.exe`
+comes back and opens. If both files are damaged, download the program again
+(see [Getting the program](#getting-the-program)).
+
 ## Controls
 
 | Who | Input | What happens |
@@ -306,6 +364,20 @@ Command-line flags (`photobooth --help`):
 | `--windowed` | Run in a window instead of fullscreen |
 
 ## Troubleshooting
+
+**The program does not open.** Double-click `photobooth-respaldo.exe` in the
+same folder and follow [Maintenance](#maintenance). If that does not open
+either, download the program again.
+
+**"El programa está dañado."** The note on the event screen says the file
+changed since it was downloaded (a disk problem, an antivirus, a bad copy).
+Tap "Mantenimiento", "Revisar el programa", and if it offers it, "Reinstalar
+el programa". If it says the backup is damaged too, download the program
+again.
+
+**"Windows no dio permiso, así que la reparación no empezó."** You answered no
+to Windows' permission question, or the account cannot give it. Tap "Reparar
+Windows" again and answer yes, or sign in as an administrator.
 
 **"No hay impresoras instaladas: las impresiones solo se guardarán."**
 Windows has no printer apart from virtual ones such as "Microsoft Print to
@@ -388,6 +460,49 @@ These depend on the booth's hardware and can only be checked there:
    tapped quickly with a finger each reach the field.
 9. On a touchscreen, holding the top-right corner with a finger for 5
    seconds shows the question, and quick taps there still start photos.
+10. **"Reparar Windows":**
+    - Windows' permission prompt appears in front of the program;
+    - after "Sí", the "Reparar Windows" window shows in front, runs DISM and
+      then SFC with their progress, and ends with "Listo";
+    - when that window is closed, the program comes back to the front;
+    - after "No", the program comes back with its message.
+11. Minimizing and restoring work while the program is fullscreen.
+12. **The backup:**
+    - `photobooth-respaldo.exe` appears next to `photobooth.exe` after the
+      first start;
+    - Windows Defender does not block the backup or the reinstall.
+13. **Opening the backup:** a double click on `photobooth-respaldo.exe` opens
+    the booth with the same photos and templates. SmartScreen may ask once:
+    "Más información", then "Ejecutar de todas formas".
+14. **Reinstalling:**
+    - rename `photobooth.exe` (to simulate a missing program);
+    - open `photobooth-respaldo.exe`, then "Mantenimiento", "Revisar el
+      programa" and "Reinstalar el programa";
+    - `photobooth.exe` comes back and opens.
+15. **Reinstalling a damaged program:**
+    - copy `photobooth.exe` into a new empty folder, open it once and close
+      it (it makes `photobooth-respaldo.exe`);
+    - in PowerShell, in that folder, damage one byte of the seal's version
+      (the program still runs, but counts as damaged):
+
+      ```powershell
+      $f = (Resolve-Path 'photobooth.exe').Path; $b = [IO.File]::ReadAllBytes($f); $b[$b.Length - 80] = $b[$b.Length - 80] -bxor 1; [IO.File]::WriteAllBytes($f, $b)
+      ```
+
+      (`Resolve-Path` matters: `[IO.File]` reads a relative path from the
+      process's folder, not from PowerShell's current location);
+    - open `photobooth.exe`: the note "El programa está dañado. Toca
+      «Mantenimiento» para revisarlo." shows on the event screen;
+      "Mantenimiento", "Revisar el programa" shows "El programa está dañado.
+      El respaldo está bien: toca «Reinstalar el programa»." with the gold
+      "Reinstalar el programa" (the version line shows a wrong year: the
+      damaged byte is the first digit of the date); tapping it closes the
+      program and opens the good copy;
+    - `photobooth.exe` is then the same as the backup (`fc /b photobooth.exe
+      photobooth-respaldo.exe` says no differences), and
+      `photobooth-viejo.exe` is gone within a minute.
+16. The version in the panel matches the date the program was built (the date
+    of the GitHub run the download comes from).
 
 ## Development
 
@@ -417,8 +532,10 @@ slower.
 Continuous integration (`.github/workflows/ci.yml`) checks the formatting
 and runs clippy with `-D warnings` and the tests with `--locked` on Ubuntu,
 Windows and macOS, for every pull request and every push to `main`. The
-Windows job also builds the release program and uploads it as
-`photobooth-windows`. The Windows-only code (printing, sounds, opening the
+Windows job also builds the release program, checks that it needs no Visual
+C++ runtime (`.cargo/config.toml` links the C runtime into it), seals a copy
+in `dist\`, checks the seal with the program's own check and uploads that
+copy as `photobooth-windows`. The Windows-only code (printing, sounds, opening the
 maintenance tool) is built only on Windows, so that job is what checks it.
 `CLAUDE.md` has notes for AI-assisted sessions, including how to check the
 screens without a display.
@@ -443,10 +560,13 @@ src/
   print/compose.rs        filling the photo spots and drawing the text
   print/printer.rs        where a print goes, page placement, maintenance
   print/windows.rs        Windows printing (GDI), the printer list, the shell
+  program.rs              the program's seal, check, backup and reinstall
+  repair.rs               "Reparar Windows" (DISM, then SFC; Windows only)
   ui/mod.rs               the app: the two screens, the camera, background jobs, input
   ui/event_screen.rs      the event screen
   ui/widgets.rs           the event screen's lists and buttons
   ui/keyboard.rs          the on-screen keyboard
+  ui/maintenance.rs       the "Mantenimiento" panel
   ui/booth_screen.rs      the guests' screen
   ui/backdrop.rs          the curtain, the confetti and the fireworks
 assets/                   the included template, the font and its license
