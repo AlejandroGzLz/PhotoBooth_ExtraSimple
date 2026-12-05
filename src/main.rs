@@ -45,6 +45,24 @@ fn main() -> ExitCode {
     let output_dir =
         path::absolute(&config.output_dir).unwrap_or_else(|_| config.output_dir.clone());
     log::info!("Photos are saved in {}", output_dir.display());
+    match program::ProgramFiles::current() {
+        Ok(files) => {
+            let backup = if files.as_backup { " (the backup)" } else { "" };
+            match program::seal_of_file(&files.running) {
+                Ok(Some(seal)) => log::info!(
+                    "Running {}{backup}, version {}",
+                    files.running.display(),
+                    seal.version
+                ),
+                Ok(None) => log::info!(
+                    "Running {}{backup}: it is not sealed, so it cannot be checked",
+                    files.running.display()
+                ),
+                Err(e) => log::warn!("Cannot read {}: {e}", files.running.display()),
+            }
+        }
+        Err(e) => log::warn!("Cannot find the running program: {e}"),
+    }
 
     if args.windowed {
         config.fullscreen = false;

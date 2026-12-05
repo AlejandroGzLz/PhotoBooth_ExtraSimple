@@ -2,16 +2,19 @@
 //! are the version (32 bytes, ASCII, padded on the right with spaces), the
 //! SHA-256 of every byte before the hash (32 bytes) and the marker (16 bytes).
 
+use std::env::consts::EXE_SUFFIX;
+use std::fs::{self, File};
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+
 use chrono::NaiveDate;
 use sha2::{Digest, Sha256};
 
 use crate::event;
 
 /// The length of the seal at the end of a sealed file.
-#[allow(dead_code)] // used from Task 2
 pub const SEAL_LEN: usize = 80;
 /// The last 16 bytes of a sealed file.
-#[allow(dead_code)] // used from Task 2
 pub const MARKER: &[u8; 16] = b"PhotoBooth seal1";
 
 const VERSION_LEN: usize = 32;
@@ -19,7 +22,6 @@ const HASH_LEN: usize = 32;
 
 /// What a sealed file says about itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)] // used from Task 2
 pub struct Seal {
     pub version: String,
     pub hash: [u8; 32],
@@ -38,7 +40,6 @@ pub enum FileState {
 
 /// The seal at the end of `bytes`, or `None` when they are shorter than the
 /// seal or do not end with the marker.
-#[allow(dead_code)] // used from Task 2
 pub fn read_seal(bytes: &[u8]) -> Option<Seal> {
     if bytes.len() < SEAL_LEN || !bytes.ends_with(MARKER) {
         return None;
@@ -71,6 +72,122 @@ pub fn check_bytes(bytes: &[u8]) -> FileState {
     }
 }
 
+/// The end of the name of a temporary copy, before it is renamed into place.
+#[allow(dead_code)] // used from Task 8
+pub const NEW_SUFFIX: &str = ".nuevo";
+
+/// The name of the main program: `photobooth` (+ `.exe` on Windows).
+pub fn main_name() -> String {
+    format!("photobooth{EXE_SUFFIX}")
+}
+
+/// The name of the backup, beside the main program.
+pub fn backup_name() -> String {
+    format!("photobooth-respaldo{EXE_SUFFIX}")
+}
+
+/// The name the previous program takes while a reinstall replaces it.
+#[allow(dead_code)] // used from Task 9
+pub fn old_name() -> String {
+    format!("photobooth-viejo{EXE_SUFFIX}")
+}
+
+/// Where the program and its backup are, all in the running file's folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgramFiles {
+    /// The file that is running.
+    pub running: PathBuf,
+    /// Whether the running file is the backup.
+    pub as_backup: bool,
+    /// The main program (whatever its name, unless the backup is running).
+    pub main: PathBuf,
+    /// The backup.
+    pub backup: PathBuf,
+}
+
+impl ProgramFiles {
+    pub fn for_exe(exe: &Path) -> ProgramFiles {
+        let beside = |name: String| exe.with_file_name(name);
+        let as_backup = exe
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case(&backup_name()));
+        if as_backup {
+            ProgramFiles {
+                running: exe.to_path_buf(),
+                as_backup,
+                main: beside(main_name()),
+                backup: exe.to_path_buf(),
+            }
+        } else {
+            ProgramFiles {
+                running: exe.to_path_buf(),
+                as_backup,
+                main: exe.to_path_buf(),
+                backup: beside(backup_name()),
+            }
+        }
+    }
+
+    pub fn current() -> Result<ProgramFiles, String> {
+        std::env::current_exe()
+            .map(|exe| ProgramFiles::for_exe(&exe))
+            .map_err(|e| e.to_string())
+    }
+
+    /// Where the running program goes while a reinstall replaces it.
+    #[allow(dead_code)] // used from Task 9
+    pub fn old(&self) -> PathBuf {
+        self.running.with_file_name(old_name())
+    }
+}
+
+/// The temporary copy of `target`: its name + `.nuevo`, in its folder.
+#[allow(dead_code)] // used from Task 8
+pub fn new_path(target: &Path) -> PathBuf {
+    let mut name = target.file_name().unwrap_or_default().to_os_string();
+    name.push(NEW_SUFFIX);
+    target.with_file_name(name)
+}
+
+/// Reads `path` whole and checks it against its seal.
+#[allow(dead_code)] // used from Task 8
+pub fn check_file(path: &Path) -> FileState {
+    match fs::read(path) {
+        Ok(bytes) => check_bytes(&bytes),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => FileState::Missing,
+        Err(e) => FileState::Unreadable(e.to_string()),
+    }
+}
+
+/// The seal of the file at `path`, read from its last 80 bytes; `None` when
+/// the file is not sealed.
+pub fn seal_of_file(path: &Path) -> Result<Option<Seal>, String> {
+    let read = || -> io::Result<Vec<u8>> {
+        let mut file = File::open(path)?;
+        let len = file.metadata()?.len();
+        if len < SEAL_LEN as u64 {
+            return Ok(Vec::new());
+        }
+        file.seek(SeekFrom::Start(len - SEAL_LEN as u64))?;
+        let mut tail = Vec::with_capacity(SEAL_LEN);
+        file.read_to_end(&mut tail)?;
+        Ok(tail)
+    };
+    read()
+        .map(|tail| read_seal(&tail))
+        .map_err(|e| e.to_string())
+}
+
+/// Whether both files are sealed and carry the same seal.
+#[allow(dead_code)] // used from Task 8
+pub fn same_build(a: &Path, b: &Path) -> bool {
+    match (seal_of_file(a), seal_of_file(b)) {
+        (Ok(Some(a)), Ok(Some(b))) => a == b,
+        _ => false,
+    }
+}
+
 /// "del 5 de diciembre de 2026 (5ad7492)" for a version like
 /// "2026-12-05 5ad7492"; any other text as it is.
 #[allow(dead_code)] // used from Task 8
@@ -93,9 +210,10 @@ pub fn version_text(version: &str) -> String {
 mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
+    use std::env::consts::EXE_SUFFIX;
+    use std::fs;
 
     const V1: &str = "2026-12-05 5ad7492";
-    #[allow(dead_code)] // used from Task 3
     const V2: &str = "2026-12-06 1234567";
 
     /// `program` sealed as CI seals it: the version padded to 32 bytes, the
@@ -178,5 +296,84 @@ mod tests {
         ] {
             assert_eq!(version_text(raw), format!("Versión {raw}"));
         }
+    }
+
+    #[test]
+    fn the_main_program_can_have_any_name() {
+        for name in [main_name(), format!("photobooth (1){EXE_SUFFIX}")] {
+            let exe = Path::new("booth").join(name);
+            let files = ProgramFiles::for_exe(&exe);
+            assert!(!files.as_backup);
+            assert_eq!((&files.running, &files.main), (&exe, &exe));
+            assert_eq!(files.backup, Path::new("booth").join(backup_name()));
+            assert_eq!(files.old(), Path::new("booth").join(old_name()));
+        }
+    }
+
+    #[test]
+    fn the_backup_knows_where_the_main_program_is() {
+        for name in [backup_name(), backup_name().to_uppercase()] {
+            let exe = Path::new("booth").join(name);
+            let files = ProgramFiles::for_exe(&exe);
+            assert!(files.as_backup);
+            assert_eq!(
+                (&files.main, &files.backup),
+                (&Path::new("booth").join(main_name()), &exe)
+            );
+        }
+        assert_eq!(
+            new_path(&Path::new("booth").join("photobooth-respaldo.exe")),
+            Path::new("booth").join("photobooth-respaldo.exe.nuevo")
+        );
+    }
+
+    #[test]
+    fn a_file_on_disk_has_a_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p");
+        assert_eq!(check_file(&path), FileState::Missing);
+        fs::write(&path, sealed(b"MZ", V1)).unwrap();
+        assert_eq!(check_file(&path), FileState::Intact { version: V1.into() });
+        assert!(matches!(check_file(dir.path()), FileState::Unreadable(_)));
+    }
+
+    #[test]
+    fn same_build_compares_the_seals() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name);
+            fs::write(&path, bytes).unwrap();
+            path
+        };
+        let a = file("a", &sealed(b"MZ one", V1));
+        let b = file("b", &sealed(b"MZ one", V1));
+        let c = file("c", &sealed(b"MZ two", V2));
+        let plain = file("plain", &[b'x'; 100]);
+        assert!(same_build(&a, &b));
+        assert!(!same_build(&a, &c));
+        assert!(!same_build(&a, &dir.path().join("missing")));
+        assert!(!same_build(&plain, &plain));
+        assert_eq!(
+            seal_of_file(&a).unwrap().map(|seal| seal.version),
+            Some(V1.to_string())
+        );
+        assert_eq!(seal_of_file(&plain), Ok(None));
+        assert_eq!(seal_of_file(&file("short", b"MZ")), Ok(None));
+    }
+
+    #[test]
+    #[ignore = "CI runs it on the sealed photobooth.exe"]
+    fn ci_sealed_exe_is_intact() {
+        let path = std::env::var_os("PHOTOBOOTH_SEALED_EXE")
+            .expect("PHOTOBOOTH_SEALED_EXE must name the sealed photobooth.exe");
+        let path = Path::new(&path);
+        let state = check_file(path);
+        let FileState::Intact { version } = &state else {
+            panic!("{} is not sealed and intact: {state:?}", path.display());
+        };
+        assert!(
+            version_phrase(version).starts_with("del "),
+            "the version is not a date: {version}"
+        );
     }
 }
