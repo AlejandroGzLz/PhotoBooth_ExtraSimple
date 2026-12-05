@@ -24,5 +24,6 @@ reference.
 | `FondoConfeti.dc.html` | The confetti: `piece()`, `step()`, `paint()`; `festejo` turns on the bursts |
 | `FondoFuegos.dc.html` | The fireworks: `launch()`, `explode()`, `step()`, `paint()`; `festejo` launches more often |
 | `Camara.dc.html`, `Impresion.dc.html` | Stand-ins for the camera view and the print |
+| `curtain-fabric-reference.js` | The fabric part of `FondoTelon.dc.html`'s `draw()`, unchanged, for Node: `node curtain-fabric-reference.js` prints the pixels that `the_curtain_matches_the_mockup` (`src/ui/backdrop.rs`) expects |
 
 The app uses the curtain screens' positions for all three backgrounds.
