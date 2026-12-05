@@ -11,6 +11,7 @@ use super::font;
 
 // The look of `Evento.dc.html`. Sizes are points; the window always measures
 // at least 1280 x 720 points (see `ui_scale`).
+pub(super) const GOLD: Color32 = Color32::from_rgb(0xC7, 0xA3, 0x4F);
 pub(super) const GROUND: Color32 = Color32::from_rgb(0x1D, 0x13, 0x16);
 pub(super) const IVORY: Color32 = Color32::from_rgb(0xF7, 0xEE, 0xDC);
 pub(super) const FIELD_FILL: Color32 = Color32::from_rgb(0x2B, 0x1E, 0x22);
@@ -190,11 +191,35 @@ pub(super) fn outline_button(
     size: f32,
     corner: f32,
 ) -> Response {
-    let response = ui.interact(rect, id, Sense::click());
-    let fill = if response.hovered() {
+    outline_button_enabled(ui, rect, id, text, size, corner, true)
+}
+
+/// [`outline_button`] that can be off: then it takes no click, has no hover
+/// fill and its text is dimmed.
+pub(super) fn outline_button_enabled(
+    ui: &Ui,
+    rect: Rect,
+    id: Id,
+    text: &str,
+    size: f32,
+    corner: f32,
+    enabled: bool,
+) -> Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let response = ui.interact(rect, id, sense);
+    let fill = if enabled && response.hovered() {
         FIELD_HOVER
     } else {
         Color32::TRANSPARENT
+    };
+    let color = if enabled {
+        IVORY
+    } else {
+        IVORY.gamma_multiply(0.4)
     };
     let painter = ui.painter();
     painter.rect(
@@ -209,9 +234,43 @@ pub(super) fn outline_button(
         Align2::CENTER_CENTER,
         text,
         font(size),
-        IVORY,
+        color,
     );
     focus_outline(painter, &response, corner);
+    response
+}
+
+/// A gold button with dark text, such as "Comenzar evento": a lighter gold
+/// when hovered; when off, dimmed and without a click.
+pub(super) fn gold_button(
+    ui: &Ui,
+    rect: Rect,
+    id: Id,
+    text: &str,
+    size: f32,
+    enabled: bool,
+) -> Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let response = ui.interact(rect, id, sense);
+    let fill = match (enabled, response.hovered()) {
+        (false, _) => GOLD.gamma_multiply(0.4),
+        (true, true) => Color32::from_rgb(0xD4, 0xB2, 0x62),
+        (true, false) => GOLD,
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 10.0, fill);
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        text,
+        font(size),
+        GROUND,
+    );
+    focus_outline(painter, &response, 10.0);
     response
 }
 

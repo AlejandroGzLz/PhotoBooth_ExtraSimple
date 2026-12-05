@@ -2,13 +2,21 @@
 //! are enabled, which texts show, one program job at a time, the repair's
 //! confirmation and its events, and the leftover retries. No drawing here.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, Frame, Galley, Id, Modal, Order, Rect, Sense, Stroke,
+    StrokeKind, epaint::Shadow, pos2, text::LayoutJob, text::TextFormat, vec2,
+};
+
+use super::booth_screen::DIM;
+use super::event_screen::{CAMERA_READY, ERROR, NOTE};
+use super::font;
+use super::widgets::{GOLD, GROUND, IVORY, outline_button_enabled};
 use crate::program::{CheckMessage, Tone};
 
-#[allow(dead_code)] // used from Task 8
 pub const CHECK_PROMPT: &str = "Revisa que el programa y su respaldo no estén dañados.";
-#[allow(dead_code)] // used from Task 8
 pub const CHECKING: &str = "Revisando…";
 #[allow(dead_code)] // used from Task 9
 pub const REINSTALL_TEXT: &str = "El programa se cerrará y se abrirá de nuevo. Las fotos, las plantillas y los ajustes no se tocan.";
@@ -36,11 +44,12 @@ const LEFTOVER_GAP: Duration = Duration::from_secs(5);
 
 /// The jobs on the program's files; only one runs at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)] // used from Task 8
 pub enum ProgramJob {
+    #[allow(dead_code)] // used from Task 9
     Startup,
     Check,
     Reinstall,
+    #[allow(dead_code)] // used from Task 9
     Leftovers,
 }
 
@@ -56,26 +65,27 @@ pub enum RepairEvent {
 
 /// A button and the text beside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)] // used from Task 8
 pub struct Button {
     pub enabled: bool,
     pub lines: Vec<(String, Tone)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)] // used from Task 8
 pub struct RepairView {
+    #[allow(dead_code)] // used from Task 10
     pub button: Button,
     /// Whether the two confirmation buttons show.
+    #[allow(dead_code)] // used from Task 10
     pub confirm: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)] // used from Task 8
 pub struct PanelView {
     pub version: Option<String>,
     pub check: Button,
+    #[allow(dead_code)] // used from Task 9
     pub reinstall: Option<Button>,
+    #[allow(dead_code)] // used from Task 10
     pub repair: Option<RepairView>,
     pub can_close: bool,
 }
@@ -90,7 +100,6 @@ enum RepairStage {
     Running,
 }
 
-#[allow(dead_code)] // used from Task 8
 pub struct MaintenancePanel {
     version: Option<String>,
     open: bool,
@@ -111,7 +120,6 @@ fn one(text: impl Into<String>, tone: Tone) -> Vec<(String, Tone)> {
 
 impl MaintenancePanel {
     /// `version` is the version line as shown, `None` for an unsealed program.
-    #[allow(dead_code)] // used from Task 8
     pub fn new(version: Option<String>) -> MaintenancePanel {
         MaintenancePanel {
             version,
@@ -128,18 +136,15 @@ impl MaintenancePanel {
         }
     }
 
-    #[allow(dead_code)] // used from Task 8
     pub fn is_open(&self) -> bool {
         self.open
     }
 
-    #[allow(dead_code)] // used from Task 8
     pub fn open(&mut self) {
         self.open = true;
     }
 
     /// Closes the panel; refused (`false`) while a reinstall runs.
-    #[allow(dead_code)] // used from Task 8
     pub fn close(&mut self) -> bool {
         if self.job == Some(ProgramJob::Reinstall) {
             return false;
@@ -149,7 +154,6 @@ impl MaintenancePanel {
     }
 
     /// Starts a program job; `false`, changing nothing, while another runs.
-    #[allow(dead_code)] // used from Task 8
     pub fn start(&mut self, job: ProgramJob) -> bool {
         if self.job.is_some() {
             return false;
@@ -167,14 +171,12 @@ impl MaintenancePanel {
         true
     }
 
-    #[allow(dead_code)] // used from Task 8
     pub fn finished(&mut self, job: ProgramJob) {
         if self.job == Some(job) {
             self.job = None;
         }
     }
 
-    #[allow(dead_code)] // used from Task 8
     pub fn checked(&mut self, message: CheckMessage) {
         self.result = Some(message.lines);
         self.offer = message.offer_reinstall;
@@ -259,7 +261,6 @@ impl MaintenancePanel {
     }
 
     /// What the panel shows; the repair only on Windows.
-    #[allow(dead_code)] // used from Task 8
     pub fn view(&self, windows: bool) -> PanelView {
         let idle = self.job.is_none();
         let check_lines = if self.job == Some(ProgramJob::Check) {
@@ -310,9 +311,271 @@ impl MaintenancePanel {
     }
 }
 
+/// The result when the check could not run: only a problem, no offer.
+pub fn check_failure(reason: &str) -> CheckMessage {
+    CheckMessage {
+        lines: vec![(
+            format!("No se pudo revisar el programa: {reason}."),
+            Tone::Problem,
+        )],
+        offer_reinstall: false,
+    }
+}
+
+pub const PANEL_WIDTH: f32 = 1000.0;
+pub const TEXT_WIDTH: f32 = 608.0;
+const PADDING: f32 = 32.0;
+const BUTTON_WIDTH: f32 = 300.0;
+const SHORT_BUTTON_WIDTH: f32 = 200.0;
+const BUTTON_HEIGHT: f32 = 64.0;
+/// The gap between a button and its text, and between a panel's rows.
+const TEXT_GAP: f32 = 28.0;
+const ROW_GAP: f32 = 20.0;
+const TITLE_HEIGHT: f32 = 48.0;
+const VERSION_HEIGHT: f32 = 28.0;
+const MAX_TEXT_ROWS: usize = 4;
+
+pub fn tone_color(tone: Tone) -> Color32 {
+    match tone {
+        Tone::Good => CAMERA_READY,
+        Tone::Problem => ERROR,
+        Tone::Note => NOTE,
+    }
+}
+
+/// `lines` one under the other in their tones: 20 points, [`TEXT_WIDTH`]
+/// wide, at most four rows and then "…".
+pub fn text_galley(painter: &egui::Painter, lines: &[(String, Tone)]) -> Arc<Galley> {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = TEXT_WIDTH;
+    job.wrap.max_rows = MAX_TEXT_ROWS;
+    job.wrap.overflow_character = Some('…');
+    for (index, (text, tone)) in lines.iter().enumerate() {
+        let text = if index + 1 < lines.len() {
+            format!("{text}\n")
+        } else {
+            text.clone()
+        };
+        job.append(
+            &text,
+            0.0,
+            TextFormat::simple(font(20.0), tone_color(*tone)),
+        );
+    }
+    painter.layout_job(job)
+}
+
+/// Which rows show, with the texts' measured heights.
+pub struct PanelParts {
+    pub version: bool,
+    pub check_text: f32,
+    pub reinstall_text: Option<f32>,
+    pub repair_text: Option<f32>,
+    /// Whether the repair's two confirmation buttons show.
+    pub confirm: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PanelLayout {
+    pub panel: Rect,
+    pub title: Rect,
+    pub version: Option<Rect>,
+    pub check: Rect,
+    pub check_text: Rect,
+    pub reinstall: Option<Rect>,
+    pub reinstall_text: Option<Rect>,
+    pub repair: Option<Rect>,
+    pub repair_text: Option<Rect>,
+    pub start_repair: Option<Rect>,
+    pub cancel_repair: Option<Rect>,
+    pub close: Rect,
+}
+
+/// Where everything goes: the panel centered on `screen`, its rows from the
+/// top, "Cerrar" at the bottom right.
+pub fn panel_layout(screen: Rect, parts: &PanelParts) -> PanelLayout {
+    let inner = PANEL_WIDTH - 2.0 * PADDING;
+    // Positions relative to the panel's top-left corner.
+    let mut y = PADDING;
+    let rect = |x: f32, y: f32, width: f32, height: f32| {
+        Rect::from_min_size(pos2(x, y), vec2(width, height))
+    };
+    let title = rect(PADDING, y, inner, TITLE_HEIGHT);
+    y += TITLE_HEIGHT;
+    let version = parts.version.then(|| {
+        y += 4.0;
+        let version = rect(PADDING, y, inner, VERSION_HEIGHT);
+        y += VERSION_HEIGHT;
+        version
+    });
+    y += 24.0;
+    // A button with its text, both centered on the row.
+    let row = |text_height: f32, y: &mut f32| {
+        let height = text_height.max(BUTTON_HEIGHT);
+        let button = rect(
+            PADDING,
+            *y + (height - BUTTON_HEIGHT) / 2.0,
+            BUTTON_WIDTH,
+            BUTTON_HEIGHT,
+        );
+        let text = rect(
+            PADDING + BUTTON_WIDTH + TEXT_GAP,
+            *y + (height - text_height) / 2.0,
+            TEXT_WIDTH,
+            text_height,
+        );
+        *y += height + ROW_GAP;
+        (button, text)
+    };
+    let (check, check_text) = row(parts.check_text, &mut y);
+    let reinstall = parts.reinstall_text.map(|height| row(height, &mut y));
+    let repair = parts.repair_text.map(|height| row(height, &mut y));
+    let (start_repair, cancel_repair) = if parts.confirm {
+        let start = rect(PADDING, y, BUTTON_WIDTH, BUTTON_HEIGHT);
+        let cancel = rect(
+            PADDING + BUTTON_WIDTH + ROW_GAP,
+            y,
+            SHORT_BUTTON_WIDTH,
+            BUTTON_HEIGHT,
+        );
+        y += BUTTON_HEIGHT + ROW_GAP;
+        (Some(start), Some(cancel))
+    } else {
+        (None, None)
+    };
+    let close = rect(
+        PADDING + inner - SHORT_BUTTON_WIDTH,
+        y,
+        SHORT_BUTTON_WIDTH,
+        BUTTON_HEIGHT,
+    );
+    y += BUTTON_HEIGHT + PADDING;
+
+    let size = vec2(PANEL_WIDTH, y);
+    let origin = (screen.center() - size / 2.0).to_vec2();
+    let place = |r: Rect| r.translate(origin);
+    PanelLayout {
+        panel: Rect::from_min_size(origin.to_pos2(), size),
+        title: place(title),
+        version: version.map(place),
+        check: place(check),
+        check_text: place(check_text),
+        reinstall: reinstall.map(|(button, _)| place(button)),
+        reinstall_text: reinstall.map(|(_, text)| place(text)),
+        repair: repair.map(|(button, _)| place(button)),
+        repair_text: repair.map(|(_, text)| place(text)),
+        start_repair: start_repair.map(place),
+        cancel_repair: cancel_repair.map(place),
+        close: place(close),
+    }
+}
+
+/// What the operator did in the panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelAction {
+    Check,
+    Close,
+}
+
+/// Shows the panel over the dimmed screen: the operator's tap outside it or
+/// Esc closes it, as «Cerrar» does.
+pub(super) fn show_panel(
+    ctx: &egui::Context,
+    screen: Rect,
+    view: &PanelView,
+) -> Option<PanelAction> {
+    let measure = ctx.layer_painter(egui::LayerId::new(
+        Order::Foreground,
+        Id::unique("panel text"),
+    ));
+    let check_text = text_galley(&measure, &view.check.lines);
+    let parts = PanelParts {
+        version: view.version.is_some(),
+        check_text: check_text.size().y,
+        reinstall_text: None,
+        repair_text: None,
+        confirm: false,
+    };
+    let layout = panel_layout(screen, &parts);
+    let id = Id::unique("maintenance panel");
+    let area = Modal::default_area(id).anchor(Align2::LEFT_TOP, layout.panel.min - screen.min);
+    let modal = Modal::new(id)
+        .backdrop_color(DIM)
+        .frame(Frame::NONE)
+        .area(area)
+        .show(ctx, |ui| {
+            // Takes the taps on the panel, so they are not taps on the backdrop.
+            let (panel, _) = ui.allocate_exact_size(layout.panel.size(), Sense::hover());
+            let shift = panel.min - layout.panel.min;
+            let at = |r: Rect| r.translate(shift);
+            let painter = ui.painter();
+            let corner = CornerRadius::from(14.0);
+            let shadow = Shadow {
+                offset: [0, 18],
+                blur: 50,
+                spread: 0,
+                color: Color32::from_black_alpha(166),
+            };
+            painter.add(shadow.as_shape(panel, corner));
+            painter.rect(
+                panel,
+                corner,
+                GROUND,
+                Stroke::new(2.0, GOLD),
+                StrokeKind::Inside,
+            );
+            painter.text(
+                at(layout.title).left_center(),
+                Align2::LEFT_CENTER,
+                "Mantenimiento",
+                font(40.0),
+                IVORY,
+            );
+            if let (Some(version), Some(rect)) = (&view.version, layout.version) {
+                painter.text(
+                    at(rect).left_center(),
+                    Align2::LEFT_CENTER,
+                    version,
+                    font(20.0),
+                    NOTE,
+                );
+            }
+            painter.galley(at(layout.check_text).min, check_text, NOTE);
+            let mut action = None;
+            let check = outline_button_enabled(
+                ui,
+                at(layout.check),
+                id.with("check"),
+                "Revisar el programa",
+                22.0,
+                10.0,
+                view.check.enabled,
+            );
+            if check.clicked() {
+                action = Some(PanelAction::Check);
+            }
+            let close = outline_button_enabled(
+                ui,
+                at(layout.close),
+                id.with("close"),
+                "Cerrar",
+                22.0,
+                10.0,
+                view.can_close,
+            );
+            if close.clicked() {
+                action = Some(PanelAction::Close);
+            }
+            action
+        });
+    let closing = modal.should_close();
+    modal.inner.or(closing.then_some(PanelAction::Close))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eframe::egui::{LayerId, Painter, Pos2};
 
     fn text(text: &str, tone: Tone) -> Vec<(String, Tone)> {
         vec![(text.to_string(), tone)]
@@ -514,5 +777,81 @@ mod tests {
         let mut done = MaintenancePanel::new(None);
         done.leftovers_tried(false, start);
         assert!(!done.leftover_try_due(start + Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn a_check_that_cannot_run_says_why() {
+        assert_eq!(
+            check_failure("sin permiso"),
+            CheckMessage {
+                lines: text(
+                    "No se pudo revisar el programa: sin permiso.",
+                    Tone::Problem
+                ),
+                offer_reinstall: false,
+            }
+        );
+    }
+
+    fn painter(screen: Rect) -> Painter {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(super::super::fonts());
+        Painter::new(ctx, LayerId::background(), screen)
+    }
+
+    fn longest(screen: Rect) -> Arc<Galley> {
+        text_galley(&painter(screen), &[("palabra ".repeat(200), Tone::Note)])
+    }
+
+    #[test]
+    fn a_long_text_stops_at_four_rows() {
+        let galley = longest(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0)));
+        assert!(galley.elided && galley.rows.len() == 4 && galley.size().x <= TEXT_WIDTH);
+    }
+
+    #[test]
+    fn the_fullest_panel_fits_and_nothing_overlaps() {
+        for size in [vec2(1280.0, 720.0), vec2(1280.0, 960.0)] {
+            let screen = Rect::from_min_size(Pos2::ZERO, size);
+            let tallest = longest(screen).size().y;
+            let parts = PanelParts {
+                version: true,
+                check_text: tallest,
+                reinstall_text: Some(tallest),
+                repair_text: Some(tallest),
+                confirm: true,
+            };
+            let l = panel_layout(screen, &parts);
+            assert!(
+                screen.contains_rect(l.panel) && l.panel.width() == PANEL_WIDTH,
+                "{size:?}: {:?}",
+                l.panel
+            );
+            assert!((l.panel.center() - screen.center()).length() < 1.0);
+            let buttons = [
+                Some(l.check),
+                l.reinstall,
+                l.repair,
+                l.start_repair,
+                l.cancel_repair,
+                Some(l.close),
+            ]
+            .map(Option::unwrap);
+            assert!(buttons.iter().all(|button| button.height() >= 64.0));
+            let texts = [
+                l.title,
+                l.version.unwrap(),
+                l.check_text,
+                l.reinstall_text.unwrap(),
+                l.repair_text.unwrap(),
+            ];
+            let all: Vec<Rect> = buttons.into_iter().chain(texts).collect();
+            for (i, a) in all.iter().enumerate() {
+                assert!(l.panel.contains_rect(*a), "{a:?}");
+                for b in &all[i + 1..] {
+                    assert!(!a.intersects(*b), "{a:?} and {b:?}");
+                }
+            }
+        }
     }
 }

@@ -23,6 +23,9 @@ use crate::print::compose::{EventText, compose_print, cover_crop};
 use crate::print::layout::Layout;
 use crate::print::printer::{PrintTarget, print_error_message, print_target, send_print};
 use crate::print::text::FONT;
+use crate::program::{
+    CheckMessage, ProgramFiles, check_message, check_program, seal_of_file, version_text,
+};
 use crate::session::{Action, Booth, Phase};
 use crate::sound;
 use crate::storage::{self, CleanupReport, PHOTO_QUALITY};
@@ -38,6 +41,7 @@ use booth_screen::{
     question_layout, sound_for, trigger_allowed,
 };
 use event_screen::EventScreen;
+use maintenance::{MaintenancePanel, PanelAction, ProgramJob, check_failure, show_panel};
 
 /// Keys that work like the big button. USB arcade buttons usually send Space
 /// or Enter; presentation clickers send PageDown, PageUp or the arrows.
@@ -251,6 +255,8 @@ enum Report {
     /// The printer's maintenance could not be opened; the whole message to
     /// show.
     MaintenanceFailed(String),
+    /// What "Revisar el programa" found.
+    ProgramChecked(CheckMessage),
     /// The cleanup of old photo folders ended.
     CleanedUp(CleanupReport),
     /// The curtain's fabric, closed and open, drawn for a screen of `size`
@@ -451,6 +457,10 @@ pub struct PhotoboothApp {
     /// The booth screen's background: the curtain's textures, the confetti
     /// and the fireworks.
     scenery: Scenery,
+    /// The "Mantenimiento" panel on the event screen.
+    panel: MaintenancePanel,
+    /// Where the program and its backup are, or why that is not known.
+    program: Result<ProgramFiles, String>,
 }
 
 impl PhotoboothApp {
@@ -469,6 +479,20 @@ impl PhotoboothApp {
         let event = EventScreen::new(templates_dir, setup.layout.clone());
         let (reports_tx, reports) = mpsc::channel();
         let now = Instant::now();
+        let program = ProgramFiles::current();
+        let version = match &program {
+            Ok(files) => match seal_of_file(&files.running) {
+                Ok(seal) => seal.map(|seal| version_text(&seal.version)),
+                Err(e) => {
+                    log::warn!("Could not read the program's version: {e}");
+                    None
+                }
+            },
+            Err(e) => {
+                log::warn!("Could not find the program's own file: {e}");
+                None
+            }
+        };
         let mut app = PhotoboothApp {
             booth: Booth::new(
                 setup.layout.shots(),
@@ -508,6 +532,8 @@ impl PhotoboothApp {
             save_problem: None,
             toast: None,
             scenery: Scenery::new(),
+            panel: MaintenancePanel::new(version),
+            program,
         };
         cc.egui_ctx.set_fonts(fonts());
         cc.egui_ctx.all_styles_mut(widgets::style);
@@ -685,6 +711,56 @@ impl PhotoboothApp {
         }
     }
 
+    /// Opens the "Mantenimiento" panel. The form lets go of the keyboard
+    /// first, so Tab reaches the panel's first button.
+    fn open_maintenance(&mut self, ctx: &egui::Context) {
+        self.event.close_keyboard();
+        ctx.memory_mut(|memory| memory.stop_text_input());
+        self.panel.open();
+    }
+
+    /// Shows the panel while it is open and does what the operator asked.
+    fn show_maintenance(&mut self, ctx: &egui::Context, screen: Rect) {
+        if !self.panel.is_open() {
+            return;
+        }
+        let view = self.panel.view(cfg!(windows));
+        match show_panel(ctx, screen, &view) {
+            Some(PanelAction::Check) => self.check_program(ctx),
+            Some(PanelAction::Close) if self.panel.close() => {
+                ctx.memory_mut(|memory| memory.stop_text_input());
+            }
+            Some(PanelAction::Close) | None => {}
+        }
+    }
+
+    /// "Revisar el programa": the check runs in the background, once at a time.
+    fn check_program(&mut self, ctx: &egui::Context) {
+        let files = match &self.program {
+            Ok(files) => files.clone(),
+            Err(e) => {
+                self.panel.checked(check_failure(e));
+                return;
+            }
+        };
+        if !self.panel.start(ProgramJob::Check) {
+            return;
+        }
+        log::info!("Checking the program");
+        let spawned = self.spawn_job(ctx, "program check", move |report| {
+            let checked = check_program(&files);
+            report(Report::ProgramChecked(check_message(
+                &checked,
+                files.as_backup,
+                cfg!(windows),
+            )));
+        });
+        if let Err(e) = spawned {
+            self.panel.checked(check_failure(&e));
+            self.panel.finished(ProgramJob::Check);
+        }
+    }
+
     /// Back to the event screen: the booth stops and the session in progress
     /// is dropped; its photos and print keep saving. The question closes and
     /// a hold on the corner is dropped.
@@ -821,6 +897,13 @@ impl PhotoboothApp {
                 }
                 Report::FolderFailed(message) => self.folder_failed(message),
                 Report::MaintenanceFailed(message) => self.maintenance_failed(message),
+                Report::ProgramChecked(message) => {
+                    for (line, _) in &message.lines {
+                        log::info!("Program check: {line}");
+                    }
+                    self.panel.checked(message);
+                    self.panel.finished(ProgramJob::Check);
+                }
                 Report::CleanedUp(report) => self.cleanup_finished(report),
                 Report::CurtainDrawn { size, fabric } => self.curtain_drawn(ctx, size, fabric),
             }
@@ -901,9 +984,12 @@ impl eframe::App for PhotoboothApp {
         let input = read_input(&ctx);
         let failed = matches!(status, CameraStatus::Failed { .. });
         let retry = input.retry && !matches!(status, CameraStatus::Starting);
+        // The panel's Esc closes the panel (see `show_panel`), and while it is
+        // open the form's keys are not the operator's.
+        let panel_open = self.panel.is_open();
         let hold = match self.screen {
             Screen::Event => {
-                if input.quit && !popup_open {
+                if input.quit && !popup_open && !panel_open {
                     if self.quit_guard.press(now) {
                         log::info!("Esc was pressed twice; closing");
                         ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -911,7 +997,7 @@ impl eframe::App for PhotoboothApp {
                         self.show_toast("Presiona Esc otra vez para salir", false, INFO_TOAST, now);
                     }
                 }
-                if keyboard_free {
+                if keyboard_free && !panel_open {
                     if input.toggle_fullscreen {
                         ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!fullscreen));
                     }

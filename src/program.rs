@@ -29,7 +29,6 @@ pub struct Seal {
 
 /// What checking a file against its seal found.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)] // used from Task 8
 pub enum FileState {
     Intact { version: String },
     Damaged,
@@ -56,7 +55,6 @@ pub fn read_seal(bytes: &[u8]) -> Option<Seal> {
 
 /// Whether `bytes` are sealed and the hash in the seal matches everything
 /// before it.
-#[allow(dead_code)] // used from Task 8
 pub fn check_bytes(bytes: &[u8]) -> FileState {
     let Some(seal) = read_seal(bytes) else {
         return FileState::NotSealed;
@@ -73,7 +71,6 @@ pub fn check_bytes(bytes: &[u8]) -> FileState {
 }
 
 /// The end of the name of a temporary copy, before it is renamed into place.
-#[allow(dead_code)] // used from Task 8
 pub const NEW_SUFFIX: &str = ".nuevo";
 
 /// The name of the main program: `photobooth` (+ `.exe` on Windows).
@@ -143,7 +140,6 @@ impl ProgramFiles {
 }
 
 /// The temporary copy of `target`: its name + `.nuevo`, in its folder.
-#[allow(dead_code)] // used from Task 8
 pub fn new_path(target: &Path) -> PathBuf {
     let mut name = target.file_name().unwrap_or_default().to_os_string();
     name.push(NEW_SUFFIX);
@@ -151,7 +147,6 @@ pub fn new_path(target: &Path) -> PathBuf {
 }
 
 /// Reads `path` whole and checks it against its seal.
-#[allow(dead_code)] // used from Task 8
 pub fn check_file(path: &Path) -> FileState {
     match fs::read(path) {
         Ok(bytes) => check_bytes(&bytes),
@@ -180,7 +175,6 @@ pub fn seal_of_file(path: &Path) -> Result<Option<Seal>, String> {
 }
 
 /// Whether both files are sealed and carry the same seal.
-#[allow(dead_code)] // used from Task 8
 pub fn same_build(a: &Path, b: &Path) -> bool {
     match (seal_of_file(a), seal_of_file(b)) {
         (Ok(Some(a)), Ok(Some(b))) => a == b,
@@ -190,7 +184,6 @@ pub fn same_build(a: &Path, b: &Path) -> bool {
 
 /// "del 5 de diciembre de 2026 (5ad7492)" for a version like
 /// "2026-12-05 5ad7492"; any other text as it is.
-#[allow(dead_code)] // used from Task 8
 pub fn version_phrase(version: &str) -> String {
     let parsed = version.split_once(' ').and_then(|(date, commit)| {
         let well_formed = commit.len() == 7 && commit.bytes().all(|b| b.is_ascii_hexdigit());
@@ -201,7 +194,6 @@ pub fn version_phrase(version: &str) -> String {
 }
 
 /// "Versión del 5 de diciembre de 2026 (5ad7492)".
-#[allow(dead_code)] // used from Task 8
 pub fn version_text(version: &str) -> String {
     format!("Versión {}", version_phrase(version))
 }
@@ -265,14 +257,12 @@ pub fn startup(files: &ProgramFiles) -> Startup {
 }
 
 /// Copies the running program over the backup, checked.
-#[allow(dead_code)] // used from Task 8
 pub fn make_backup(files: &ProgramFiles) -> Result<(), String> {
     copy_checked(&files.running, &files.backup)
 }
 
 /// Copies `from` to `new_path(to)`, checks that the copy is intact and renames
 /// it over `to`. After any failure the copy is deleted and `to` is left alone.
-#[allow(dead_code)] // used from Task 8
 fn copy_checked(from: &Path, to: &Path) -> Result<(), String> {
     let copy = new_path(to);
     let done = || -> Result<(), String> {
@@ -317,7 +307,6 @@ pub fn delete_leftovers(files: &ProgramFiles) -> bool {
 
 /// What "Revisar el programa" found.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)] // used from Task 8
 pub struct Checked {
     /// The running file.
     pub running: FileState,
@@ -332,7 +321,6 @@ pub struct Checked {
 
 /// Checks both files fully. As the main program, an intact program makes the
 /// backup unless the backup is intact and the same build.
-#[allow(dead_code)] // used from Task 8
 pub fn check_program(files: &ProgramFiles) -> Checked {
     let running = match check_file(&files.running) {
         FileState::Missing => {
@@ -366,7 +354,6 @@ pub fn check_program(files: &ProgramFiles) -> Checked {
 
 /// How a line of a result looks: good (green), a problem (red) or a note.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)] // used from Task 8
 pub enum Tone {
     Good,
     Problem,
@@ -375,7 +362,6 @@ pub enum Tone {
 
 /// The lines the panel shows for a check, and whether it offers the reinstall.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)] // used from Task 8
 pub struct CheckMessage {
     pub lines: Vec<(String, Tone)>,
     pub offer_reinstall: bool,
@@ -386,7 +372,6 @@ const NOT_SEALED: &str =
 
 /// The result of a check in Spanish, by the two tables of the maintenance
 /// design (decision 5). `windows` says whether "Reparar Windows" exists.
-#[allow(dead_code)] // used from Task 8
 pub fn check_message(checked: &Checked, as_backup: bool, windows: bool) -> CheckMessage {
     use FileState::{Damaged, Intact, Missing, NotSealed, Unreadable};
     use Tone::{Good, Note, Problem};

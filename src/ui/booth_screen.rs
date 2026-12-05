@@ -615,7 +615,7 @@ const RING_TRACK: Color32 = Color32::from_rgba_unmultiplied_const(0xC7, 0xA3, 0x
 const RING: Color32 = Color32::from_rgb(0xE3, 0xC5, 0x74);
 const NUMBER: Color32 = Color32::from_rgb(0xF0, 0xD7, 0x8E);
 /// The screen behind the question: rgba(12, 3, 6, 0.62).
-const DIM: Color32 = Color32::from_rgba_unmultiplied_const(12, 3, 6, 158);
+pub(super) const DIM: Color32 = Color32::from_rgba_unmultiplied_const(12, 3, 6, 158);
 /// The question's panel, and the text on its gold button.
 const PANEL: Color32 = Color32::from_rgb(0x1D, 0x13, 0x16);
 /// The border of an outlined button, as on the event screen.

@@ -16,9 +16,9 @@ use eframe::egui::{
     vec2,
 };
 
-use super::event_screen::{GOLD, NOTE};
+use super::event_screen::NOTE;
 use super::font;
-use super::widgets::{FIELD_BORDER, FIELD_FILL, GROUND, IVORY};
+use super::widgets::{FIELD_BORDER, FIELD_FILL, GOLD, GROUND, IVORY};
 use crate::event::MAX_LINE_CHARS;
 
 // The look of `Teclado.dc.html`. Sizes are points.
