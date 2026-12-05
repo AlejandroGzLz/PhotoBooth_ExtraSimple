@@ -760,7 +760,7 @@ fn paint_camera_status(painter: &Painter, screen: Rect, status: &CameraStatus) {
             );
             paint(
                 0.65,
-                "Se vuelve a intentar cada pocos segundos. Presiona el botón para intentarlo ahora.",
+                "Se vuelve a intentar cada pocos segundos. Toca la pantalla o presiona el botón de las fotos para intentarlo ahora.",
                 0.03 * h,
                 IVORY,
             );
