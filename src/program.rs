@@ -285,8 +285,12 @@ fn copy_checked(from: &Path, to: &Path) -> Result<(), String> {
     };
     let result = done();
     if result.is_err() {
-        // Never a folder: `remove_file` refuses one.
-        let _ = fs::remove_file(&copy);
+        // Never a folder: `remove_file` refuses one. No copy yet is no failure.
+        match fs::remove_file(&copy) {
+            Ok(()) => log::info!("Deleted {}", copy.display()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => log::warn!("Could not delete {}: {e}", copy.display()),
+        }
     }
     result
 }
