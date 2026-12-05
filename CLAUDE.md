@@ -6,14 +6,18 @@ Notes for AI-assisted work on this repository.
 
 An extra simple photobooth in Rust: plug in a USB webcam, press a button,
 get three photos and a 4x6 print with two identical strips (cut down the
-middle). The guiding principle: the owner should never have to troubleshoot.
-No required configuration, plain-language messages on screen, and every
-failure (no camera, camera busy or unplugged, folder not writable, bad
-config, bad template) is shown and recovered from instead of crashing.
+middle). The operator sets up each event on the event screen (template, two
+lines of text, their color, the guests' background, the printer); the guests
+use the booth screen. A touchscreen alone is enough to run an event. The
+guiding principle: the owner should never have to troubleshoot. No required
+configuration, plain-language messages on screen, and every failure (no
+camera, camera busy or unplugged, folder not writable, bad config, bad
+template, printing) is shown and recovered from instead of crashing.
 
-The design is in `docs/superpowers/specs/2026-12-04-photobooth-design.md`
-and the implementation plan in `docs/superpowers/plans/`. Read the design
-before changing behavior.
+The designs are `docs/superpowers/specs/2026-12-04-photobooth-design.md` (the
+booth) and `docs/superpowers/specs/2026-12-04-event-setup-design.md` (the
+event screen, the backgrounds, printing, touch), and the implementation plans
+are in `docs/superpowers/plans/`. Read the designs before changing behavior.
 
 ## Commands
 
@@ -26,32 +30,59 @@ cargo clippy --all-targets -- -D warnings
 ```
 
 CI (`.github/workflows/ci.yml`) runs fmt, clippy with `-D warnings` and the
-tests with `--locked` on Ubuntu, Windows and macOS.
+tests with `--locked` on Ubuntu, Windows and macOS. On Windows it also builds
+the release program and uploads `photobooth.exe` as the `photobooth-windows`
+artifact (kept 30 days): that is how the owner gets the program.
 
 ## Module map
 
-- `main.rs`: logging, flags, settings and template loading, `--list-cameras`,
-  opening the window.
+- `main.rs`: logging, flags, settings, `--list-cameras`, opening the window.
 - `cli.rs`: command-line flags (clap).
 - `config.rs`: `photobooth.toml` with defaults, validation and a warning
   instead of an error.
+- `event.rs`: the pure rules of an event: the event day (it changes at
+  6 a.m.), the two text lines, the text colors, the backgrounds, the long
+  date in Spanish, and `ultimo-evento.toml` (what the event screen
+  remembers).
 - `session.rs`: `Booth`, the pure state machine (Idle, Countdown, Captured,
-  Review). Time is passed in.
-- `storage.rs`: JPEG saving with `create_new` (never overwrites), write check.
+  Processing). Time is passed in.
+- `storage.rs`: JPEG saving with `create_new` (never overwrites), the write
+  check, the day folders (`fotos/<event day>/`, `impresiones/`) and the
+  yearly cleanup.
+- `sound.rs`: the countdown beep and the photo sound, made in memory and
+  played with `PlaySoundW` on Windows; silent elsewhere.
 - `camera/`: `CameraHandle` runs a `FrameSource` on its own thread and keeps
   the newest frame; `webcam.rs` (nokhwa), `test_pattern.rs`, `format.rs`
   (ranking the camera modes).
-- `print/`: `layout.rs` (templates, photo spot detection, built-in
-  template), `compose.rs` (cropping and placing photos), `printer.rs`
-  (running `print_command`).
-- `ui.rs`: the egui screen (`PhotoboothApp`) plus small pure helpers that
-  carry the tests.
+- `print/`: `layout.rs` (templates, photo spot detection, text boxes and
+  decoration color, the included template), `compose.rs` (cropping and
+  placing photos), `text.rs` (the event text on the print: shaped with
+  harfrust, fitted, drawn in Crimson Pro with skrifa and vello_cpu),
+  `printer.rs` (where a print goes: `print_command`, a chosen printer or
+  nowhere; the error messages, the printer list, the maintenance tool and
+  opening folders, for every system), `windows.rs` (Windows only: GDI
+  printing, the printer list, the default printer, the shell).
+- `ui/`: `mod.rs` (`PhotoboothApp`: the camera, the zoom, which screen shows,
+  saving and printing in the background, plus small pure helpers that carry
+  the tests), `event_screen.rs` (the event screen), `booth_screen.rs` (the
+  guests' screen: start, countdown, "Procesando…", the camera message, the
+  corner hold and its question), `backdrop.rs` (the red curtain, confetti and
+  fireworks), `keyboard.rs` (the on-screen keyboard), `widgets.rs` (the event
+  screen's widgets).
+
+The screens follow the mockups in
+`docs/superpowers/specs/2026-12-04-backgrounds/` (its README lists them).
+Their positions and sizes are for a 1280 × 720 screen and are used as they
+are: `ui::ui_scale` zooms egui so that any window measures at least
+1280 × 720 points.
 
 ## Conventions
 
 - Logic lives in pure functions with unit tests; the UI and camera code are
   thin shells around them. New behavior starts with a failing test.
-- Repository text, code and on-screen messages are in English.
+- On-screen text is in Spanish and speaks to people as "tú"; quote it exactly
+  as the designs give it. Everything else (code, comments, logs, repository
+  text) is in English.
 - No new dependency without a clear reason.
 - Keep the OpenGL (`glow`) renderer: eframe's default `wgpu` renderer fails on
   machines without Vulkan, including the dev container.
@@ -64,29 +95,53 @@ Needs `xvfb-run`, ImageMagick (`import`), `xdotool`, and the
 
 ```bash
 xvfb-run -a -s "-screen 0 1280x720x24" bash -c '
-  /path/to/target/debug/photobooth --test-pattern --windowed > app.log 2>&1 &
+  /path/to/target/release/photobooth --test-pattern --windowed > app.log 2>&1 &
   sleep 5
-  import -window root idle.png
   xdotool windowfocus --sync "$(xdotool search --name PhotoBooth | tail -1)"
+  xdotool type --delay 50 "Valentina"
+  import -window root event.png
+  xdotool key --delay 200 Tab Tab Tab Tab Tab Tab Tab Tab Tab Return
+  sleep 2; import -window root booth.png
   xdotool key space
   sleep 1; import -window root countdown.png
-  sleep 13; import -window root review.png
-  xdotool key Escape Escape'
+  sleep 21; import -window root processing.png
+  sleep 20; import -window root start-again.png
+  xdotool mousemove 1220 60 mousedown 1; sleep 5.5; xdotool mouseup 1
+  import -window root question.png
+  xdotool mousemove 481 397 click 1
+  sleep 1; import -window root event-again.png
+  xdotool key --delay 300 Escape Escape'
 ```
 
-Without a window manager, keys only arrive after `xdotool windowfocus`.
-Expect: idle shows a square crop of color bars with the red marker right of
-center (mirrored); the countdown says "Photo 1 of 3"; captured photos show
-the marker left of center; `photos/` gets three `photobooth_*_N.jpg` at camera
-size and `photos/prints/` one 1200 x 1800 print. Debug builds take a few
-seconds to compose the print, so check the review screen with a release
-build. Without `--test-pattern` there is no camera in the container, so the
-"camera is not working" screen shows.
+Without a window manager, keys only arrive after `xdotool windowfocus`. egui
+moves the focus once per frame, so keys that move it need `--delay`. A mouse
+click stands for a tap (`xdotool mousemove X Y click 1`) and a hold is
+`mousedown 1`, `sleep`, `mouseup 1`; at 1280 × 720 a pixel is a point of the
+mockups.
+
+Expect: the event screen opens with the cursor in "Texto 1era línea", and
+"Valentina" shows in both strips of the preview; nine Tabs from there reach
+"Comenzar evento", and Enter opens the booth screen on the red curtain with a
+square crop of color bars, the red marker right of center (mirrored) and no
+countdown; the countdown says "Foto 1 de 3"; "Procesando…" shows the three
+photos, with the marker left of center, and the print; the start screen comes
+back after 20 seconds; the held corner asks "¿Volver a la configuración?",
+and "Volver a la configuración" opens the event screen again.
+`fotos/<event day>/` gets three 1080 × 1080 `photobooth_*_N.jpg` and
+`fotos/<event day>/impresiones/` one 1200 × 1800 print (the event day changes
+at 6 a.m., not at midnight). Debug builds take a few seconds to compose the
+print. Without `--test-pattern` there is no camera in the container: the
+event screen shows why in red beside the camera view, and the booth screen
+says "La cámara no funciona", with "Probar otra cámara" under it.
 
 ## Gotchas
 
 - eframe 0.38: `App` has `fn ui(&mut self, ui: &mut egui::Ui, frame)`, not
   `update`; `run_native` takes an `AppCreator` returning `Result`.
+- harfrust, skrifa and vello_cpu must stay at the versions egui uses
+  (0.15.0, 0.49.0 and 0.4.0 with egui 0.38): egui already builds them, so the
+  print text adds no crates to the build. Move them along when egui is
+  updated; `cargo tree -i harfrust` (and the others) shows one version each.
 - nokhwa 0.10: `RequestedFormatType::Closest` fails whenever the exact
   resolution is missing. `camera/format.rs` ranks the modes from
   `compatible_camera_formats()` and `webcam.rs` requests them with `Exact`,
@@ -98,11 +153,23 @@ build. Without `--test-pattern` there is no camera in the container, so the
 - Never join the camera thread without a deadline on the UI thread: some
   drivers block forever when the camera is unplugged. Use
   `CameraHandle::stop(wait)`.
+- Windows-only code (`#[cfg(windows)]`) can only be built by CI here:
+  `mozjpeg-sys` (through nokhwa) needs MSVC's `lib.exe` to build for Windows.
+  To type-check it locally, put copies of `print/printer.rs`,
+  `print/windows.rs` and `sound.rs` at the root of a scratch crate with the
+  same `windows-sys` features, `image`, `anyhow`, `log` and (for the tests)
+  `tempfile`, declare `pub mod storage { pub const PRINTS_DIR: &str =
+  "impresiones"; }` in its `lib.rs`, and run `cargo check --target
+  x86_64-pc-windows-msvc --all-targets` (the target comes from `rustup target
+  add`). Then let the "Lint and test (windows-latest)" CI job pass.
+- Tests never print and never open windows: they cover the pure parts and
+  printing nowhere; sending to a printer, opening a folder or the maintenance
+  tool is only tried by hand on the booth.
 - Building on Linux needs libclang (`libclang-dev`): nokhwa's V4L2 bindings
   use bindgen.
 - Running under Xvfb needs `libxkbcommon-x11-0`.
-- The owner's real print template is not in the repository yet (it was shared
-  as a chat image). The built-in template copies its geometry; the real file
-  belongs at `assets/print-template.png`.
+- The print template is `assets/print-template.png`, built into the program
+  as "Plantilla sin logos (incluida)"; the owner's own templates go in
+  `plantillas/`.
 - Generic image code is compiled at our crate's opt-level, so debug builds
   compose prints slowly even though dependencies are optimized.

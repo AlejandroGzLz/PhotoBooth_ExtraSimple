@@ -1,51 +1,302 @@
 # PhotoBooth Extra Simple
 
 An extra simple photobooth for people tired of troubleshooting commercial
-photobooth apps. Plug in a USB webcam, start one program, and guests press a
-button: the booth counts down, takes three photos and lays them out on a
-4x6 print. No account, no internet, no activation, and nothing to configure
-before the first photo. When something goes wrong (no camera, camera busy,
-folder not writable) the screen says so in plain words and the booth keeps
-going instead of crashing.
+photobooth apps. Before the party, the staff set up the event on one screen:
+the print's design, up to two lines of text such as the names, the
+background of the guests' screen and the printer. Then guests press a
+button: the booth counts down, takes three photos and prints them as two
+identical strips on 4x6 photo paper, with the event's text under the photos.
+No account, no internet, no activation. When something goes wrong (no
+camera, camera busy, folder not writable, a print that fails) the screen
+says so in plain words and the booth keeps going instead of crashing.
 
-Runs on Windows, macOS and Linux. Raspberry Pi is best-effort.
+The booth runs on Windows 10 or 11 and is made for a Canon PIXMA G1110
+photo printer; any printer installed in Windows works the same way. Its
+screens are in Spanish. The program also runs on macOS and Linux, for
+development: there it plays no sounds and prints only through a print
+command (see [Settings](#settings)).
 
-## How a session works
+## How it works
 
-1. The screen shows the live camera, cropped to exactly what will be printed.
-2. A guest presses the button (or taps the screen).
-3. The booth counts down 3, 2, 1 and takes a photo, three times.
-4. The finished print appears on screen for a few seconds, then the booth is
-   ready for the next group.
+When the program opens, it shows the staff's screen, **Configuración del
+evento** (see [The event screen](#the-event-screen)). "Comenzar evento" hands
+the screen to the guests. Everything there is in Spanish, in Crimson Pro
+(the font of the print), on the background chosen for the event: a red
+velvet curtain ("Telón rojo"), falling confetti ("Confeti") or fireworks
+("Fuegos artificiales").
+
+1. The live camera shows as a square in a gold frame, cropped to exactly
+   what goes on the print, over "Presiona el botón o toca la pantalla para
+   tomar 3 fotos".
+2. A guest presses the button or taps the screen.
+3. Three times: a 5-second countdown with a beep each second ("Foto 1 de 3"
+   under the frame), then a different sound and a white flash as the photo
+   is taken.
+4. "Procesando…" for 20 seconds: the three photos, the finished print, a
+   bar with the time left and the print's state ("Enviando a la
+   impresora…", then "¡Listo! Recoge tu foto en la impresora.", or "Tu foto
+   quedó guardada." when nothing is printed). The button does nothing
+   meanwhile, so each print is on its way before the next group starts. On
+   confetti, two cannons fire bursts; on fireworks, more go up.
+5. Back to the start.
 
 The print is a 4x6 inch portrait page (1200 x 1800 pixels at 300 dpi) with
-two identical vertical strips of three photos. Cut it down the middle and two
-guests each take home a strip.
+two identical strips of three photos and the event's text under each strip.
+It goes straight to the printer chosen for the event, with no dialog. Cut it
+down the middle and two guests each take home a strip.
 
-Every photo is saved at the camera's full resolution in `photos/`, and every
-print in `photos/prints/`. Nothing is ever overwritten.
+**A touchscreen alone is enough:**
 
-## Quick start
+- Tapping a text field on the event screen opens the program's own
+  keyboard.
+- Holding the top-right corner of the guests' screen for 5 seconds asks
+  "¿Volver a la configuración?" (after 1 second a gold ring appears there
+  and fills), and "Volver a la configuración" leads back to the event
+  screen. A quick tap on the corner takes photos like a tap anywhere else.
+- "Probar otra cámara" tries the next camera: on the event screen it is
+  always under the camera's state, and on the guests' screen it comes with
+  the message that the camera is not working.
 
-1. Install Rust from [rustup.rs](https://rustup.rs). On Linux, also install
-   libclang first (see [Building from source](#building-from-source)).
-2. Plug in a USB webcam.
-3. From this folder, run:
+## Getting the program
 
-   ```bash
-   cargo run --release
-   ```
+Windows needs nothing installed: every successful run of the CI on `main`
+builds `photobooth.exe`.
 
-The first build takes a few minutes. The booth opens fullscreen; press Esc
-twice to quit.
+1. Open the
+   [successful CI runs on `main`](https://github.com/AlejandroGzLz/PhotoBooth_ExtraSimple/actions/workflows/ci.yml?query=branch%3Amain+is%3Asuccess)
+   and click the newest one.
+2. At the bottom of its page, under **Artifacts**, click
+   `photobooth-windows` (you need to be signed in to GitHub). It downloads
+   as a zip file. Downloads are kept for 30 days, so take the newest run's.
+3. Unzip `photobooth.exe` into a fixed folder such as `C:\PhotoBooth`, not
+   into Downloads.
+4. Double-click `photobooth.exe`. If Windows says it protected your PC (the
+   program is not signed), click "More info", then "Run anyway".
 
-No camera at hand? Try it with an animated test image, in a window:
+The program keeps everything in the folder it starts in, which is its own
+folder when you double-click it:
 
-```bash
-cargo run -- --test-pattern --windowed
+- `fotos`: the photos and prints, one folder per day; it appears at the
+  first "Comenzar evento".
+- `plantillas`: your templates; "Abrir carpeta de plantillas" creates it, or
+  create it yourself.
+- `ultimo-evento.toml`: the last event's choices, written by "Comenzar
+  evento".
+- `photobooth.toml`: optional settings (see [Settings](#settings)).
+
+A black console window opens with the program and shows its log. Leave it
+open: closing it closes the booth. To update, replace `photobooth.exe` with
+the newest one; photos, templates and settings stay.
+
+On macOS or Linux, build it from source (see [Development](#development)).
+
+## First setup of the printer
+
+Once, on the booth computer:
+
+1. Install Canon's own driver for the PIXMA G1110 and connect the printer
+   by USB.
+2. In Windows' "Printers & scanners", open the printer's printing
+   preferences and set 10x15 cm (4x6") paper, your photo paper as the media
+   type, and borderless printing. The booth prints every page with these
+   preferences and never shows a print dialog.
+3. On the event screen, choose the printer under "Impresora". It is
+   remembered for the next event.
+
+With borderless set, the print fills the paper. With margins, nothing is
+cut off; the print just shrinks a little.
+
+## The event screen
+
+From top to bottom:
+
+- **Plantilla:** the print's design (see [Templates](#templates)). "Plantilla
+  sin logos (incluida)" is built in; the other entries are the image files
+  in `plantillas`. "Abrir carpeta de plantillas" opens that folder.
+- **Texto 1era línea:** and **Texto 2da línea:** the text on the print, up
+  to 40 characters each. Tapping a field opens the on-screen keyboard. A
+  line left empty is dropped and the other one gets the whole space, and
+  each line gets the largest size that fits. Warnings under the fields list
+  characters the font cannot print ("Estos caracteres no se pueden
+  imprimir: …"; they are left out) and say when a line will print small
+  ("La línea es muy larga; se imprimirá pequeña.").
+- **Color del texto:** "Naranja", "Dorado" or "Gris oscuro". Choosing a
+  template picks the color that matches its decoration; you can change it.
+- **Fondo:** the guests' background: "Telón rojo", "Confeti" or "Fuegos
+  artificiales".
+- **Impresora:** the printers installed in Windows, then "No imprimir"
+  (prints are only saved). Next to it is "Mantenimiento de la impresora"
+  (see [Printer maintenance](#printer-maintenance)).
+- On the right, the print as it will come out, which follows your changes.
+  Under it are the live camera with its state ("Cámara lista", "Iniciando la
+  cámara…" or why it is not working) and "Probar otra cámara".
+- At the bottom, the date ("Hoy es viernes 4 de diciembre de 2026") and where
+  the photos go ("Las fotos se guardan en: C:\PhotoBooth\fotos\2026-12-04").
+  Check the date: the photo folders and the yearly cleanup depend on it.
+- **Comenzar evento** starts the event. **Salir** closes the program.
+
+**The on-screen keyboard** has the letters with ñ, "Mayús" (one tap: the
+next letter in uppercase; two quick taps: uppercase until it is tapped
+again), "´" (the next vowel gets an accent), "123" (digits and signs, and
+ü), "Borrar", "espacio" and "Listo". An empty line starts with a capital, as
+on a phone. The keyboard closes with "Listo", with a tap outside it and the
+two text fields (that tap still does what it lands on), or as soon as a real
+keyboard types.
+
+**With a real keyboard,** Tab moves between the controls, Enter or Space
+presses the focused one, and the arrow keys change the focused list or
+choice. Accents and ñ come from the Windows keyboard layout. Esc twice closes
+the program.
+
+**What the screen remembers.** "Comenzar evento" saves the choices in
+`ultimo-evento.toml`. The next time the program opens:
+
+- The template, color, background and printer are the same as last time. If
+  the template or the printer is gone, a note says so, and the included
+  template or another printer (or "No imprimir") is chosen.
+- The two lines come back only on the same event day, with "Texto
+  recuperado del evento de hoy. Cámbialo si es otro evento." under them, so
+  the next party never prints the last family's names.
+
+With nothing remembered, the printer is Windows' default printer, or else
+the only printer installed. Virtual printers such as "Microsoft Print to
+PDF" are never chosen by themselves.
+
+**Going back to the event screen** during the event: hold the top-right
+corner for 5 seconds and tap "Volver a la configuración", or press Esc
+twice. A session in progress is dropped; its photos stay saved. The question
+goes away with "Seguir con el evento", a tap outside it, the guest button,
+or after 15 seconds, and it never starts photos.
+
+The booth also goes back by itself when a new event day has begun and nobody
+used it for 2 hours, for example on a laptop opened again at the next party.
+Then the lines are empty and the screen says "Empezó un nuevo día: escribe
+el texto del nuevo evento."
+
+## Templates
+
+All templates share the layout of the included one, "Plantilla sin logos
+(incluida)" (`assets/print-template.png`); only the logo at the bottom and
+the decoration's color change. A template is a PNG or JPEG of the whole 4x6
+page, best at 1200 x 1800 pixels:
+
+- The photo spots are large boxes of one solid color, like the gray boxes
+  of the included template. Boxes at the same height get the same photo, so
+  two strips of three take three photos per session.
+- The event text goes between the two decorative lines under each strip, at
+  x 108 to 488 and 708 to 1088, y 1385 to 1553 in a 1200 x 1800 page. Pages
+  of another size scale these.
+- The text color is suggested from the decoration: the top line under the
+  left strip. Gold suggests "Dorado" and orange "Naranja".
+
+To add a template, copy its file into `plantillas` ("Abrir carpeta de
+plantillas" opens it, also while the program runs). The list shows it by
+its file name without the extension, and reads the folder again each time
+it opens. A file that cannot be used shows why under the list (for example
+"No se encontraron los espacios para las fotos"), and "Comenzar evento"
+stays off until another template is chosen.
+
+## Photos and prints
+
+- Each photo: `fotos\AAAA-MM-DD\photobooth_AAAAMMDD_HHMMSS_N.jpg`. It is
+  square like the photo spots (1080 x 1080 from a 1920 x 1080 camera) and
+  never mirrored.
+- Each print: `fotos\AAAA-MM-DD\impresiones\photobooth_AAAAMMDD_HHMMSS_print.jpg`,
+  1200 x 1800 and marked 300 dpi.
+- Nothing is ever overwritten.
+
+The day folder is the event's day, which changes at 6 a.m., not at
+midnight: a party from 8 p.m. to 3 a.m. stays in one folder. It is set when
+"Comenzar evento" is pressed. If photos cannot be saved there (a missing USB
+drive, no permission), a red banner says "Las fotos NO se están guardando:
+…" until saving works again.
+
+**Yearly cleanup.** Each "Comenzar evento" deletes the day folders in
+`fotos` that are more than 12 months older than the event's day. They are
+deleted for good, not sent to the Recycle Bin. Only folders named exactly as
+a date are touched, never anything else in `fotos`. The event screen says
+what was done, for example "Se borraron 3 carpetas de fotos de hace más de
+un año." Copy the photos you want to keep for longer somewhere else.
+
+A wrong clock could delete the wrong folders, so nothing is deleted, and the
+event screen asks you to check the computer's date, when:
+
+- a folder is dated after today: "No se borraron fotos antiguas: hay
+  carpetas con fecha posterior a hoy. Revisa la fecha de la computadora.";
+- every dated folder except today's is more than a year old: "No se borraron
+  fotos antiguas porque todas tienen más de un año. Revisa la fecha de la
+  computadora." After a real year without events this blocks the cleanup
+  once; it runs at the next event.
+
+## Printer maintenance
+
+"Mantenimiento de la impresora", next to the printer list (Windows only),
+opens Canon's IJ Printer Assistant Tool, which has Cleaning, Deep Cleaning,
+Ink Flush, Nozzle Check and Print Head Alignment. Without that tool it opens
+the chosen printer's printing preferences, whose Maintenance tab has them.
+The program cannot start a cleaning by itself: Canon offers no way to.
+
+The line under the printer reminds the staff of the cleaning that needs no
+computer: "Limpieza rápida sin computadora: mantén presionado el botón
+REANUDAR/CANCELAR de la impresora y suéltalo cuando la luz de alarma
+parpadee 1 vez."
+
+## Controls
+
+| Who | Input | What happens |
+|---|---|---|
+| Guests | The button: Space, Enter, Page Down, Page Up, Right arrow, Down arrow (USB "big buttons" and presenter clickers send these keys), a mouse click or a screen tap | Starts a session on the guests' screen |
+| Operator | Holding the top-right corner of the guests' screen for 5 seconds | Asks "¿Volver a la configuración?" |
+| Operator | Esc twice within 2 seconds | On the guests' screen, back to the event screen; on the event screen, closes the program. One press only shows a hint |
+| Operator | "Probar otra cámara", or C | Tries the next camera; a message gives its number for `camera_index` |
+| Operator | R | Restarts the camera now |
+| Operator | F11 | Toggles fullscreen |
+
+Holding a key down does not start extra sessions. Presses are ignored during
+the countdown and "Procesando…", and for 1 second after "Comenzar evento",
+so a double tap or a second Enter on it starts nothing. On the event screen
+the guest button never starts anything: at worst it types a space, which is
+trimmed away. C, R and F11 work there only while no text field has the
+cursor. When the camera is not working, a press or tap on the guests' screen
+tries it again at once.
+
+## Settings
+
+Everything works without a settings file. To change something, copy
+`photobooth.example.toml` from this repository to `photobooth.toml` in the
+program's folder, and remove the `# ` in front of each setting you change.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `camera_index` | `0` | Which camera to use (see `--list-cameras`, or "Probar otra cámara") |
+| `camera_width` | `1920` | Preferred camera width; the closest mode the camera supports is used |
+| `camera_height` | `1080` | Preferred camera height |
+| `countdown_seconds` | `5` | Countdown before each photo, 1 to 10 |
+| `processing_seconds` | `20` | How long "Procesando…" stays on screen, 1 to 60 |
+| `output_dir` | `"fotos"` | Where photos are saved: one folder per day, with the prints in its `impresiones` folder |
+| `templates_dir` | `"plantillas"` | The templates offered on the event screen |
+| `fullscreen` | `true` | Start fullscreen (`--windowed` overrides it) |
+| `mirror_preview` | `true` | Show the live camera like a mirror; saved photos and prints are never mirrored |
+| `sound` | `true` | The countdown beeps and the photo sound (Windows only) |
+| `print_command` | `[]` | A program that prints each print instead of the event screen's printer (see below) |
+
+A setting with a problem (a wrong value, a value out of range, a misspelled
+name) is ignored and keeps its default, the other settings still apply, and
+a yellow banner names the problem. `review_seconds` and `print_template`,
+from the first version, no longer exist.
+
+Leave `print_command` empty on Windows. When it is set, it runs for each
+print instead of printing to the event screen's printer, on any system, and
+the event screen says "Se usa el comando de impresión de photobooth.toml."
+`{file}` is replaced by the print's path (or the path is added at the end
+when no argument has `{file}`). No shell is involved, so paths with spaces
+just work. On macOS and Linux it is the only way to print:
+
+```toml
+print_command = ["lp", "{file}"]
 ```
 
-Command-line flags (`cargo run --release -- --help`):
+Command-line flags (`photobooth --help`):
 
 | Flag | What it does |
 |---|---|
@@ -54,144 +305,95 @@ Command-line flags (`cargo run --release -- --help`):
 | `--list-cameras` | Print the cameras this computer can see (number and name), then exit |
 | `--windowed` | Run in a window instead of fullscreen |
 
-## Controls
-
-| Who | Input | What happens |
-|---|---|---|
-| Guests | Space, Enter, Page Down, Page Up, Right arrow, Down arrow | Start a session (USB "big buttons" and presenter clickers send these keys) |
-| Guests | Mouse click or screen tap | Start a session |
-| Operator | C | Switch to the next camera; the screen shows its number to put in `camera_index` |
-| Operator | R | Restart the camera now |
-| Operator | F11 | Toggle fullscreen |
-| Operator | Esc twice within 2 seconds | Quit (one press only shows a hint, so guests cannot close the booth) |
-
-Holding a key down does not start extra sessions, and presses during the
-countdown are ignored. When the camera has failed, pressing the button (or
-tapping) tries again at once.
-
-## Configuration
-
-Everything works without a settings file. To change something, copy
-`photobooth.example.toml` to `photobooth.toml` in the folder you start the
-booth from, and edit what you need. Every key is optional.
-
-| Key | Default | Meaning |
-|---|---|---|
-| `camera_index` | `0` | Which camera to use (see `--list-cameras`, or press C) |
-| `camera_width` | `1920` | Preferred camera width; the closest mode the camera supports is used |
-| `camera_height` | `1080` | Preferred camera height |
-| `countdown_seconds` | `3` | Countdown before each photo, 1 to 10 |
-| `review_seconds` | `5` | How long the finished print stays on screen, 1 to 30 |
-| `output_dir` | `"photos"` | Where photos are saved; prints go to its `prints` subfolder |
-| `fullscreen` | `true` | Start fullscreen (`--windowed` overrides it) |
-| `mirror_preview` | `true` | Show the live preview like a mirror; saved photos are never mirrored |
-| `print_template` | not set | Your print design (see below); not set means the built-in design |
-| `print_command` | `[]` | Program that prints each print (see below); empty means do not print |
-
-If the file has a typo, an unknown key or a value out of range, the booth
-still starts with the default settings and shows a yellow banner naming the
-problem.
-
-## Print templates
-
-A template is a PNG or JPEG image of the whole page. The booth finds the
-photo spots by itself: they are the large boxes filled with one solid color,
-like gray placeholder boxes (each at least 1% of the page and clearly
-rectangular). Boxes at the same height form a row, and every box in a row
-gets the same photo, top row first. So:
-
-- two strips of three boxes side by side = three photos per session, each
-  printed twice;
-- a single strip of four boxes = four photos per session.
-
-Photos are cropped from the center to the shape of the spots, and the live
-preview shows that same crop. Design the page at 300 dpi (1200 x 1800 pixels
-for 4x6), save it in this repository as `assets/print-template.png`, and set:
-
-```toml
-print_template = "assets/print-template.png"
-```
-
-If the file is missing or has no recognizable spots, the booth uses the
-built-in template and shows a yellow banner. The built-in template copies the
-geometry of the owner's design: two strips with three 431 x 430 photo spots,
-a dotted cut line down the middle, and two gold lines per strip framing the
-space for event text.
-
-## Printing
-
-Prints are always saved in `photos/prints/`. To also send each one to a
-printer, set `print_command` to the program and its arguments; `{file}` is
-replaced by the print's path (or the path is added at the end when no
-argument has `{file}`). No shell is involved, so paths with spaces just work.
-
-```toml
-# macOS and Linux (CUPS), default printer:
-print_command = ["lp", "{file}"]
-
-# Windows, default printer:
-print_command = ["mspaint", "/pt", "{file}"]
-```
-
-Prints are saved marked 300 dpi, the resolution templates are designed at,
-so programs that honor it print a 1200 x 1800 print at exactly 4x6 inches.
-
-If the command fails, a red message says so on screen and the booth goes on.
-Many photo printers' own software can also watch a "hot folder": point it at
-`photos/prints/` and leave `print_command` empty.
-
-## Before an event
-
-Do a dress rehearsal on the computer and webcam you will use:
-
-- [ ] Start the booth. If the wrong camera shows, press C until the right
-      one appears, then put its number in `camera_index`.
-- [ ] Unplug the webcam: the screen explains the problem. Plug it back in:
-      the preview returns by itself within a few seconds.
-- [ ] Run a full session and check the three photos in `photos/` and the
-      print in `photos/prints/`.
-- [ ] Print one page, cut it down the middle, and check the strips.
-- [ ] Turn off screen savers and sleep (see Troubleshooting).
-- [ ] Test the button or clicker guests will press.
-
 ## Troubleshooting
 
-**"The camera is not working".** Check the cable and that no other app (Zoom,
-Teams, OBS, the browser) is using the camera, then press the button or R. The
-booth also retries every few seconds by itself.
+**"No hay impresoras instaladas: las impresiones solo se guardarán."**
+Windows has no printer apart from virtual ones such as "Microsoft Print to
+PDF". Install Canon's driver, connect the printer and open the program
+again: it reads the printers when it starts. Meanwhile prints are still
+saved in `impresiones`.
 
-**Wrong camera.** Press C to cycle through cameras, or run
-`cargo run --release -- --list-cameras` and set `camera_index`.
+**A print failed.** A red message names the printer, the reason and the
+saved file, for example "No se pudo imprimir en «Canon G1010 series»:
+<motivo>. La impresión quedó guardada en
+impresiones\photobooth_…_print.jpg." The booth keeps going. Print that file
+by hand from the day's `impresiones` folder.
 
-**macOS asks for camera access.** Allow it. The permission belongs to the app
-you started the booth from (for example Terminal). If you denied it by
-mistake, turn it on in System Settings > Privacy & Security > Camera and
-restart the booth.
+**"¡Listo! Recoge tu foto en la impresora." but no print.** The job is in
+Windows' print queue: a printer that is off or out of paper prints it later.
+Canon's status monitor may show its own messages.
 
-**Linux: camera permission denied.** Add yourself to the `video` group
-(`sudo usermod -aG video $USER`), then log out and back in.
+**The print does not fill the paper.** Set 10x15 cm photo paper and
+borderless printing in the printer's preferences (see
+[First setup of the printer](#first-setup-of-the-printer)). For each print,
+the log has the printable area and the paper size Windows reported.
 
-**Black or frozen preview.** Check the lens cover or privacy shutter, close
-other camera apps and press R. If a camera stops sending pictures for five
-seconds, the booth treats it as failed and restarts it.
+**No sound.** Sound goes to Windows' default output device, which may be a
+monitor without speakers: choose the speakers in Windows' sound settings.
+Check also that `photobooth.toml` does not say `sound = false`.
 
-**Where are my photos?** The idle screen shows the full path ("Photos are
-saved in: ..."). A relative `output_dir` is relative to the folder you
-started the booth from. If photos cannot be saved there (missing USB stick,
-no permission), a red banner says "Photos are NOT being saved" until saving
-works again.
+**The date is wrong.** The event screen shows "Hoy es …". Fix the computer's
+date and time before "Comenzar evento": the photo folders and the yearly
+cleanup use it.
+
+**"La cámara no funciona".** Check the cable and that no other app (Zoom,
+Teams, OBS, the browser) is using the camera. The booth tries again every
+few seconds by itself; tap the screen or press the button to try at once.
+
+**Wrong camera.** Tap "Probar otra cámara" until the right one shows; the
+message gives its number to put in `camera_index`. Or run
+`photobooth --list-cameras`.
+
+**Black or frozen preview.** Check the lens cover or privacy shutter and
+close other camera apps. A camera that sends no picture for 5 seconds
+counts as not working and is restarted.
+
+**Where are my photos?** The event screen shows the folder ("Las fotos se
+guardan en: …"). A relative `output_dir` is relative to the folder the
+program started in.
 
 **The screen goes dark during the event.** Turn off the screen saver and
-display sleep in the operating system's power settings.
+sleep in Windows' power settings.
 
 **"Could not open the window".** The graphics driver needs OpenGL 2.0 or
 newer. Update the graphics driver.
 
-## Building from source
+**macOS asks for camera access.** Allow it. The permission belongs to the
+app you started the program from (for example Terminal). If you denied it
+by mistake, turn it on in System Settings > Privacy & Security > Camera and
+start the program again.
+
+**Linux: camera permission denied.** Add yourself to the `video` group
+(`sudo usermod -aG video $USER`), then log out and back in.
+
+## To check on the real booth
+
+These depend on the booth's hardware and can only be checked there:
+
+1. A print fills the 4x6 paper edge to edge when the printer is set to
+   borderless photo paper. If not, the log has the page geometry Windows
+   reported.
+2. The beeps are audible. Sound goes to Windows' default output device, and
+   a monitor without speakers may be the default.
+3. Canon's maintenance tool opens in front of the fullscreen program.
+4. Printing works with the printer chosen by name and shows no dialog.
+5. Everything from the first version, which has never run on a booth: the
+   webcam opens at its best mode, and the guest button starts a session.
+6. ñ and accented letters typed on the booth's keyboard reach the text
+   fields.
+7. Confetti and fireworks move smoothly on the booth's computer, and the
+   curtain appears within a few seconds of "Comenzar evento".
+8. On a touchscreen, tapping a text field opens the program's keyboard,
+   Windows' own touch keyboard does not pop up over it, and several keys
+   tapped quickly with a finger each reach the field.
+9. On a touchscreen, holding the top-right corner with a finger for 5
+   seconds shows the question, and quick taps there still start photos.
+
+## Development
 
 You need Rust 1.95 or newer (`rustup update`).
 
-- **Windows and macOS:** nothing else; `cargo build --release`.
+- **Windows and macOS:** nothing else.
 - **Linux:** install libclang first (the camera bindings are generated with
   it):
   - Debian, Ubuntu, Raspberry Pi OS: `sudo apt install libclang-dev`
@@ -200,54 +402,67 @@ You need Rust 1.95 or newer (`rustup update`).
   On a minimal Linux install without a desktop, the window also needs the
   `libxkbcommon-x11-0` package (X11).
 
-The program ends up in `target/release/photobooth` (`photobooth.exe` on
-Windows). Use `--release` for events: debug builds work but compose prints
-noticeably slower.
-
-## Project layout
-
-```
-src/
-  main.rs               start-up: flags, settings, the window
-  cli.rs                command-line flags
-  config.rs             photobooth.toml: defaults and validation
-  session.rs            the booth's state machine (countdown, photos, review)
-  storage.rs            saving JPEGs without ever overwriting
-  ui.rs                 the screen (egui)
-  camera/mod.rs         camera thread and frame sources
-  camera/webcam.rs      USB webcams (nokhwa)
-  camera/format.rs      ranking the camera modes
-  camera/test_pattern.rs  the --test-pattern image
-  print/layout.rs       templates and photo spot detection
-  print/compose.rs      filling the spots with photos
-  print/printer.rs      running the print command
-docs/superpowers/       design and implementation plan
-photobooth.example.toml every setting, with its default
-```
-
-## Development
-
 ```bash
+cargo run -- --test-pattern --windowed   # try it without a camera
+cargo run --release                      # what an event runs
 cargo test
-cargo fmt
+cargo fmt --all
 cargo clippy --all-targets -- -D warnings
 ```
 
-Continuous integration runs the formatting check, clippy and the tests on
-Ubuntu, Windows and macOS for every pull request. `CLAUDE.md` has notes for
-AI-assisted sessions, including how to check the screen without a display.
+The program ends up in `target/release/photobooth` (`photobooth.exe` on
+Windows). Use `--release` for events: debug builds compose prints noticeably
+slower.
 
-## Roadmap
+Continuous integration (`.github/workflows/ci.yml`) checks the formatting
+and runs clippy with `-D warnings` and the tests with `--locked` on Ubuntu,
+Windows and macOS, for every pull request and every push to `main`. The
+Windows job also builds the release program and uploads it as
+`photobooth-windows`. The Windows-only code (printing, sounds, opening the
+maintenance tool) is built only on Windows, so that job is what checks it.
+`CLAUDE.md` has notes for AI-assisted sessions, including how to check the
+screens without a display.
 
-Not built yet, and natural next steps:
+Project layout:
 
-- event text on the print, in the space under the photos;
+```
+src/
+  main.rs                 start-up: logging, flags, settings, the window
+  cli.rs                  command-line flags
+  config.rs               photobooth.toml: defaults, read setting by setting
+  event.rs                the event day, the text lines, colors, backgrounds, ultimo-evento.toml
+  session.rs              the booth's state machine (countdown, photos, "Procesando…")
+  storage.rs              saving JPEGs without overwriting, day folders, the yearly cleanup
+  sound.rs                the beeps (played on Windows)
+  camera/mod.rs           camera thread and frame sources
+  camera/webcam.rs        USB webcams (nokhwa)
+  camera/format.rs        ranking the camera modes
+  camera/test_pattern.rs  the --test-pattern image
+  print/layout.rs         templates, photo spots, text boxes, the included template
+  print/text.rs           the event text in Crimson Pro
+  print/compose.rs        filling the photo spots and drawing the text
+  print/printer.rs        where a print goes, page placement, maintenance
+  print/windows.rs        Windows printing (GDI), the printer list, the shell
+  ui/mod.rs               the app: the two screens, the camera, background jobs, input
+  ui/event_screen.rs      the event screen
+  ui/widgets.rs           the event screen's lists and buttons
+  ui/keyboard.rs          the on-screen keyboard
+  ui/booth_screen.rs      the guests' screen
+  ui/backdrop.rs          the curtain, the confetti and the fireworks
+assets/                   the included template, the font and its license
+docs/superpowers/         designs, plans and the mockups of the screens
+photobooth.example.toml   every setting, with its default
+```
+
+## Not built yet
+
 - other layouts, such as a 2x2 grid of four different photos;
 - overlays and frames, GIF / boomerang / video;
 - sharing (QR code, email, cloud);
 - DSLR cameras (gphoto2, Canon EDSDK);
-- an in-app settings screen, installers and release builds.
+- an installer, or starting with Windows.
 
 ## License
 
-Not chosen yet.
+Not chosen yet. The Crimson Pro font in `assets/fonts/` is under the SIL Open
+Font License 1.1 (`assets/fonts/OFL.txt`).
