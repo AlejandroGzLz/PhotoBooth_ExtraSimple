@@ -315,6 +315,222 @@ pub fn delete_leftovers(files: &ProgramFiles) -> bool {
     left
 }
 
+/// What "Revisar el programa" found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)] // used from Task 8
+pub struct Checked {
+    /// The running file.
+    pub running: FileState,
+    /// The backup when running as the main program, the main program when
+    /// running as the backup, as found before any backup was made.
+    pub other: FileState,
+    /// Whether the two files are the same build.
+    pub same_build: bool,
+    /// The result of making the backup, when it was made.
+    pub backup_made: Option<Result<(), String>>,
+}
+
+/// Checks both files fully. As the main program, an intact program makes the
+/// backup unless the backup is intact and the same build.
+#[allow(dead_code)] // used from Task 8
+pub fn check_program(files: &ProgramFiles) -> Checked {
+    let running = match check_file(&files.running) {
+        FileState::Missing => {
+            FileState::Unreadable("no se encontró el archivo del programa".into())
+        }
+        state => state,
+    };
+    let other_path = if files.as_backup {
+        &files.main
+    } else {
+        &files.backup
+    };
+    let other = check_file(other_path);
+    let same = same_build(&files.running, other_path);
+    let up_to_date = matches!(other, FileState::Intact { .. }) && same;
+    let backup_made =
+        (!files.as_backup && matches!(running, FileState::Intact { .. }) && !up_to_date)
+            .then(|| make_backup(files));
+    match &backup_made {
+        Some(Ok(())) => log::info!("Made the backup {}", files.backup.display()),
+        Some(Err(e)) => log::warn!("Could not make the backup: {e}"),
+        None => {}
+    }
+    Checked {
+        running,
+        other,
+        same_build: same,
+        backup_made,
+    }
+}
+
+/// How a line of a result looks: good (green), a problem (red) or a note.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)] // used from Task 8
+pub enum Tone {
+    Good,
+    Problem,
+    Note,
+}
+
+/// The lines the panel shows for a check, and whether it offers the reinstall.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)] // used from Task 8
+pub struct CheckMessage {
+    pub lines: Vec<(String, Tone)>,
+    pub offer_reinstall: bool,
+}
+
+const NOT_SEALED: &str =
+    "Este programa no se puede revisar porque no es una copia descargada de GitHub.";
+
+/// The result of a check in Spanish, by the two tables of the maintenance
+/// design (decision 5). `windows` says whether "Reparar Windows" exists.
+#[allow(dead_code)] // used from Task 8
+pub fn check_message(checked: &Checked, as_backup: bool, windows: bool) -> CheckMessage {
+    use FileState::{Damaged, Intact, Missing, NotSealed, Unreadable};
+    use Tone::{Good, Note, Problem};
+    let line = |text: &str, tone| (text.to_string(), tone);
+    let mut lines = Vec::new();
+    let mut offer_reinstall = false;
+    match &checked.running {
+        Unreadable(_) | Missing => {
+            let why = match &checked.running {
+                Unreadable(why) => why.as_str(),
+                _ => "no se encontró el archivo del programa",
+            };
+            lines.push(line(
+                &format!("No se pudo revisar el programa: {why}."),
+                Problem,
+            ));
+        }
+        NotSealed if as_backup => lines.push(line(NOT_SEALED, Note)),
+        NotSealed => {
+            if let Intact { version } = &checked.other {
+                offer_reinstall = true;
+                lines.push(line(
+                    &format!("{NOT_SEALED} Si falla, toca «Reinstalar el programa» para poner el respaldo."),
+                    Note,
+                ));
+                if !checked.same_build {
+                    lines.push(other_build_line(version));
+                }
+            } else {
+                lines.push(line(NOT_SEALED, Note));
+            }
+        }
+        Damaged if as_backup => {
+            if matches!(checked.other, Intact { .. }) {
+                lines.push(line(
+                    "El respaldo que estás usando está dañado. Ciérralo y abre photobooth.exe.",
+                    Problem,
+                ));
+            } else {
+                lines.push(line(
+                    "El respaldo y el programa principal están dañados. Hay que descargar el programa otra vez.",
+                    Problem,
+                ));
+            }
+        }
+        Damaged => {
+            if let Intact { version } = &checked.other {
+                offer_reinstall = true;
+                lines.push(line(
+                    "El programa está dañado. El respaldo está bien: toca «Reinstalar el programa».",
+                    Problem,
+                ));
+                if !checked.same_build {
+                    lines.push(other_build_line(version));
+                }
+            } else {
+                // No good backup (missing, damaged, not sealed or unreadable).
+                lines.push(line(
+                    "El programa está dañado y no hay un respaldo bueno. Hay que descargar el programa otra vez.",
+                    Problem,
+                ));
+            }
+        }
+        Intact { .. } if as_backup => {
+            const USING: &str = "Estás usando el respaldo.";
+            match &checked.other {
+                Intact { .. } if checked.same_build => {
+                    lines.push(line(
+                        &format!("{USING} El programa principal está bien."),
+                        Good,
+                    ));
+                    if windows {
+                        lines.push(line("Si no abre, prueba «Reparar Windows».", Note));
+                    }
+                }
+                Intact { version } => {
+                    offer_reinstall = true;
+                    lines.push(line(
+                        &format!(
+                            "{USING} El programa principal está bien, pero es otra versión: la {}. Si no abre, toca «Reinstalar el programa» para poner la versión de este respaldo en su lugar.",
+                            version_phrase(version)
+                        ),
+                        Note,
+                    ));
+                }
+                Damaged | Unreadable(_) => {
+                    offer_reinstall = true;
+                    lines.push(line(
+                        &format!("{USING} El programa principal está dañado: toca «Reinstalar el programa»."),
+                        Problem,
+                    ));
+                }
+                Missing => {
+                    offer_reinstall = true;
+                    lines.push(line(
+                        &format!(
+                            "{USING} El programa principal no está: toca «Reinstalar el programa»."
+                        ),
+                        Problem,
+                    ));
+                }
+                NotSealed => {
+                    offer_reinstall = true;
+                    lines.push(line(
+                        &format!("{USING} El programa principal no se puede revisar: toca «Reinstalar el programa» para cambiarlo por el respaldo."),
+                        Note,
+                    ));
+                }
+            }
+        }
+        Intact { .. } => match &checked.backup_made {
+            Some(Err(why)) => lines.push(line(
+                &format!("El programa está bien, pero no se pudo hacer el respaldo: {why}."),
+                Problem,
+            )),
+            Some(Ok(())) => {
+                let text = match &checked.other {
+                    Missing => "El programa está bien. No había respaldo, así que hice uno.",
+                    Intact { .. } => {
+                        "El programa está bien. El respaldo era de otra versión, así que lo actualicé."
+                    }
+                    _ => {
+                        "El programa está bien. El respaldo estaba dañado, así que hice uno nuevo."
+                    }
+                };
+                lines.push(line(text, Good));
+            }
+            None => lines.push(line("El programa está bien. El respaldo también.", Good)),
+        },
+    }
+    CheckMessage {
+        lines,
+        offer_reinstall,
+    }
+}
+
+/// "El respaldo es la versión del <fecha> (<commit>)."
+fn other_build_line(version: &str) -> (String, Tone) {
+    (
+        format!("El respaldo es la versión {}.", version_phrase(version)),
+        Tone::Note,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -621,5 +837,310 @@ mod tests {
         let files = booth(dir.path(), &old_name(), b"MZ");
         assert!(!delete_leftovers(&files));
         assert!(files.running.exists());
+    }
+
+    fn intact(version: &str) -> FileState {
+        FileState::Intact {
+            version: version.into(),
+        }
+    }
+
+    fn checked(
+        running: FileState,
+        other: FileState,
+        same_build: bool,
+        backup_made: Option<Result<(), String>>,
+    ) -> Checked {
+        Checked {
+            running,
+            other,
+            same_build,
+            backup_made,
+        }
+    }
+
+    fn lines(lines: &[(&str, Tone)]) -> Vec<(String, Tone)> {
+        lines
+            .iter()
+            .map(|(text, tone)| (text.to_string(), *tone))
+            .collect()
+    }
+
+    #[test]
+    fn results_running_as_the_main_program() {
+        use FileState::{Damaged, Missing, NotSealed, Unreadable};
+        use Tone::{Good, Note, Problem};
+        const REPLACED: &str =
+            "El programa está bien. El respaldo estaba dañado, así que hice uno nuevo.";
+        const USE_BACKUP: &str =
+            "El programa está dañado. El respaldo está bien: toca «Reinstalar el programa».";
+        const DOWNLOAD: &str = "El programa está dañado y no hay un respaldo bueno. Hay que descargar el programa otra vez.";
+        let made = || Some(Ok(()));
+        let rows = [
+            (
+                checked(intact(V1), intact(V1), true, None),
+                lines(&[("El programa está bien. El respaldo también.", Good)]),
+                false,
+            ),
+            (
+                checked(intact(V1), Missing, false, made()),
+                lines(&[(
+                    "El programa está bien. No había respaldo, así que hice uno.",
+                    Good,
+                )]),
+                false,
+            ),
+            (
+                checked(intact(V1), Damaged, false, made()),
+                lines(&[(REPLACED, Good)]),
+                false,
+            ),
+            (
+                checked(intact(V1), NotSealed, false, made()),
+                lines(&[(REPLACED, Good)]),
+                false,
+            ),
+            (
+                checked(intact(V1), Unreadable("x".into()), false, made()),
+                lines(&[(REPLACED, Good)]),
+                false,
+            ),
+            (
+                checked(intact(V1), intact(V2), false, made()),
+                lines(&[(
+                    "El programa está bien. El respaldo era de otra versión, así que lo actualicé.",
+                    Good,
+                )]),
+                false,
+            ),
+            (
+                checked(intact(V1), Missing, false, Some(Err("disco lleno".into()))),
+                lines(&[(
+                    "El programa está bien, pero no se pudo hacer el respaldo: disco lleno.",
+                    Problem,
+                )]),
+                false,
+            ),
+            (
+                checked(Damaged, intact(V1), true, None),
+                lines(&[(USE_BACKUP, Problem)]),
+                true,
+            ),
+            (
+                checked(Damaged, intact(V2), false, None),
+                lines(&[
+                    (USE_BACKUP, Problem),
+                    (
+                        "El respaldo es la versión del 6 de diciembre de 2026 (1234567).",
+                        Note,
+                    ),
+                ]),
+                true,
+            ),
+            (
+                checked(Damaged, Missing, false, None),
+                lines(&[(DOWNLOAD, Problem)]),
+                false,
+            ),
+            (
+                checked(Damaged, Damaged, false, None),
+                lines(&[(DOWNLOAD, Problem)]),
+                false,
+            ),
+            (
+                checked(NotSealed, intact(V1), false, None),
+                lines(&[
+                    (
+                        "Este programa no se puede revisar porque no es una copia descargada de GitHub. Si falla, toca «Reinstalar el programa» para poner el respaldo.",
+                        Note,
+                    ),
+                    (
+                        "El respaldo es la versión del 5 de diciembre de 2026 (5ad7492).",
+                        Note,
+                    ),
+                ]),
+                true,
+            ),
+            (
+                checked(NotSealed, Missing, false, None),
+                lines(&[(
+                    "Este programa no se puede revisar porque no es una copia descargada de GitHub.",
+                    Note,
+                )]),
+                false,
+            ),
+            (
+                checked(
+                    Unreadable("acceso denegado".into()),
+                    intact(V1),
+                    false,
+                    None,
+                ),
+                lines(&[("No se pudo revisar el programa: acceso denegado.", Problem)]),
+                false,
+            ),
+        ];
+        for (input, expected, offer) in rows {
+            let message = check_message(&input, false, true);
+            assert_eq!(
+                (message.lines, message.offer_reinstall),
+                (expected, offer),
+                "{input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn results_running_as_the_backup() {
+        use FileState::{Damaged, Missing, NotSealed, Unreadable};
+        use Tone::{Good, Note, Problem};
+        const FINE: &str = "Estás usando el respaldo. El programa principal está bien.";
+        const BROKEN: &str = "Estás usando el respaldo. El programa principal está dañado: toca «Reinstalar el programa».";
+        let rows = [
+            (
+                checked(intact(V1), intact(V1), true, None),
+                true,
+                lines(&[
+                    (FINE, Good),
+                    ("Si no abre, prueba «Reparar Windows».", Note),
+                ]),
+                false,
+            ),
+            (
+                checked(intact(V1), intact(V1), true, None),
+                false,
+                lines(&[(FINE, Good)]),
+                false,
+            ),
+            (
+                checked(intact(V1), intact(V2), false, None),
+                true,
+                lines(&[(
+                    "Estás usando el respaldo. El programa principal está bien, pero es otra versión: la del 6 de diciembre de 2026 (1234567). Si no abre, toca «Reinstalar el programa» para poner la versión de este respaldo en su lugar.",
+                    Note,
+                )]),
+                true,
+            ),
+            (
+                checked(intact(V1), Damaged, false, None),
+                true,
+                lines(&[(BROKEN, Problem)]),
+                true,
+            ),
+            (
+                checked(intact(V1), Unreadable("x".into()), false, None),
+                true,
+                lines(&[(BROKEN, Problem)]),
+                true,
+            ),
+            (
+                checked(intact(V1), Missing, false, None),
+                true,
+                lines(&[(
+                    "Estás usando el respaldo. El programa principal no está: toca «Reinstalar el programa».",
+                    Problem,
+                )]),
+                true,
+            ),
+            (
+                checked(intact(V1), NotSealed, false, None),
+                true,
+                lines(&[(
+                    "Estás usando el respaldo. El programa principal no se puede revisar: toca «Reinstalar el programa» para cambiarlo por el respaldo.",
+                    Note,
+                )]),
+                true,
+            ),
+            (
+                checked(Damaged, intact(V1), false, None),
+                true,
+                lines(&[(
+                    "El respaldo que estás usando está dañado. Ciérralo y abre photobooth.exe.",
+                    Problem,
+                )]),
+                false,
+            ),
+            (
+                checked(Damaged, Missing, false, None),
+                true,
+                lines(&[(
+                    "El respaldo y el programa principal están dañados. Hay que descargar el programa otra vez.",
+                    Problem,
+                )]),
+                false,
+            ),
+            (
+                checked(NotSealed, intact(V1), false, None),
+                true,
+                lines(&[(
+                    "Este programa no se puede revisar porque no es una copia descargada de GitHub.",
+                    Note,
+                )]),
+                false,
+            ),
+            (
+                checked(Unreadable("acceso denegado".into()), Missing, false, None),
+                true,
+                lines(&[("No se pudo revisar el programa: acceso denegado.", Problem)]),
+                false,
+            ),
+        ];
+        for (input, windows, expected, offer) in rows {
+            let message = check_message(&input, true, windows);
+            assert_eq!(
+                (message.lines, message.offer_reinstall),
+                (expected, offer),
+                "{input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn checking_the_main_program_makes_a_missing_backup_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = booth(dir.path(), &main_name(), &sealed(b"MZ", V1));
+        assert_eq!(
+            check_program(&files),
+            checked(intact(V1), FileState::Missing, false, Some(Ok(())))
+        );
+        assert_eq!(fs::read(&files.backup).unwrap(), sealed(b"MZ", V1));
+        assert_eq!(
+            check_program(&files),
+            checked(intact(V1), intact(V1), true, None)
+        );
+    }
+
+    #[test]
+    fn checking_a_damaged_program_makes_no_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = booth(dir.path(), &main_name(), &damaged(b"MZ", V1));
+        fs::write(&files.backup, sealed(b"MZ old", V2)).unwrap();
+        assert_eq!(
+            check_program(&files),
+            checked(FileState::Damaged, intact(V2), false, None)
+        );
+        assert_eq!(fs::read(&files.backup).unwrap(), sealed(b"MZ old", V2));
+    }
+
+    #[test]
+    fn checking_from_the_backup_makes_no_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = booth(dir.path(), &backup_name(), &sealed(b"MZ", V1));
+        assert_eq!(
+            check_program(&files),
+            checked(intact(V1), FileState::Missing, false, None)
+        );
+        assert!(!files.main.exists());
+    }
+
+    #[test]
+    fn a_missing_program_file_cannot_be_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = ProgramFiles::for_exe(&dir.path().join(main_name()));
+        let running = check_program(&files).running;
+        assert_eq!(
+            running,
+            FileState::Unreadable("no se encontró el archivo del programa".into())
+        );
     }
 }
