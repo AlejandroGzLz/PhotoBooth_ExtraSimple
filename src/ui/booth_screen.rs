@@ -1,22 +1,25 @@
 //! The guest screen: what the booth shows and does while guests use it.
 
+use std::f32::consts::{FRAC_PI_2, TAU};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::Local;
 use eframe::egui::{
-    self, Color32, CornerRadius, Painter, Pos2, Rect, Stroke, StrokeKind, epaint::Shadow, pos2,
-    vec2,
+    self, Align, Color32, ColorImage, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, StrokeKind,
+    TextureHandle, TextureOptions, Vec2, epaint::Shadow, pos2, text::LayoutJob, vec2,
 };
 use image::RgbImage;
 
+use super::backdrop::{Confetti, Fireworks, curtain_fabric, curtain_trim, ground};
 use super::{
     CameraHandle, ERROR_RED, LONG_TOAST, PHOTO_QUALITY, Phase, PhotoboothApp, Picture,
-    PrintProgress, PrintTarget, Report, SOFT_WHITE, Session, centered_text, compose_print,
-    cover_crop, fit_rect, label, print_error_message, print_target, send_print, set_picture,
-    shown_status, storage,
+    PrintProgress, PrintTarget, Report, SOFT_WHITE, Session, compose_print, cover_crop, fit_rect,
+    label_box, print_error_message, print_target, send_print, set_picture, shown_status, storage,
+    texture_image,
 };
 use crate::camera::CameraStatus;
+use crate::event::Background;
 use crate::print::compose::crop_to_shape;
 use crate::session::Action;
 use crate::sound::Sound;
@@ -137,69 +140,38 @@ impl PhotoboothApp {
         status: &CameraStatus,
         now: Instant,
     ) {
-        painter.rect_filled(screen, 0.0, Color32::BLACK);
-        let h = screen.height();
-        let band = Rect::from_min_max(pos2(screen.left(), screen.bottom() - 0.17 * h), screen.max);
+        self.paint_scenery(painter, screen);
+        let (h, s) = (screen.height(), design_scale(screen));
+        let layout = booth_layout(screen, self.setup.layout.photo_shape());
         let banners = self.layout_banners(painter, screen);
-        let content_top = banners
-            .last()
-            .map_or(screen.top(), |(rect, ..)| rect.bottom());
         let phase = self.booth.phase();
         let camera_ready = matches!(status, CameraStatus::Running { .. }) && self.preview.is_some();
+        let (live, mirror) = (self.preview.as_ref(), self.config.mirror_preview);
         match phase {
             Phase::Idle | Phase::Countdown { .. } if !camera_ready => {
                 let shown = shown_status(status.clone(), &self.previous_failure);
                 paint_camera_status(painter, screen, &shown);
             }
             Phase::Idle => {
-                self.paint_photo(
-                    painter,
-                    self.preview.as_ref(),
-                    screen,
-                    self.config.mirror_preview,
-                );
-                painter.rect_filled(band, 0.0, Color32::from_black_alpha(170));
-                let x = band.center().x;
-                centered_text(
-                    painter,
-                    pos2(x, band.top() + 0.065 * h),
-                    idle_prompt(self.booth.shots()),
-                    0.045 * h,
-                    Color32::WHITE,
-                    0.95 * screen.width(),
-                );
+                self.paint_frame(painter, layout.frame, live, mirror, s);
+                let prompt = idle_prompt(self.booth.shots());
+                paint_caption(painter, layout.caption, 0.0, prompt, 34.0 * s, s);
             }
             Phase::Countdown { shot, .. } => {
-                self.paint_photo(
-                    painter,
-                    self.preview.as_ref(),
-                    screen,
-                    self.config.mirror_preview,
-                );
-                if let Some(number) = self.booth.countdown_number(now) {
-                    painter.circle_filled(
-                        screen.center(),
-                        0.22 * h,
-                        Color32::from_black_alpha(140),
-                    );
-                    centered_text(
-                        painter,
-                        screen.center(),
-                        number.to_string(),
-                        0.32 * h,
-                        Color32::WHITE,
-                        screen.width(),
-                    );
+                self.paint_frame(painter, layout.frame, live, mirror, s);
+                let number = self.booth.countdown_number(now);
+                if let (Some(number), Some(left)) = (number, self.booth.countdown_left(now)) {
+                    paint_dial(painter, layout.dial, number, ring_left(left), s);
                 }
-                self.paint_shot_number(painter, screen, content_top, shot);
+                self.paint_shot_number(painter, layout.caption, shot, s);
             }
             Phase::Captured { shot, .. } => {
-                self.paint_photo(painter, self.captured.as_ref(), screen, false);
+                self.paint_frame(painter, layout.frame, self.captured.as_ref(), false, s);
                 let alpha = (self.booth.flash_alpha(now) * 255.0).round() as u8;
                 if alpha > 0 {
                     painter.rect_filled(screen, 0.0, Color32::from_white_alpha(alpha));
                 }
-                self.paint_shot_number(painter, screen, content_top, shot);
+                self.paint_shot_number(painter, layout.caption, shot, s);
             }
             Phase::Processing { .. } => self.paint_processing(painter, screen, now),
         }
@@ -209,15 +181,17 @@ impl PhotoboothApp {
             } else {
                 Color32::from_black_alpha(200)
             };
-            label(
+            let center = pos2(screen.center().x, screen.bottom() - 0.23 * h);
+            let (pos, galley) = label_box(
                 painter,
-                pos2(screen.center().x, band.top() - 0.06 * h),
+                center,
                 &toast.text,
                 0.03 * h,
-                Color32::WHITE,
+                IVORY,
                 fill,
                 0.9 * screen.width(),
             );
+            paint_shadowed(painter, pos, galley, IVORY, s);
         }
         for (rect, galley, fill, color) in banners {
             painter.rect_filled(rect, 0.0, fill);
@@ -225,7 +199,121 @@ impl PhotoboothApp {
                 rect.center().x - galley.size().x / 2.0,
                 rect.top() + (rect.height() - galley.size().y) / 2.0,
             );
-            painter.galley(pos, galley, color);
+            paint_shadowed(painter, pos, galley, color, s);
+        }
+    }
+
+    /// Gets the background ready for this frame: the ground's texture, a job
+    /// that draws the curtain's fabric for the screen's size, or the confetti
+    /// and fireworks moved on by the time since the last frame.
+    pub(super) fn update_scenery(&mut self, ctx: &egui::Context, screen: Rect, now: Instant) {
+        let background = self.setup.background;
+        let festejo = matches!(self.booth.phase(), Phase::Processing { .. });
+        let scenery = &mut self.scenery;
+        if scenery
+            .ground
+            .as_ref()
+            .is_none_or(|(made_for, _)| *made_for != background)
+        {
+            let texture = ctx.load_texture("ground", ground(background), TextureOptions::LINEAR);
+            scenery.ground = Some((background, texture));
+        }
+        let dt = scenery.last_step.map_or(0.0, |last| {
+            now.saturating_duration_since(last)
+                .min(MAX_STEP)
+                .as_secs_f32()
+        });
+        scenery.last_step = Some(now);
+        // Stepped at the screen's size in points, which stays the same from
+        // frame to frame: the fireworks make their stars again whenever the
+        // size changes.
+        match background {
+            Background::RedCurtain => self.request_curtain(ctx, screen),
+            Background::Confetti => {
+                scenery.confetti.step(dt, screen.size(), festejo);
+                ctx.request_repaint();
+            }
+            Background::Fireworks => {
+                scenery.fireworks.step(dt, screen.size(), festejo);
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    /// Starts a job that draws the curtain's fabric, closed and open, at the
+    /// screen's size in pixels, unless it is drawn or being drawn.
+    fn request_curtain(&mut self, ctx: &egui::Context, screen: Rect) {
+        let pixels = (screen.size() * ctx.pixels_per_point()).round();
+        if pixels.x < 2.0 || pixels.y < 2.0 {
+            return;
+        }
+        let size = [pixels.x as u32, pixels.y as u32];
+        if !self.scenery.curtain.needs_job(size) {
+            return;
+        }
+        let max_side = ctx.input(|i| i.max_texture_side);
+        let spawned = self.spawn_job(ctx, "draw curtain", move |report| {
+            let started = Instant::now();
+            let [width, height] = size;
+            let fabric = [0.0, 1.0]
+                .map(|open| texture_image(&curtain_fabric(width, height, open), max_side));
+            log::info!(
+                "Drew the curtain at {width} x {height} in {:.1} s",
+                started.elapsed().as_secs_f32()
+            );
+            report(Report::CurtainDrawn { size, fabric });
+        });
+        if spawned.is_err() {
+            // Only a computer out of resources fails to start a thread. The
+            // cache keeps waiting for this job, so no job is tried again on
+            // every frame and the plain ground stays.
+            log::warn!("The curtain stays plain");
+        }
+    }
+
+    /// A curtain job ended: its fabric is kept if the screen still has the
+    /// size it was drawn for.
+    pub(super) fn curtain_drawn(
+        &mut self,
+        ctx: &egui::Context,
+        size: [u32; 2],
+        fabric: [ColorImage; 2],
+    ) {
+        if !self.scenery.curtain.finished(size) {
+            log::info!("Dropped a curtain drawn for an earlier window size");
+            return;
+        }
+        let [closed, open] = fabric;
+        self.scenery.fabric = Some([
+            ctx.load_texture("curtain closed", closed, TextureOptions::LINEAR),
+            ctx.load_texture("curtain open", open, TextureOptions::LINEAR),
+        ]);
+    }
+
+    /// The background over the whole screen: the curtain's fabric and its
+    /// trim (the plain ground until the fabric is drawn), open during
+    /// "Procesando…"; or the ground under the confetti or the fireworks.
+    fn paint_scenery(&self, painter: &Painter, screen: Rect) {
+        let scenery = &self.scenery;
+        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        let open = matches!(self.booth.phase(), Phase::Processing { .. });
+        let background = self.setup.background;
+        if background == Background::RedCurtain
+            && scenery.curtain.ready()
+            && let Some([closed_fabric, open_fabric]) = &scenery.fabric
+        {
+            let fabric = if open { open_fabric } else { closed_fabric };
+            painter.image(fabric.id(), screen, whole, Color32::WHITE);
+            painter.extend(curtain_trim(screen, if open { 1.0 } else { 0.0 }));
+            return;
+        }
+        if let Some((_, ground)) = &scenery.ground {
+            painter.image(ground.id(), screen, whole, Color32::WHITE);
+        }
+        match background {
+            Background::RedCurtain => {}
+            Background::Confetti => painter.extend(scenery.confetti.shapes(screen.min)),
+            Background::Fireworks => painter.extend(scenery.fireworks.shapes(screen.min)),
         }
     }
 
@@ -290,36 +378,204 @@ impl PhotoboothApp {
         }
     }
 
-    /// A camera picture cropped to the shape of the print's photo spots.
-    fn paint_photo(&self, painter: &Painter, picture: Option<&Picture>, area: Rect, mirror: bool) {
-        let Some(picture) = picture else {
-            return;
+    /// The camera's frame: its shadow, `picture` in it cropped to the shape
+    /// of the print's photo spots (flipped left to right with `mirror`), and
+    /// its gold border.
+    fn paint_frame(
+        &self,
+        painter: &Painter,
+        frame: Rect,
+        picture: Option<&Picture>,
+        mirror: bool,
+        s: f32,
+    ) {
+        let shadow = Shadow {
+            offset: [0, (18.0 * s) as i8],
+            blur: (50.0 * s) as u8,
+            spread: 0,
+            color: Color32::from_black_alpha(166),
         };
-        let (spot_width, spot_height) = self.setup.layout.photo_shape();
-        let crop = cover_crop(picture.width, picture.height, spot_width, spot_height);
-        let rect = fit_rect(vec2(crop.2 as f32, crop.3 as f32), area);
-        let uv = crop_uv(crop, picture.width, picture.height, mirror);
-        painter.image(picture.texture.id(), rect, uv, Color32::WHITE);
+        painter.add(shadow.as_shape(frame, 0.0));
+        if let Some(picture) = picture {
+            let (spot_width, spot_height) = self.setup.layout.photo_shape();
+            let crop = cover_crop(picture.width, picture.height, spot_width, spot_height);
+            let uv = crop_uv(crop, picture.width, picture.height, mirror);
+            painter.image(picture.texture.id(), frame, uv, Color32::WHITE);
+        }
+        painter.rect_stroke(frame, 0.0, Stroke::new(3.0 * s, GOLD), StrokeKind::Inside);
     }
 
-    fn paint_shot_number(&self, painter: &Painter, screen: Rect, top: f32, shot: u32) {
-        let h = screen.height();
-        label(
-            painter,
-            pos2(screen.center().x, top + 0.06 * h),
-            &format!("Foto {shot} de {}", self.booth.shots()),
-            0.05 * h,
-            Color32::WHITE,
-            Color32::from_black_alpha(150),
-            screen.width(),
-        );
+    /// "Foto 1 de 3" under the frame.
+    fn paint_shot_number(&self, painter: &Painter, caption: Rect, shot: u32, s: f32) {
+        let text = format!("Foto {shot} de {}", self.booth.shots());
+        paint_caption(painter, caption, 12.0 * s, text, 38.0 * s, s);
     }
+}
+
+/// What the booth screen keeps for its background between frames. The
+/// background itself is chosen for the event ([`super::EventSetup`]).
+pub struct Scenery {
+    curtain: CurtainCache,
+    /// The curtain's fabric, closed and open, drawn for the size `curtain`
+    /// remembers as made.
+    fabric: Option<[TextureHandle; 2]>,
+    /// The plain ground of a background, stretched over the screen.
+    ground: Option<(Background, TextureHandle)>,
+    confetti: Confetti,
+    fireworks: Fireworks,
+    /// When the last frame was painted, to move the confetti and fireworks
+    /// on by the time since.
+    last_step: Option<Instant>,
+}
+
+impl Scenery {
+    pub fn new() -> Scenery {
+        // Fixed seeds: the motion need not differ from one run to the next.
+        Scenery {
+            curtain: CurtainCache::default(),
+            fabric: None,
+            ground: None,
+            confetti: Confetti::new(1),
+            fireworks: Fireworks::new(1),
+            last_step: None,
+        }
+    }
+}
+
+/// Confetti and fireworks move on by the time since the last frame, but by
+/// no more than this after a pause.
+const MAX_STEP: Duration = Duration::from_millis(50);
+
+/// Which curtain the screen wants and which is made, so that the slow fabric
+/// is drawn by one job at a time, once per screen size.
+#[derive(Default)]
+pub struct CurtainCache {
+    /// The size in pixels the screen last asked for.
+    wanted: Option<[u32; 2]>,
+    /// The size the fabric at hand was drawn for.
+    made: Option<[u32; 2]>,
+    running: bool,
+}
+
+impl CurtainCache {
+    /// Remembers `size` as the one wanted. True, and a job counts as running,
+    /// when no job runs and the curtain for `size` is not made yet.
+    pub fn needs_job(&mut self, size: [u32; 2]) -> bool {
+        self.wanted = Some(size);
+        if self.running || self.made == Some(size) {
+            return false;
+        }
+        self.running = true;
+        true
+    }
+
+    /// The job ended with a curtain drawn for `size`: true to keep it, as it
+    /// is the size wanted; false to drop one drawn for an old size.
+    pub fn finished(&mut self, size: [u32; 2]) -> bool {
+        self.running = false;
+        let keep = self.wanted == Some(size);
+        if keep {
+            self.made = Some(size);
+        }
+        keep
+    }
+
+    /// Whether the curtain for the wanted size is made.
+    pub fn ready(&self) -> bool {
+        self.made.is_some() && self.made == self.wanted
+    }
+}
+
+/// Where the start and the countdown put things.
+pub struct BoothLayout {
+    /// The camera's gold frame, in the shape of the print's photos.
+    pub frame: Rect,
+    /// The prompt, or "Foto 1 de 3", under the frame.
+    pub caption: Rect,
+    /// The countdown's dark circle, over the frame.
+    pub dial: Rect,
+}
+
+/// `Telon-Inicio.dc.html` and `Telon-Cuenta.dc.html`, whose places the three
+/// backgrounds share: the frame is `photo_shape` fitted and centered in
+/// (405, 128, 470 x 470) of the design, the caption is (330, 612, 620 x 78)
+/// and the dial is 300 x 300, centered on the frame.
+pub fn booth_layout(screen: Rect, photo_shape: (u32, u32)) -> BoothLayout {
+    let design = |x: f32, y: f32, w: f32, h: f32| {
+        from_design(screen, Rect::from_min_size(pos2(x, y), vec2(w, h)))
+    };
+    let (width, height) = photo_shape;
+    let frame = fit_rect(
+        vec2(width as f32, height as f32),
+        design(405.0, 128.0, 470.0, 470.0),
+    );
+    BoothLayout {
+        frame,
+        caption: design(330.0, 612.0, 620.0, 78.0),
+        dial: Rect::from_center_size(frame.center(), Vec2::splat(300.0 * design_scale(screen))),
+    }
+}
+
+/// The part of the countdown's ring still shown with `left` of the countdown
+/// to go: full when a number appears, empty when its second ends. Counted in
+/// whole milliseconds, as the number is.
+pub fn ring_left(left: Duration) -> f32 {
+    match left.as_millis() {
+        0 => 0.0,
+        millis => ((millis - 1) % 1000 + 1) as f32 / 1000.0,
+    }
+}
+
+/// The countdown's dial in `dial`: a dark circle, the ring's track, from the
+/// top and clockwise the `ring` part of the ring still shown, with round
+/// ends, and the number.
+fn paint_dial(painter: &Painter, dial: Rect, number: u64, ring: f32, s: f32) {
+    let center = dial.center();
+    painter.circle_filled(center, dial.width() / 2.0, DIAL);
+    let radius = dial.width() / 2.0 * 141.0 / 150.0;
+    let width = 6.0 * s;
+    painter.circle_stroke(center, radius, Stroke::new(width, RING_TRACK));
+    if ring > 0.0 {
+        // A point every 3 degrees at most.
+        let steps = (ring * 120.0).ceil() as usize;
+        let arc: Vec<Pos2> = (0..=steps)
+            .map(|i| {
+                let angle = TAU * ring * i as f32 / steps as f32 - FRAC_PI_2;
+                center + radius * vec2(angle.cos(), angle.sin())
+            })
+            .collect();
+        for end in [arc[0], arc[steps]] {
+            painter.circle_filled(end, width / 2.0, RING);
+        }
+        painter.add(Shape::line(arc, Stroke::new(width, RING)));
+    }
+    // No shadow under the number, as in the mockup.
+    let galley = painter.layout_no_wrap(number.to_string(), super::font(230.0 * s), NUMBER);
+    let pos = center - vec2(0.0, 13.0 * s) - galley.size() / 2.0;
+    painter.galley(pos, galley, NUMBER);
+}
+
+/// Paints `text` in ivory with the booth's text shadow, its lines wrapped
+/// at the caption's width and centered in it, starting `down` below its top.
+fn paint_caption(painter: &Painter, caption: Rect, down: f32, text: String, size: f32, s: f32) {
+    let mut job = LayoutJob::simple(text, super::font(size), IVORY, caption.width());
+    job.halign = Align::Center;
+    let galley = painter.layout_job(job);
+    // A centered galley has its origin in the middle of its lines.
+    let pos = pos2(caption.center().x, caption.top() + down);
+    paint_shadowed(painter, pos, galley, IVORY, s);
 }
 
 const IVORY: Color32 = Color32::from_rgb(0xF7, 0xEE, 0xDC);
 const GOLD: Color32 = Color32::from_rgb(0xC7, 0xA3, 0x4F);
 /// A red that reads on the dark backgrounds.
 const ERROR_TEXT: Color32 = Color32::from_rgb(0xFF, 0x8A, 0x80);
+/// The countdown's circle: rgba(26, 4, 8, 0.58).
+const DIAL: Color32 = Color32::from_rgba_unmultiplied_const(26, 4, 8, 148);
+/// The countdown ring's track: the gold at 28 %.
+const RING_TRACK: Color32 = Color32::from_rgba_unmultiplied_const(0xC7, 0xA3, 0x4F, 71);
+const RING: Color32 = Color32::from_rgb(0xE3, 0xC5, 0x74);
+const NUMBER: Color32 = Color32::from_rgb(0xF0, 0xD7, 0x8E);
 
 /// The scale from the mockups' 1280 x 720 box to `screen`.
 pub fn design_scale(screen: Rect) -> f32 {
@@ -441,53 +697,32 @@ pub fn idle_prompt(shots: u32) -> String {
 }
 
 fn paint_camera_status(painter: &Painter, screen: Rect, status: &CameraStatus) {
-    let (w, h) = (screen.width(), screen.height());
-    let at = |share: f32| pos2(screen.center().x, screen.top() + share * h);
+    let (w, h, s) = (screen.width(), screen.height(), design_scale(screen));
+    // Paints `text` wrapped at 90 % of the width, centered on `share` of the
+    // screen's height, with the booth's text shadow.
+    let paint = |share: f32, text: &str, size: f32, color: Color32| {
+        let galley = painter.layout(text.to_owned(), super::font(size), color, 0.9 * w);
+        let center = pos2(screen.center().x, screen.top() + share * h);
+        paint_shadowed(painter, center - galley.size() / 2.0, galley, color, s);
+    };
     match status {
         CameraStatus::Failed { reason } => {
-            centered_text(
-                painter,
-                at(0.30),
-                "La cámara no funciona",
-                0.07 * h,
-                Color32::WHITE,
-                0.9 * w,
-            );
-            centered_text(
-                painter,
-                at(0.40),
-                reason.as_str(),
-                0.03 * h,
-                SOFT_WHITE,
-                0.9 * w,
-            );
-            centered_text(
-                painter,
-                at(0.55),
+            paint(0.30, "La cámara no funciona", 0.07 * h, IVORY);
+            paint(0.40, reason, 0.03 * h, SOFT_WHITE);
+            paint(
+                0.55,
                 "¿Está conectada? Cierra otras aplicaciones que usen la cámara (Zoom, Teams, OBS…). Presiona C para probar la siguiente cámara.",
                 0.03 * h,
-                Color32::WHITE,
-                0.9 * w,
+                IVORY,
             );
-            centered_text(
-                painter,
-                at(0.65),
+            paint(
+                0.65,
                 "Se vuelve a intentar cada pocos segundos. Presiona el botón para intentarlo ahora.",
                 0.03 * h,
-                Color32::WHITE,
-                0.9 * w,
+                IVORY,
             );
         }
-        _ => {
-            centered_text(
-                painter,
-                screen.center(),
-                "Iniciando la cámara…",
-                0.05 * h,
-                Color32::WHITE,
-                0.9 * w,
-            );
-        }
+        _ => paint(0.5, "Iniciando la cámara…", 0.05 * h, IVORY),
     }
 }
 
@@ -542,6 +777,58 @@ mod tests {
         let l = processing_layout(rect(0.0, 0.0, 1280.0, 720.0), (400, 300), (1200, 1800), 2);
         assert_close(l.photos[0], rect(121.333, 200.0, 341.333, 256.0));
         assert_close(l.photos[1], rect(529.333, 200.0, 341.333, 256.0));
+    }
+
+    #[test]
+    fn the_ring_empties_during_each_second() {
+        let ms = Duration::from_millis;
+        assert_eq!(
+            [
+                ring_left(ms(5000)),
+                ring_left(ms(4500)),
+                ring_left(ms(4000)),
+                ring_left(ms(250)),
+                ring_left(ms(0))
+            ],
+            [1.0, 0.5, 1.0, 0.25, 0.0]
+        );
+    }
+
+    #[test]
+    fn the_booth_follows_the_mockup_on_a_1280_by_720_screen() {
+        let l = booth_layout(rect(0.0, 0.0, 1280.0, 720.0), (1080, 1080));
+        assert_close(l.frame, rect(405.0, 128.0, 470.0, 470.0));
+        assert_close(l.caption, rect(330.0, 612.0, 620.0, 78.0));
+        assert_close(l.dial, rect(490.0, 213.0, 300.0, 300.0));
+    }
+
+    #[test]
+    fn the_booth_scales_and_centers_on_other_screens() {
+        assert_close(
+            booth_layout(rect(0.0, 0.0, 1920.0, 1080.0), (1080, 1080)).frame,
+            rect(607.5, 192.0, 705.0, 705.0),
+        );
+        assert_close(
+            booth_layout(rect(0.0, 0.0, 1024.0, 768.0), (1080, 1080)).frame,
+            rect(324.0, 198.4, 376.0, 376.0),
+        );
+        let wide_photo = booth_layout(rect(0.0, 0.0, 1280.0, 720.0), (400, 300));
+        assert_close(wide_photo.frame, rect(405.0, 186.75, 470.0, 352.5));
+        assert_close(wide_photo.dial, rect(490.0, 213.0, 300.0, 300.0));
+    }
+
+    #[test]
+    fn the_curtain_texture_is_made_once_per_size() {
+        let mut cache = CurtainCache::default();
+        assert!(cache.needs_job([1920, 1080]));
+        assert!(!cache.needs_job([1920, 1080])); // one job at a time
+        assert!(!cache.needs_job([1280, 720])); // the window changed size while it runs
+        assert!(!cache.finished([1920, 1080])); // a result for the old size is dropped
+        assert!(!cache.ready());
+        assert!(cache.needs_job([1280, 720]));
+        assert!(cache.finished([1280, 720]));
+        assert!(cache.ready());
+        assert!(!cache.needs_job([1280, 720])); // made once
     }
 
     #[test]

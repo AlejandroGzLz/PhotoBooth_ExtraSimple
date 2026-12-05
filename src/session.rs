@@ -127,15 +127,21 @@ impl Booth {
         self.phase = Phase::Idle;
     }
 
-    /// The number to show during a countdown: 5, 4, 3, 2, 1 for a 5 s one.
-    pub fn countdown_number(&self, now: Instant) -> Option<u64> {
+    /// The time left in the current countdown, `None` in any other phase.
+    pub fn countdown_left(&self, now: Instant) -> Option<Duration> {
         let Phase::Countdown { started_at, .. } = self.phase else {
             return None;
         };
-        let remaining = self
-            .countdown
-            .saturating_sub(now.saturating_duration_since(started_at));
-        let millis = u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX);
+        Some(
+            self.countdown
+                .saturating_sub(now.saturating_duration_since(started_at)),
+        )
+    }
+
+    /// The number to show during a countdown: 5, 4, 3, 2, 1 for a 5 s one.
+    pub fn countdown_number(&self, now: Instant) -> Option<u64> {
+        let left = self.countdown_left(now)?;
+        let millis = u64::try_from(left.as_millis()).unwrap_or(u64::MAX);
         (millis > 0).then(|| millis.div_ceil(1000))
     }
 
@@ -241,6 +247,22 @@ mod tests {
             assert_eq!(b.countdown_number(t0 + ms(at)), n, "at {at} ms");
         }
         assert_eq!(booth().countdown_number(t0), None);
+    }
+
+    #[test]
+    fn countdown_left_counts_down() {
+        let t0 = Instant::now();
+        let mut b = Booth::new(3, Duration::from_secs(5), Duration::from_secs(20));
+        assert_eq!(b.countdown_left(t0), None);
+        assert!(b.press(t0));
+        assert_eq!(
+            b.countdown_left(t0 + Duration::from_millis(1500)),
+            Some(Duration::from_millis(3500))
+        );
+        assert_eq!(
+            b.countdown_left(t0 + Duration::from_secs(7)),
+            Some(Duration::ZERO)
+        );
     }
 
     #[test]

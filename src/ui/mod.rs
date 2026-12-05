@@ -31,7 +31,7 @@ mod backdrop;
 mod booth_screen;
 mod event_screen;
 mod widgets;
-use booth_screen::{booth_accepts_press, sound_for, trigger_allowed};
+use booth_screen::{Scenery, booth_accepts_press, sound_for, trigger_allowed};
 use event_screen::EventScreen;
 
 /// Keys that work like the big button. USB arcade buttons usually send Space
@@ -244,6 +244,12 @@ enum Report {
     MaintenanceFailed(String),
     /// The cleanup of old photo folders ended.
     CleanedUp(CleanupReport),
+    /// The curtain's fabric, closed and open, drawn for a screen of `size`
+    /// pixels.
+    CurtainDrawn {
+        size: [u32; 2],
+        fabric: [ColorImage; 2],
+    },
 }
 
 /// How far the print of a session has come.
@@ -302,7 +308,6 @@ pub struct EventSetup {
     pub text: EventText,
     pub printer: Option<String>,
     pub event_day: NaiveDate,
-    #[allow(dead_code)] // used from Task 18
     pub background: Background,
 }
 
@@ -396,6 +401,9 @@ pub struct PhotoboothApp {
     progress: Option<PrintProgress>,
     save_problem: Option<String>,
     toast: Option<Toast>,
+    /// The booth screen's background: the curtain's textures, the confetti
+    /// and the fireworks.
+    scenery: Scenery,
 }
 
 impl PhotoboothApp {
@@ -450,6 +458,7 @@ impl PhotoboothApp {
             print: None,
             save_problem: None,
             toast: None,
+            scenery: Scenery::new(),
         };
         cc.egui_ctx.set_fonts(fonts());
         cc.egui_ctx.all_styles_mut(widgets::style);
@@ -699,6 +708,7 @@ impl PhotoboothApp {
                 Report::FolderFailed(message) => self.folder_failed(message),
                 Report::MaintenanceFailed(message) => self.maintenance_failed(message),
                 Report::CleanedUp(report) => self.cleanup_finished(report),
+                Report::CurtainDrawn { size, fabric } => self.curtain_drawn(ctx, size, fabric),
             }
         }
     }
@@ -858,7 +868,11 @@ impl eframe::App for PhotoboothApp {
         // 5 and 6. The preview was uploaded by `observe_camera`; paint.
         match self.screen {
             Screen::Event => self.show_event_screen(ui, &status, now),
-            Screen::Booth => self.paint_booth(ui.painter(), ui.max_rect(), &status, now),
+            Screen::Booth => {
+                let screen = ui.max_rect();
+                self.update_scenery(&ctx, screen, now);
+                self.paint_booth(ui.painter(), screen, &status, now);
+            }
         }
 
         if fullscreen && self.screen == Screen::Booth {
@@ -942,21 +956,6 @@ fn font(size: f32) -> FontId {
     FontId::proportional(size.round().max(1.0))
 }
 
-/// Paints `text` centered on `center`, wrapped at `max_width`.
-fn centered_text(
-    painter: &Painter,
-    center: Pos2,
-    text: impl Into<String>,
-    size: f32,
-    color: Color32,
-    max_width: f32,
-) -> Rect {
-    let galley = painter.layout(text.into(), font(size), color, max_width);
-    let rect = Align2::CENTER_CENTER.anchor_size(center, galley.size());
-    painter.galley(rect.min, galley, color);
-    rect
-}
-
 /// Paints `text` on a rounded box centered on `center`.
 fn label(
     painter: &Painter,
@@ -967,6 +966,21 @@ fn label(
     fill: Color32,
     max_width: f32,
 ) {
+    let (pos, galley) = label_box(painter, center, text, size, color, fill, max_width);
+    painter.galley(pos, galley, color);
+}
+
+/// Paints the rounded box of a [`label`] and returns its text, laid out, and
+/// where the text goes.
+fn label_box(
+    painter: &Painter,
+    center: Pos2,
+    text: &str,
+    size: f32,
+    color: Color32,
+    fill: Color32,
+    max_width: f32,
+) -> (Pos2, Arc<egui::Galley>) {
     let padding = (size * 0.4).round();
     let galley = painter.layout(
         text.to_owned(),
@@ -976,7 +990,7 @@ fn label(
     );
     let rect = Align2::CENTER_CENTER.anchor_size(center, galley.size());
     painter.rect_filled(rect.expand(padding), padding, fill);
-    painter.galley(rect.min, galley, color);
+    (rect.min, galley)
 }
 
 #[cfg(test)]

@@ -98,7 +98,6 @@ fn curtain_geometry(width: f32, height: f32, open: f32) -> CurtainGeometry {
 /// and the valance with its swags. `open` 0 is closed, 1 open. Every pixel
 /// is computed in `f64`, as in the script, from the measures shared with the
 /// trim, and stored as the canvas stores it.
-#[allow(dead_code)] // used from Task 18
 pub fn curtain_fabric(width: u32, height: u32, open: f32) -> RgbImage {
     let CurtainGeometry {
         e0,
@@ -211,7 +210,6 @@ fn canvas_byte(value: f64) -> u8 {
 /// The curtain's gold trim, `FondoTelon.dc.html`'s `trim()`, as shapes in
 /// screen points: the band along the top, braid and fringe on the swags, and
 /// the rope tiebacks with their tassels. `open` as for the fabric.
-#[allow(dead_code)] // used from Task 18
 pub fn curtain_trim(screen: Rect, open: f32) -> Vec<Shape> {
     const GOLD: Color32 = Color32::from_rgb(0xC7, 0xA3, 0x4F);
     const DEEP: Color32 = Color32::from_rgb(0xA8, 0x87, 0x3A);
@@ -325,7 +323,6 @@ fn round_ends(ends: [Pos2; 2], stroke: Stroke) -> [Shape; 2] {
 /// The plain ground under a background, 160 × 90, to be stretched behind
 /// everything: the curtain's color (shown until its fabric is ready), the
 /// confetti's teal glow or the fireworks' night sky.
-#[allow(dead_code)] // used from Task 18
 pub fn ground(background: Background) -> ColorImage {
     let [w, h] = GROUND_SIZE.map(|n| n as f32);
     // The color at a point of the image, as a canvas gradient gives it.
@@ -391,7 +388,6 @@ impl SplitMix64 {
 /// Confetti, `FondoConfeti.dc.html`: pieces fall slowly all the time, and
 /// with `festejo` (the "Procesando…" screen) two cannons in the bottom
 /// corners fire a burst every few seconds. Simulated in screen points.
-#[allow(dead_code)] // used from Task 18
 pub struct Confetti {
     random: SplitMix64,
     pieces: Vec<Piece>,
@@ -449,7 +445,6 @@ const FIRST_BURST: f32 = 0.4;
 /// …then one every this many seconds.
 const BURST_EVERY: f32 = 3.8;
 
-#[allow(dead_code)] // used from Task 18
 impl Confetti {
     pub fn new(seed: u64) -> Confetti {
         Confetti {
@@ -637,7 +632,6 @@ impl Piece {
 /// rocket going up every second or two that bursts into sparks; with
 /// `festejo` (the "Procesando…" screen) more often and bigger. Simulated in
 /// screen points.
-#[allow(dead_code)] // used from Task 18
 pub struct Fireworks {
     random: SplitMix64,
     /// The screen size of the last step, which the stars were made for.
@@ -693,7 +687,6 @@ struct Flash {
     color: [u8; 3],
 }
 
-#[allow(dead_code)] // used from Task 18
 impl Fireworks {
     pub fn new(seed: u64) -> Fireworks {
         Fireworks {
@@ -943,7 +936,7 @@ mod tests {
     #[test]
     fn the_curtain_matches_the_mockup() {
         // FondoTelon.dc.html's draw() without trim(), run in Node at 320 × 180
-        // (/tmp/claude-0/s/590634723599/scratchpad/curtain-ref/fabric.js).
+        // (docs/superpowers/specs/2026-12-04-backgrounds/curtain-fabric-reference.js).
         let closed = curtain_fabric(320, 180, 0.0);
         let open = curtain_fabric(320, 180, 1.0);
         let points = [
