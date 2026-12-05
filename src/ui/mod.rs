@@ -27,6 +27,7 @@ use crate::session::{Action, Booth, Phase};
 use crate::sound;
 use crate::storage::{self, CleanupReport, PHOTO_QUALITY};
 
+mod backdrop;
 mod booth_screen;
 mod event_screen;
 mod widgets;
