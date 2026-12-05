@@ -21,8 +21,8 @@ use super::widgets::{
     form_row, message, outline_button, side_button, text_width,
 };
 use super::{
-    ERROR_RED, EventSetup, PhotoboothApp, Picture, QuitGuard, Report, Screen, compose_print,
-    cover_crop, fit_rect, font, label, shown_status, texture_image, upload,
+    ERROR_RED, EventSetup, PhotoboothApp, Picture, QuitGuard, Report, Screen, TRY_ANOTHER_CAMERA,
+    compose_print, cover_crop, fit_rect, font, label, shown_status, texture_image, upload,
 };
 use crate::camera::CameraStatus;
 use crate::event::{
@@ -54,7 +54,15 @@ const MARGIN_X: f32 = 48.0;
 const COLUMN_GAP: f32 = 48.0;
 const ASIDE_WIDTH: f32 = 300.0;
 const PREVIEW_SIZE: Vec2 = vec2(280.0, 420.0);
+/// Between the print preview and the camera view.
+const CAMERA_GAP: f32 = 20.0;
 const CAMERA_SIDE: f32 = 120.0;
+/// "Probar otra cámara" is this tall, and this far under the camera view or
+/// its state.
+const CAMERA_BUTTON_HEIGHT: f32 = 44.0;
+const CAMERA_BUTTON_GAP: f32 = 16.0;
+/// What goes under the print preview: the camera view and its button.
+const UNDER_PREVIEW: f32 = CAMERA_GAP + CAMERA_SIDE + CAMERA_BUTTON_GAP + CAMERA_BUTTON_HEIGHT;
 const ROW_GAP: f32 = 12.0;
 const START_HEIGHT: f32 = 64.0;
 /// Focus outlines reach this far outside their widget: 2 away, 3 wide.
@@ -240,6 +248,26 @@ pub fn field_warnings(line1: &str, line2: &str, text_box: Slot) -> [Vec<String>;
         }
         warnings
     })
+}
+
+/// Where the print preview goes in `aside`: centered at its top,
+/// [`PREVIEW_SIZE`], but shorter when banners leave the aside short, so the
+/// camera view and its button still fit under it.
+pub fn preview_rect(aside: Rect) -> Rect {
+    let height = (aside.height() - UNDER_PREVIEW).clamp(0.0, PREVIEW_SIZE.y);
+    Rect::from_min_size(
+        pos2(aside.center().x - PREVIEW_SIZE.x / 2.0, aside.top()),
+        vec2(PREVIEW_SIZE.x, height),
+    )
+}
+
+/// The top of "Probar otra cámara": 16 under the camera view, or under its
+/// state when a long failure reason runs lower, but inside the aside. A
+/// reason too long even at the smallest type runs past its room, and the
+/// button then comes closer to it.
+pub fn camera_button_top(aside: Rect, camera: Rect, text_bottom: f32) -> f32 {
+    let under = camera.bottom().max(text_bottom) + CAMERA_BUTTON_GAP;
+    under.min(aside.bottom() - CAMERA_BUTTON_HEIGHT)
 }
 
 /// Keeps the print preview up to date with one job at a time: a change while
@@ -531,7 +559,8 @@ impl PhotoboothApp {
             y += height;
         }
         self.show_start_row(ui, start_row, now);
-        self.paint_aside(ui.painter(), aside, status);
+        let camera_button = self.paint_aside(ui.painter(), aside, status);
+        self.show_camera_button(ui, camera_button, now);
 
         if let Some(toast) = self.toast.as_ref().filter(|toast| now < toast.until) {
             let fill = if toast.error {
@@ -1013,6 +1042,21 @@ impl PhotoboothApp {
         }
     }
 
+    /// "Probar otra cámara" with its top-left corner at `top_left`: it does
+    /// what C does. Always there, as a camera that works can still be the
+    /// wrong one, such as a laptop's own.
+    fn show_camera_button(&mut self, ui: &mut Ui, top_left: Pos2, now: Instant) {
+        let size = vec2(
+            text_width(ui, TRY_ANOTHER_CAMERA, 20.0) + 56.0,
+            CAMERA_BUTTON_HEIGHT,
+        );
+        let id = ui.make_persistent_id("try another camera");
+        let rect = Rect::from_min_size(top_left, size);
+        if outline_button(ui, rect, id, TRY_ANOTHER_CAMERA, 20.0, 10.0).clicked() {
+            self.switch_to_next_camera(ui.ctx(), now);
+        }
+    }
+
     /// Hands the screen to the guests with the event as chosen.
     fn start_event(&mut self, ctx: &egui::Context, now: Instant) {
         let TemplateLoad::Ready(layout) = &self.event.load else {
@@ -1131,12 +1175,10 @@ impl PhotoboothApp {
         self.event.cleanup = Some((message, color));
     }
 
-    /// The print preview, and under it the camera and its state.
-    fn paint_aside(&self, painter: &Painter, aside: Rect, status: &CameraStatus) {
-        let preview = Rect::from_min_size(
-            pos2(aside.center().x - PREVIEW_SIZE.x / 2.0, aside.top()),
-            PREVIEW_SIZE,
-        );
+    /// The print preview, and under it the camera and its state. Returns the
+    /// top-left corner of "Probar otra cámara" (see [`camera_button_top`]).
+    fn paint_aside(&self, painter: &Painter, aside: Rect, status: &CameraStatus) -> Pos2 {
+        let preview = preview_rect(aside);
         match &self.event.preview {
             Some(picture) => {
                 let rect = fit_rect(vec2(picture.width as f32, picture.height as f32), preview);
@@ -1165,7 +1207,7 @@ impl PhotoboothApp {
         }
 
         let camera = Rect::from_min_size(
-            pos2(preview.left(), preview.bottom() + 20.0),
+            pos2(preview.left(), preview.bottom() + CAMERA_GAP),
             Vec2::splat(CAMERA_SIDE),
         );
         let shown = shown_status(status.clone(), &self.previous_failure);
@@ -1201,8 +1243,8 @@ impl PhotoboothApp {
         let text_left = camera.right() + 16.0 + 12.0 + 8.0;
         let width = preview.right() - text_left;
         // A long failure reason gets smaller type, down to 12, to fit beside
-        // and under the camera view.
-        let room = aside.bottom() - camera.top();
+        // and under the camera view, above "Probar otra cámara".
+        let room = aside.bottom() - camera.top() - CAMERA_BUTTON_GAP - CAMERA_BUTTON_HEIGHT;
         let layout = |size: f32| painter.layout(text.to_string(), font(size), color, width);
         let galley = [20.0, 18.0, 16.0, 14.0]
             .into_iter()
@@ -1218,10 +1260,15 @@ impl PhotoboothApp {
             .rows
             .first()
             .map_or(galley.size().y / 2.0, |row| row.rect().center().y);
+        let button_top = camera_button_top(aside, camera, top + galley.size().y);
         painter.circle_filled(pos2(camera.right() + 16.0 + 6.0, top + first_row), 6.0, dot);
-        painter
-            .with_clip_rect(aside)
-            .galley(pos2(text_left, top), galley, color);
+        // Whatever still does not fit stops at the button.
+        painter.with_clip_rect(aside.with_max_y(button_top)).galley(
+            pos2(text_left, top),
+            galley,
+            color,
+        );
+        pos2(camera.left(), button_top)
     }
 }
 
@@ -1538,6 +1585,30 @@ mod tests {
             field_warnings("", "Valentina Guadalupe Hernández Rodríguez", b)[1],
             ["La línea es muy larga; se imprimirá pequeña."]
         );
+    }
+
+    #[test]
+    fn the_preview_gets_shorter_when_banners_take_room() {
+        // On a 1280 x 720 screen the aside is 300 wide at the right, ends 40
+        // above the bottom and starts 40 below the banners.
+        let aside = |top: f32| Rect::from_min_max(pos2(932.0, top), pos2(1232.0, 680.0));
+        let preview =
+            |top: f32, height: f32| Rect::from_min_size(pos2(942.0, top), vec2(280.0, height));
+        assert_eq!(preview_rect(aside(40.0)), preview(40.0, 420.0)); // no banner
+        assert_eq!(preview_rect(aside(73.0)), preview(73.0, 407.0)); // one banner, 33 high
+        assert_eq!(preview_rect(aside(600.0)), preview(600.0, 0.0));
+    }
+
+    #[test]
+    fn the_camera_button_goes_under_the_camera_state_inside_the_aside() {
+        let aside = |top: f32| Rect::from_min_max(pos2(932.0, top), pos2(1232.0, 680.0));
+        let camera = |top: f32| Rect::from_min_size(pos2(942.0, top), Vec2::splat(120.0));
+        // No banner: 16 under the camera view, or under a reason running lower.
+        assert_eq!(camera_button_top(aside(40.0), camera(480.0), 552.0), 616.0);
+        assert_eq!(camera_button_top(aside(40.0), camera(480.0), 610.0), 626.0);
+        // A banner: a reason too long even at 12 runs past its room, and the
+        // button keeps inside the aside, closer to it.
+        assert_eq!(camera_button_top(aside(73.0), camera(500.0), 630.0), 636.0);
     }
 
     #[test]

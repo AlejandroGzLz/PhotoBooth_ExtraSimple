@@ -6,17 +6,17 @@ use std::time::{Duration, Instant};
 
 use chrono::Local;
 use eframe::egui::{
-    self, Align, Color32, ColorImage, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, StrokeKind,
-    TextureHandle, TextureOptions, Vec2, epaint::Shadow, pos2, text::LayoutJob, vec2,
+    self, Align, Align2, Color32, ColorImage, CornerRadius, Painter, Pos2, Rect, Shape, Stroke,
+    StrokeKind, TextureHandle, TextureOptions, Vec2, epaint::Shadow, pos2, text::LayoutJob, vec2,
 };
 use image::RgbImage;
 
 use super::backdrop::{Confetti, Fireworks, curtain_fabric, curtain_trim, ground};
 use super::{
     CameraHandle, ERROR_RED, LONG_TOAST, PHOTO_QUALITY, Phase, PhotoboothApp, Picture,
-    PrintProgress, PrintTarget, Report, SOFT_WHITE, Session, compose_print, cover_crop, fit_rect,
-    label_box, print_error_message, print_target, send_print, set_picture, shown_status, storage,
-    texture_image,
+    PrintProgress, PrintTarget, Report, SOFT_WHITE, Session, TRY_ANOTHER_CAMERA, compose_print,
+    cover_crop, fit_rect, label_box, print_error_message, print_target, send_print, set_picture,
+    shown_status, storage, texture_image,
 };
 use crate::camera::CameraStatus;
 use crate::event::Background;
@@ -133,31 +133,31 @@ impl PhotoboothApp {
         }
     }
 
+    /// The booth screen: the background; what the phase shows, or the
+    /// camera's message and its button; the toast and the banners; then the
+    /// ring of the corner `hold` and, over everything, the question.
     pub(super) fn paint_booth(
         &self,
         painter: &Painter,
         screen: Rect,
         status: &CameraStatus,
+        hold: Hold,
         now: Instant,
     ) {
         self.paint_scenery(painter, screen);
         let (h, s) = (screen.height(), design_scale(screen));
         let layout = booth_layout(screen, self.setup.layout.photo_shape());
         let banners = self.layout_banners(painter, screen);
-        let phase = self.booth.phase();
-        let camera_ready = matches!(status, CameraStatus::Running { .. }) && self.preview.is_some();
         let (live, mirror) = (self.preview.as_ref(), self.config.mirror_preview);
-        match phase {
-            Phase::Idle | Phase::Countdown { .. } if !camera_ready => {
-                let shown = shown_status(status.clone(), &self.previous_failure);
-                paint_camera_status(painter, screen, &shown);
-            }
-            Phase::Idle => {
+        let camera_button = self.booth_camera_button(screen, status);
+        match (self.booth.phase(), self.camera_message(status)) {
+            (_, Some(shown)) => paint_camera_status(painter, screen, &shown),
+            (Phase::Idle, None) => {
                 self.paint_frame(painter, layout.frame, live, mirror, s);
                 let prompt = idle_prompt(self.booth.shots());
                 paint_caption(painter, layout.caption, 0.0, prompt, 34.0 * s, s);
             }
-            Phase::Countdown { shot, .. } => {
+            (Phase::Countdown { shot, .. }, None) => {
                 self.paint_frame(painter, layout.frame, live, mirror, s);
                 let number = self.booth.countdown_number(now);
                 if let (Some(number), Some(left)) = (number, self.booth.countdown_left(now)) {
@@ -165,7 +165,7 @@ impl PhotoboothApp {
                 }
                 self.paint_shot_number(painter, layout.caption, shot, s);
             }
-            Phase::Captured { shot, .. } => {
+            (Phase::Captured { shot, .. }, None) => {
                 self.paint_frame(painter, layout.frame, self.captured.as_ref(), false, s);
                 let alpha = (self.booth.flash_alpha(now) * 255.0).round() as u8;
                 if alpha > 0 {
@@ -173,7 +173,10 @@ impl PhotoboothApp {
                 }
                 self.paint_shot_number(painter, layout.caption, shot, s);
             }
-            Phase::Processing { .. } => self.paint_processing(painter, screen, now),
+            (Phase::Processing { .. }, None) => self.paint_processing(painter, screen, now),
+        }
+        if let Some(button) = camera_button {
+            paint_camera_button(painter, button, s);
         }
         if let Some(toast) = self.toast.as_ref().filter(|toast| now < toast.until) {
             let fill = if toast.error {
@@ -181,7 +184,9 @@ impl PhotoboothApp {
             } else {
                 Color32::from_black_alpha(200)
             };
-            let center = pos2(screen.center().x, screen.bottom() - 0.23 * h);
+            // Under "Probar otra cámara" while it shows.
+            let from_bottom = if camera_button.is_some() { 0.10 } else { 0.23 };
+            let center = pos2(screen.center().x, screen.bottom() - from_bottom * h);
             let (pos, galley) = label_box(
                 painter,
                 center,
@@ -201,6 +206,32 @@ impl PhotoboothApp {
             );
             paint_shadowed(painter, pos, galley, color, s);
         }
+        if let Hold::Ring(share) = hold {
+            paint_hold(painter, corner_spot(screen), share, s);
+        }
+        if self.question.is_some() {
+            paint_question(painter, screen);
+        }
+    }
+
+    /// The camera's state that the booth screen shows instead of its
+    /// picture, at the start and in the countdown while the camera is not
+    /// ready: "Iniciando la cámara…" or the message that it is not working.
+    fn camera_message(&self, status: &CameraStatus) -> Option<CameraStatus> {
+        let camera_ready = matches!(status, CameraStatus::Running { .. }) && self.preview.is_some();
+        let waiting = matches!(self.booth.phase(), Phase::Idle | Phase::Countdown { .. });
+        (waiting && !camera_ready).then(|| shown_status(status.clone(), &self.previous_failure))
+    }
+
+    /// "Probar otra cámara" while the booth screen shows it: with the message
+    /// that the camera is not working. Its painting, its presses and the
+    /// toast's place all ask this, so they never disagree.
+    pub(super) fn booth_camera_button(&self, screen: Rect, status: &CameraStatus) -> Option<Rect> {
+        let failed = matches!(
+            self.camera_message(status),
+            Some(CameraStatus::Failed { .. })
+        );
+        failed.then(|| camera_button(screen))
     }
 
     /// Gets the background ready for this frame: the ground's texture, a job
@@ -526,21 +557,30 @@ pub fn ring_left(left: Duration) -> f32 {
     }
 }
 
-/// The countdown's dial in `dial`: a dark circle, the ring's track, from the
-/// top and clockwise the `ring` part of the ring still shown, with round
-/// ends, and the number.
+/// The countdown's dial in `dial`: a dark circle, its ring with the `ring`
+/// part still shown, and the number.
 fn paint_dial(painter: &Painter, dial: Rect, number: u64, ring: f32, s: f32) {
     let center = dial.center();
     painter.circle_filled(center, dial.width() / 2.0, DIAL);
     let radius = dial.width() / 2.0 * 141.0 / 150.0;
-    let width = 6.0 * s;
+    paint_ring(painter, center, radius, 6.0 * s, ring);
+    // No shadow under the number, as in the mockup.
+    let galley = painter.layout_no_wrap(number.to_string(), super::font(230.0 * s), NUMBER);
+    let pos = center - vec2(0.0, 13.0 * s) - galley.size() / 2.0;
+    painter.galley(pos, galley, NUMBER);
+}
+
+/// The countdown's ring around `center`, also the corner hold's: its track,
+/// and from the top and clockwise the `share` of it in gold, with round
+/// ends.
+fn paint_ring(painter: &Painter, center: Pos2, radius: f32, width: f32, share: f32) {
     painter.circle_stroke(center, radius, Stroke::new(width, RING_TRACK));
-    if ring > 0.0 {
+    if share > 0.0 {
         // A point every 3 degrees at most.
-        let steps = (ring * 120.0).ceil() as usize;
+        let steps = (share * 120.0).ceil() as usize;
         let arc: Vec<Pos2> = (0..=steps)
             .map(|i| {
-                let angle = TAU * ring * i as f32 / steps as f32 - FRAC_PI_2;
+                let angle = TAU * share * i as f32 / steps as f32 - FRAC_PI_2;
                 center + radius * vec2(angle.cos(), angle.sin())
             })
             .collect();
@@ -549,10 +589,6 @@ fn paint_dial(painter: &Painter, dial: Rect, number: u64, ring: f32, s: f32) {
         }
         painter.add(Shape::line(arc, Stroke::new(width, RING)));
     }
-    // No shadow under the number, as in the mockup.
-    let galley = painter.layout_no_wrap(number.to_string(), super::font(230.0 * s), NUMBER);
-    let pos = center - vec2(0.0, 13.0 * s) - galley.size() / 2.0;
-    painter.galley(pos, galley, NUMBER);
 }
 
 /// Paints `text` in ivory with the booth's text shadow, its lines wrapped
@@ -576,6 +612,12 @@ const DIAL: Color32 = Color32::from_rgba_unmultiplied_const(26, 4, 8, 148);
 const RING_TRACK: Color32 = Color32::from_rgba_unmultiplied_const(0xC7, 0xA3, 0x4F, 71);
 const RING: Color32 = Color32::from_rgb(0xE3, 0xC5, 0x74);
 const NUMBER: Color32 = Color32::from_rgb(0xF0, 0xD7, 0x8E);
+/// The screen behind the question: rgba(12, 3, 6, 0.62).
+const DIM: Color32 = Color32::from_rgba_unmultiplied_const(12, 3, 6, 158);
+/// The question's panel, and the text on its gold button.
+const PANEL: Color32 = Color32::from_rgb(0x1D, 0x13, 0x16);
+/// The border of an outlined button, as on the event screen.
+const BUTTON_BORDER: Color32 = Color32::from_rgb(0x8C, 0x74, 0x48);
 
 /// The scale from the mockups' 1280 x 720 box to `screen`.
 pub fn design_scale(screen: Rect) -> f32 {
@@ -709,9 +751,10 @@ fn paint_camera_status(painter: &Painter, screen: Rect, status: &CameraStatus) {
         CameraStatus::Failed { reason } => {
             paint(0.30, "La cámara no funciona", 0.07 * h, IVORY);
             paint(0.40, reason, 0.03 * h, SOFT_WHITE);
+            // "Probar otra cámara" (see `camera_button`) does what C does.
             paint(
                 0.55,
-                "¿Está conectada? Cierra otras aplicaciones que usen la cámara (Zoom, Teams, OBS…). Presiona C para probar la siguiente cámara.",
+                "¿Está conectada? Cierra otras aplicaciones que usen la cámara (Zoom, Teams, OBS…).",
                 0.03 * h,
                 IVORY,
             );
@@ -724,6 +767,235 @@ fn paint_camera_status(painter: &Painter, screen: Rect, status: &CameraStatus) {
         }
         _ => paint(0.5, "Iniciando la cámara…", 0.05 * h, IVORY),
     }
+}
+
+// The way back to the event screen by touch, and the camera button (spec
+// decision 16, `Volver.dc.html`).
+
+/// A hold on the corner spot lifted before this long was a tap; held on, it
+/// shows its ring from then.
+const TAP_LIMIT: Duration = Duration::from_secs(1);
+/// How long the corner spot is held before the question shows.
+const HOLD_TIME: Duration = Duration::from_secs(5);
+/// The question closes by itself after this long without an answer.
+const QUESTION_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Where the operator holds to go back to the event screen: the screen's own
+/// top-right corner, 120 x 120 of the design, scaled. On screens of other
+/// proportions it is still the screen's corner, outside the centered design.
+pub fn corner_spot(screen: Rect) -> Rect {
+    let side = 120.0 * design_scale(screen);
+    Rect::from_min_max(
+        pos2(screen.right() - side, screen.top()),
+        pos2(screen.right(), screen.top() + side),
+    )
+}
+
+/// What a hold on the corner spot means in a frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Hold {
+    /// Nothing to show or do.
+    Nothing,
+    /// A short tap in the spot ended: it takes photos, as a press anywhere
+    /// else does.
+    Tap,
+    /// The ring shows, this share of it filled.
+    Ring(f32),
+    /// Held long enough: the question opens. Once per hold.
+    Ask,
+}
+
+/// A hold on the corner spot, followed frame by frame.
+#[derive(Default)]
+pub struct CornerHold {
+    /// When the press in the spot began, while the hold goes on: the button
+    /// stays down in the spot and the question has not been asked.
+    since: Option<Instant>,
+}
+
+impl CornerHold {
+    /// One frame of the hold on `spot`. `pointer` is where the pointer is
+    /// (where it went down, in a frame it did), `down` whether the primary
+    /// button is down, and `pressed` whether it went down this frame.
+    ///
+    /// A press in the spot starts a hold. While the button stays down there,
+    /// the hold is `Nothing` for [`TAP_LIMIT`], then a `Ring` that fills
+    /// until [`HOLD_TIME`], when it is `Ask` once. Leaving the spot cancels
+    /// it. Lifted before [`TAP_LIMIT`] it is a `Tap`; lifted later, or after
+    /// it was cancelled, `Nothing`.
+    pub fn update(
+        &mut self,
+        spot: Rect,
+        pointer: Option<Pos2>,
+        down: bool,
+        pressed: bool,
+        now: Instant,
+    ) -> Hold {
+        let in_spot = pointer.is_some_and(|pointer| spot.contains(pointer));
+        if pressed {
+            self.since = in_spot.then_some(now);
+        }
+        let Some(since) = self.since else {
+            return Hold::Nothing;
+        };
+        let held = now.saturating_duration_since(since);
+        if in_spot && down && held < HOLD_TIME {
+            return match held.checked_sub(TAP_LIMIT) {
+                None => Hold::Nothing,
+                Some(ring) => {
+                    Hold::Ring(ring.as_secs_f32() / (HOLD_TIME - TAP_LIMIT).as_secs_f32())
+                }
+            };
+        }
+        // The hold ends: it asks, the button was lifted or the spot left.
+        self.since = None;
+        match (in_spot, down) {
+            (true, true) => Hold::Ask,
+            (true, false) if held < TAP_LIMIT => Hold::Tap,
+            _ => Hold::Nothing,
+        }
+    }
+
+    /// Whether a hold goes on, so that its ring fills without other input.
+    pub fn running(&self) -> bool {
+        self.since.is_some()
+    }
+}
+
+/// Where the question's parts go.
+pub struct QuestionLayout {
+    /// The panel, over the dimmed screen.
+    pub panel: Rect,
+    /// "¿Volver a la configuración?"
+    pub title: Rect,
+    /// "Volver a la configuración".
+    pub back: Rect,
+    /// "Seguir con el evento".
+    pub stay: Rect,
+}
+
+/// `Volver.dc.html`: the panel is (280, 241, 720 x 238) of the design, the
+/// title (330, 283, 620 x 46), and the buttons are 302 x 72 at (330, 361)
+/// and (648, 361).
+pub fn question_layout(screen: Rect) -> QuestionLayout {
+    let design = |x: f32, y: f32, w: f32, h: f32| {
+        from_design(screen, Rect::from_min_size(pos2(x, y), vec2(w, h)))
+    };
+    QuestionLayout {
+        panel: design(280.0, 241.0, 720.0, 238.0),
+        title: design(330.0, 283.0, 620.0, 46.0),
+        back: design(330.0, 361.0, 302.0, 72.0),
+        stay: design(648.0, 361.0, 302.0, 72.0),
+    }
+}
+
+/// How the question was answered in a frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    /// Not answered: it stays open.
+    None,
+    /// Back to the event screen.
+    Back,
+    /// It closes, and the event goes on.
+    Stay,
+}
+
+/// The answer to the question that opened at `opened`, from this frame's
+/// `press` and the guest button, in this order: a press on "Volver a la
+/// configuración" goes back; a press on "Seguir con el evento" or outside
+/// the panel, the guest button, or [`QUESTION_TIMEOUT`] without an answer
+/// closes it. A press on the title or the panel's margins does nothing.
+pub fn answer_question(
+    layout: &QuestionLayout,
+    press: Option<Pos2>,
+    guest_button: bool,
+    opened: Instant,
+    now: Instant,
+) -> Answer {
+    if let Some(press) = press {
+        if layout.back.contains(press) {
+            return Answer::Back;
+        }
+        if layout.stay.contains(press) || !layout.panel.contains(press) {
+            return Answer::Stay;
+        }
+    }
+    if guest_button || now.saturating_duration_since(opened) >= QUESTION_TIMEOUT {
+        return Answer::Stay;
+    }
+    Answer::None
+}
+
+/// "Probar otra cámara" on the booth screen: 300 x 56 of the design, centered
+/// across, its center at 80 % of the screen's height, under the message that
+/// the camera is not working.
+pub fn camera_button(screen: Rect) -> Rect {
+    Rect::from_center_size(
+        pos2(screen.center().x, screen.top() + 0.8 * screen.height()),
+        vec2(300.0, 56.0) * design_scale(screen),
+    )
+}
+
+/// "Probar otra cámara" in `button`, on the dial's dark color so that it
+/// shows on every background.
+fn paint_camera_button(painter: &Painter, button: Rect, s: f32) {
+    let border = Stroke::new(1.0 * s, BUTTON_BORDER);
+    painter.rect(button, 10.0 * s, DIAL, border, StrokeKind::Inside);
+    let text = TRY_ANOTHER_CAMERA.to_owned();
+    let galley = painter.layout_no_wrap(text, super::font(24.0 * s), IVORY);
+    paint_shadowed(
+        painter,
+        button.center() - galley.size() / 2.0,
+        galley,
+        IVORY,
+        s,
+    );
+}
+
+/// The hold's ring over the corner `spot`, the `share` of it filled: a dark
+/// disc, and the countdown's ring around its center.
+fn paint_hold(painter: &Painter, spot: Rect, share: f32, s: f32) {
+    let center = spot.center();
+    painter.circle_filled(center, 52.0 * s, DIAL);
+    paint_ring(painter, center, 40.0 * s, 6.0 * s, share);
+}
+
+/// The question, over everything (`Volver.dc.html`): the screen dimmed, and
+/// a panel asking "¿Volver a la configuración?" with its two buttons.
+fn paint_question(painter: &Painter, screen: Rect) {
+    let (l, s) = (question_layout(screen), design_scale(screen));
+    painter.rect_filled(screen, 0.0, DIM);
+    let corner = CornerRadius::from(14.0 * s);
+    let shadow = Shadow {
+        offset: [0, (18.0 * s) as i8],
+        blur: (50.0 * s) as u8,
+        spread: 0,
+        color: Color32::from_black_alpha(166),
+    };
+    painter.add(shadow.as_shape(l.panel, corner));
+    painter.rect(
+        l.panel,
+        corner,
+        PANEL,
+        Stroke::new(2.0 * s, GOLD),
+        StrokeKind::Inside,
+    );
+    let text = |rect: Rect, text: &str, size: f32, color: Color32| {
+        let font = super::font(size * s);
+        painter.text(rect.center(), Align2::CENTER_CENTER, text, font, color);
+    };
+    text(l.title, "¿Volver a la configuración?", 40.0, IVORY);
+    let border = Stroke::new(1.0 * s, BUTTON_BORDER);
+    painter.rect(
+        l.back,
+        10.0 * s,
+        Color32::TRANSPARENT,
+        border,
+        StrokeKind::Inside,
+    );
+    text(l.back, "Volver a la configuración", 24.0, IVORY);
+    painter.rect_filled(l.stay, 10.0 * s, GOLD);
+    text(l.stay, "Seguir con el evento", 26.0, PANEL);
 }
 
 #[cfg(test)]
@@ -877,6 +1149,169 @@ mod tests {
         assert_eq!(
             idle_prompt(1),
             "Presiona el botón o toca la pantalla para tomar una foto"
+        );
+    }
+
+    #[test]
+    fn the_corner_spot_is_the_screens_top_right_corner() {
+        assert_close(
+            corner_spot(rect(0.0, 0.0, 1280.0, 720.0)),
+            rect(1160.0, 0.0, 120.0, 120.0),
+        );
+        assert_close(
+            corner_spot(rect(0.0, 0.0, 1920.0, 1080.0)),
+            rect(1740.0, 0.0, 180.0, 180.0),
+        );
+        assert_close(
+            corner_spot(rect(0.0, 0.0, 1024.0, 768.0)),
+            rect(928.0, 0.0, 96.0, 96.0),
+        );
+    }
+
+    #[test]
+    fn holding_the_corner_for_five_seconds_asks_once() {
+        let (spot, inside) = (rect(1160.0, 0.0, 120.0, 120.0), Some(pos2(1220.0, 60.0)));
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut hold = CornerHold::default();
+        assert_eq!(hold.update(spot, inside, true, true, at(0)), Hold::Nothing);
+        assert_eq!(
+            hold.update(spot, inside, true, false, at(900)),
+            Hold::Nothing
+        );
+        assert_eq!(
+            hold.update(spot, inside, true, false, at(3000)),
+            Hold::Ring(0.5)
+        );
+        assert_eq!(hold.update(spot, inside, true, false, at(5000)), Hold::Ask);
+        assert_eq!(
+            hold.update(spot, inside, true, false, at(5100)),
+            Hold::Nothing
+        );
+        assert_eq!(
+            hold.update(spot, inside, false, false, at(5200)),
+            Hold::Nothing
+        );
+    }
+
+    #[test]
+    fn a_short_tap_in_the_corner_takes_photos_when_lifted() {
+        let (spot, inside) = (rect(1160.0, 0.0, 120.0, 120.0), Some(pos2(1220.0, 60.0)));
+        let t0 = Instant::now();
+        let mut hold = CornerHold::default();
+        assert_eq!(hold.update(spot, inside, true, true, t0), Hold::Nothing);
+        assert_eq!(
+            hold.update(spot, inside, false, false, t0 + Duration::from_millis(400)),
+            Hold::Tap
+        );
+        assert_eq!(
+            hold.update(spot, None, false, false, t0 + Duration::from_millis(500)),
+            Hold::Nothing
+        );
+    }
+
+    #[test]
+    fn a_tap_pressed_and_lifted_within_one_frame_in_the_corner_takes_photos() {
+        let (spot, inside) = (rect(1160.0, 0.0, 120.0, 120.0), Some(pos2(1220.0, 60.0)));
+        let t0 = Instant::now();
+        let mut hold = CornerHold::default();
+        // A quick touch: the frame sees the press, and the button already up.
+        assert_eq!(hold.update(spot, inside, false, true, t0), Hold::Tap);
+        assert_eq!(
+            hold.update(spot, None, false, false, t0 + Duration::from_millis(16)),
+            Hold::Nothing
+        );
+        // The same outside the corner is no hold: that press takes photos by itself.
+        let outside = Some(pos2(600.0, 300.0));
+        assert_eq!(
+            hold.update(spot, outside, false, true, t0 + Duration::from_millis(100)),
+            Hold::Nothing
+        );
+    }
+
+    #[test]
+    fn lifting_or_leaving_the_corner_early_cancels() {
+        let (spot, inside, outside) = (
+            rect(1160.0, 0.0, 120.0, 120.0),
+            Some(pos2(1220.0, 60.0)),
+            Some(pos2(600.0, 300.0)),
+        );
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut hold = CornerHold::default();
+        // Lifted after 2 s.
+        hold.update(spot, inside, true, true, at(0));
+        assert_eq!(
+            hold.update(spot, inside, true, false, at(2000)),
+            Hold::Ring(0.25)
+        );
+        assert_eq!(
+            hold.update(spot, inside, false, false, at(2100)),
+            Hold::Nothing
+        );
+        // Slid out of the corner, and back in.
+        hold.update(spot, inside, true, true, at(3000));
+        assert_eq!(
+            hold.update(spot, outside, true, false, at(3300)),
+            Hold::Nothing
+        );
+        assert_eq!(
+            hold.update(spot, inside, true, false, at(9000)),
+            Hold::Nothing
+        );
+        assert_eq!(
+            hold.update(spot, inside, false, false, at(9100)),
+            Hold::Nothing
+        );
+        // Pressed outside the corner.
+        assert_eq!(
+            hold.update(spot, outside, true, true, at(10_000)),
+            Hold::Nothing
+        );
+        assert_eq!(
+            hold.update(spot, inside, true, false, at(16_000)),
+            Hold::Nothing
+        );
+    }
+
+    #[test]
+    fn the_question_follows_the_mockup() {
+        let l = question_layout(rect(0.0, 0.0, 1280.0, 720.0));
+        assert_close(l.panel, rect(280.0, 241.0, 720.0, 238.0));
+        assert_close(l.title, rect(330.0, 283.0, 620.0, 46.0));
+        assert_close(l.back, rect(330.0, 361.0, 302.0, 72.0));
+        assert_close(l.stay, rect(648.0, 361.0, 302.0, 72.0));
+        assert_close(
+            question_layout(rect(0.0, 0.0, 1920.0, 1080.0)).panel,
+            rect(420.0, 361.5, 1080.0, 357.0),
+        );
+    }
+
+    #[test]
+    fn the_question_closes_without_photos_unless_the_operator_goes_back() {
+        let l = question_layout(rect(0.0, 0.0, 1280.0, 720.0));
+        let t0 = Instant::now();
+        let answer = |press: Option<Pos2>, button: bool, ms: u64| {
+            answer_question(&l, press, button, t0, t0 + Duration::from_millis(ms))
+        };
+        assert_eq!(answer(Some(pos2(480.0, 397.0)), false, 0), Answer::Back);
+        assert_eq!(answer(Some(pos2(800.0, 397.0)), false, 0), Answer::Stay);
+        assert_eq!(answer(Some(pos2(100.0, 600.0)), false, 0), Answer::Stay); // outside the panel
+        assert_eq!(answer(Some(pos2(640.0, 300.0)), false, 0), Answer::None); // the title
+        assert_eq!(answer(None, true, 0), Answer::Stay); // the guest button
+        assert_eq!(answer(None, false, 14_900), Answer::None);
+        assert_eq!(answer(None, false, 15_000), Answer::Stay);
+    }
+
+    #[test]
+    fn the_camera_button_sits_under_the_camera_message() {
+        assert_close(
+            camera_button(rect(0.0, 0.0, 1280.0, 720.0)),
+            rect(490.0, 548.0, 300.0, 56.0),
+        );
+        assert_close(
+            camera_button(rect(0.0, 0.0, 1920.0, 1080.0)),
+            rect(735.0, 822.0, 450.0, 84.0),
         );
     }
 }

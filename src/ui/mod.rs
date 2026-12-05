@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 
 use chrono::{Local, NaiveDate, NaiveDateTime};
 use eframe::egui::{
-    self, Align2, Color32, ColorImage, CursorIcon, FontId, Key, Painter, Pos2, Rect, TextureHandle,
-    TextureOptions, Vec2, ViewportCommand, pos2, vec2,
+    self, Align2, Color32, ColorImage, CursorIcon, FontId, Key, Painter, PointerButton, Pos2, Rect,
+    TextureHandle, TextureOptions, Vec2, ViewportCommand, pos2, vec2,
 };
 use image::RgbImage;
 use image::imageops::{self, FilterType};
@@ -32,7 +32,10 @@ mod booth_screen;
 mod event_screen;
 mod keyboard;
 mod widgets;
-use booth_screen::{Scenery, booth_accepts_press, sound_for, trigger_allowed};
+use booth_screen::{
+    Answer, CornerHold, Hold, Scenery, answer_question, booth_accepts_press, corner_spot,
+    question_layout, sound_for, trigger_allowed,
+};
 use event_screen::EventScreen;
 
 /// Keys that work like the big button. USB arcade buttons usually send Space
@@ -45,6 +48,10 @@ pub const TRIGGER_KEYS: [Key; 6] = [
     Key::ArrowRight,
     Key::ArrowDown,
 ];
+
+/// The button on both screens that does what C does: it tries the next
+/// camera (spec decision 16).
+const TRY_ANOTHER_CAMERA: &str = "Probar otra cámara";
 
 /// A failed camera is tried again this often.
 pub const AUTO_RETRY: Duration = Duration::from_secs(5);
@@ -345,14 +352,33 @@ struct Picture {
     height: u32,
 }
 
-/// What the keyboard and the pointer asked for this frame.
+/// What the keyboard and the pointer did this frame.
 #[derive(Default)]
 struct Input {
     quit: bool,
     toggle_fullscreen: bool,
     next_camera: bool,
     retry: bool,
-    trigger: bool,
+    /// A trigger key: the guest button.
+    trigger_key: bool,
+    /// Where the primary button went down this frame, if it did; kept when
+    /// it was let go in the same frame, as a quick tap on a touchscreen is.
+    press: Option<Pos2>,
+    /// Where the pointer is; in the frame a touch ends, where it ended.
+    pointer: Option<Pos2>,
+    /// Whether the primary button is down.
+    down: bool,
+}
+
+/// What the presses and the guest button asked for on the booth screen this
+/// frame.
+struct BoothInput {
+    /// The corner hold, whose ring shows.
+    hold: Hold,
+    /// Photos, or a retry of a camera that is not working.
+    photos: bool,
+    /// The next camera: "Probar otra cámara" was pressed.
+    next_camera: bool,
 }
 
 /// Which screen shows.
@@ -384,6 +410,11 @@ pub struct PhotoboothApp {
     event: EventScreen,
     /// When "Comenzar evento" was pressed, for [`booth_screen::ENTRY_GRACE`].
     entered_booth_at: Instant,
+    /// The operator's hold on the booth screen's top-right corner.
+    corner: CornerHold,
+    /// When the question "¿Volver a la configuración?" opened, while it is
+    /// open.
+    question: Option<Instant>,
     /// The wall-clock time of the last start of the event or of a session.
     last_activity: NaiveDateTime,
     quit_guard: QuitGuard,
@@ -444,6 +475,8 @@ impl PhotoboothApp {
             screen: Screen::Event,
             event,
             entered_booth_at: now,
+            corner: CornerHold::default(),
+            question: None,
             last_activity: wall_clock,
             quit_guard: QuitGuard::default(),
             session: None,
@@ -565,7 +598,10 @@ impl PhotoboothApp {
         });
     }
 
+    /// C, or "Probar otra cámara": the next camera in the list starts, and a
+    /// message says which one, or that there is no other.
     fn switch_to_next_camera(&mut self, ctx: &egui::Context, now: Instant) {
+        log::info!("Looking for another camera");
         let CameraChoice::Webcam {
             index,
             width,
@@ -635,16 +671,78 @@ impl PhotoboothApp {
     }
 
     /// Back to the event screen: the booth stops and the session in progress
-    /// is dropped; its photos and print keep saving.
+    /// is dropped; its photos and print keep saving. The question closes and
+    /// a hold on the corner is dropped.
     fn leave_booth(&mut self, ctx: &egui::Context) {
         log::info!("Back to the event screen");
         self.screen = Screen::Event;
         self.booth.reset();
         self.session = None;
         self.quit_guard = QuitGuard::default();
+        self.question = None;
+        self.corner = CornerHold::default();
         self.clear_info_toast();
         self.event.reopen();
         ctx.request_repaint();
+    }
+
+    /// The presses and the guest button on the booth screen (spec decision
+    /// 16). While the question is open they only answer it: "Volver a la
+    /// configuración" leaves the booth, and the other answers close it.
+    /// Otherwise the hold on the corner goes on and may open the question; a
+    /// press on "Probar otra cámara" asks for the next camera; and a press
+    /// elsewhere, a short tap in the corner or a trigger key asks for photos.
+    fn booth_input(
+        &mut self,
+        ctx: &egui::Context,
+        screen: Rect,
+        input: &Input,
+        status: &CameraStatus,
+        now: Instant,
+    ) -> BoothInput {
+        let mut asked = BoothInput {
+            hold: Hold::Nothing,
+            photos: false,
+            next_camera: false,
+        };
+        if self.screen != Screen::Booth {
+            // A second Esc left the booth this frame.
+            return asked;
+        }
+        if let Some(opened) = self.question {
+            let layout = question_layout(screen);
+            match answer_question(&layout, input.press, input.trigger_key, opened, now) {
+                Answer::Back => {
+                    log::info!("Volver a la configuración was pressed");
+                    self.leave_booth(ctx);
+                }
+                Answer::Stay => {
+                    log::info!("The question closed; the event goes on");
+                    self.question = None;
+                }
+                Answer::None => {}
+            }
+            return asked;
+        }
+        let spot = corner_spot(screen);
+        let pointer = input.press.or(input.pointer);
+        asked.hold = self
+            .corner
+            .update(spot, pointer, input.down, input.press.is_some(), now);
+        if asked.hold == Hold::Ask {
+            log::info!("The corner was held: asking whether to go back to the event screen");
+            self.question = Some(now);
+            return asked;
+        }
+        let button = self.booth_camera_button(screen, status);
+        asked.next_camera = input
+            .press
+            .zip(button)
+            .is_some_and(|(press, button)| button.contains(press));
+        let elsewhere = input.press.is_some_and(|press| !spot.contains(press));
+        asked.photos =
+            input.trigger_key || (elsewhere && !asked.next_camera) || asked.hold == Hold::Tap;
+        asked
     }
 
     /// Removes a message that is not an error, which belongs to the screen
@@ -781,13 +879,14 @@ impl eframe::App for PhotoboothApp {
         // 1. Input. On the event screen the keyboard and the pointer belong
         // to the form: trigger keys and taps never start a session there, and
         // the camera keys only work while nothing has the keyboard. Esc that
-        // closes the template list does not count towards quitting.
+        // closes the template list does not count towards quitting. On the
+        // booth screen, see `booth_input`.
         let popup_open = egui::Popup::is_any_open(&ctx);
         let keyboard_free = !ctx.egui_wants_keyboard_input();
         let input = read_input(&ctx);
         let failed = matches!(status, CameraStatus::Failed { .. });
         let retry = input.retry && !matches!(status, CameraStatus::Starting);
-        match self.screen {
+        let hold = match self.screen {
             Screen::Event => {
                 if input.quit && !popup_open {
                     if self.quit_guard.press(now) {
@@ -807,6 +906,7 @@ impl eframe::App for PhotoboothApp {
                         self.restart_camera(&ctx, &status);
                     }
                 }
+                Hold::Nothing
             }
             Screen::Booth => {
                 if input.quit {
@@ -824,16 +924,18 @@ impl eframe::App for PhotoboothApp {
                 if input.toggle_fullscreen {
                     ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!fullscreen));
                 }
-                let trigger = input.trigger && booth_accepts_press(self.entered_booth_at, now);
-                if input.next_camera {
+                let asked = self.booth_input(&ctx, ui.max_rect(), &input, &status, now);
+                let trigger = asked.photos && booth_accepts_press(self.entered_booth_at, now);
+                if input.next_camera || asked.next_camera {
                     self.switch_to_next_camera(&ctx, now);
                 } else if retry || (trigger && failed) {
                     self.restart_camera(&ctx, &status);
                 } else if trigger && trigger_allowed(&status, has_frame) && self.booth.press(now) {
                     self.last_activity = Local::now().naive_local();
                 }
+                asked.hold
             }
-        }
+        };
 
         // 2. Auto-retry.
         if failed && now.saturating_duration_since(self.camera_started_at) >= AUTO_RETRY {
@@ -872,14 +974,17 @@ impl eframe::App for PhotoboothApp {
             Screen::Booth => {
                 let screen = ui.max_rect();
                 self.update_scenery(&ctx, screen, now);
-                self.paint_booth(ui.painter(), screen, &status, now);
+                self.paint_booth(ui.painter(), screen, &status, hold, now);
             }
         }
 
-        if fullscreen && self.screen == Screen::Booth {
+        // The question is the operator's, who may have only a mouse.
+        if fullscreen && self.screen == Screen::Booth && self.question.is_none() {
             ctx.set_cursor_icon(CursorIcon::None);
         }
-        if self.booth.phase() != Phase::Idle {
+        // A session, the corner's ring and the question's time limit go on
+        // without other input.
+        if self.booth.phase() != Phase::Idle || self.corner.running() || self.question.is_some() {
             ctx.request_repaint();
         }
         ctx.request_repaint_after(MIN_REPAINT);
@@ -897,25 +1002,34 @@ impl eframe::App for PhotoboothApp {
 fn read_input(ctx: &egui::Context) -> Input {
     ctx.input(|i| {
         let mut input = Input {
-            trigger: i.pointer.primary_pressed(),
+            pointer: i.pointer.interact_pos(),
+            down: i.pointer.primary_down(),
             ..Input::default()
         };
         for event in &i.events {
-            if let egui::Event::Key {
-                key,
-                pressed: true,
-                repeat: false,
-                ..
-            } = event
-            {
-                match key {
+            match event {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    repeat: false,
+                    ..
+                } => match key {
                     Key::Escape => input.quit = true,
                     Key::F11 => input.toggle_fullscreen = true,
                     Key::C => input.next_camera = true,
                     Key::R => input.retry = true,
-                    key if TRIGGER_KEYS.contains(key) => input.trigger = true,
+                    key if TRIGGER_KEYS.contains(key) => input.trigger_key = true,
                     _ => {}
+                },
+                egui::Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    ..
+                } => {
+                    input.press = input.press.or(Some(*pos));
                 }
+                _ => {}
             }
         }
         input
