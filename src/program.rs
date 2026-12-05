@@ -531,6 +531,129 @@ fn other_build_line(version: &str) -> (String, Tone) {
     )
 }
 
+/// The message a failed reinstall shows. `restored` is whether the old
+/// program is back where it was.
+#[allow(dead_code)] // used from Task 9
+pub fn reinstall_failed(reason: &str, restored: bool) -> String {
+    if restored {
+        format!("No se pudo reinstalar el programa: {reason}. Todo quedó como estaba.")
+    } else {
+        format!(
+            "No se pudo reinstalar el programa: {reason}. El programa anterior quedó como {}.",
+            old_name()
+        )
+    }
+}
+
+/// Puts the good copy in place of the program: the running file itself when
+/// it is the backup, else the backup. The target is the running file, or the
+/// main program when the backup is running. Steps 1 to 5 of the design:
+/// check the good file, clear `photobooth-viejo`, move the target there, copy
+/// the good file over the target (checked), and put the old one back if that
+/// fails. `Ok` is the target; `Err` is the whole message to show.
+#[allow(dead_code)] // used from Task 9
+pub fn reinstall(files: &ProgramFiles) -> Result<PathBuf, String> {
+    let (good, target) = if files.as_backup {
+        (&files.running, &files.main)
+    } else {
+        (&files.backup, &files.running)
+    };
+    let old = files.old();
+    let name = good
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    log::info!("Reinstalling {} from {}", target.display(), good.display());
+
+    // 1. The good file must be intact.
+    let reason = match check_file(good) {
+        FileState::Intact { .. } => None,
+        FileState::Damaged => Some(format!("{name} está dañado")),
+        FileState::Missing => Some(format!("no se encontró {name}")),
+        FileState::NotSealed => Some(format!("{name} no se puede revisar")),
+        FileState::Unreadable(text) => Some(text),
+    };
+    if let Some(reason) = reason {
+        log::warn!("Reinstall stopped, the good copy is not usable: {reason}");
+        return Err(reinstall_failed(&reason, true));
+    }
+
+    // 2. Clear the old copy of an earlier reinstall.
+    match fs::remove_file(&old) {
+        Ok(()) => log::info!("Deleted {}", old.display()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => {
+            log::warn!("Reinstall stopped, could not delete {}: {e}", old.display());
+            return Err(reinstall_failed(
+                &format!("no se pudo borrar {}: {e}", old_name()),
+                true,
+            ));
+        }
+    }
+
+    // 3. Move the target out of the way (a running program can be renamed).
+    let had_target = target.exists();
+    if had_target {
+        if let Err(e) = fs::rename(target, &old) {
+            log::warn!(
+                "Reinstall stopped, could not rename {} to {}: {e}",
+                target.display(),
+                old.display()
+            );
+            return Err(reinstall_failed(&e.to_string(), true));
+        }
+        log::info!("Moved {} to {}", target.display(), old.display());
+    }
+
+    // 4. Copy the good file to the target, checked.
+    match copy_checked(good, target) {
+        Ok(()) => {
+            log::info!("Reinstalled {}", target.display());
+            Ok(target.clone())
+        }
+        Err(reason) => {
+            log::warn!("Reinstall failed: {reason}");
+            // 5. Put the old program back.
+            if !had_target {
+                return Err(reinstall_failed(&reason, true));
+            }
+            match fs::rename(&old, target) {
+                Ok(()) => {
+                    log::info!("Put {} back", target.display());
+                    Err(reinstall_failed(&reason, true))
+                }
+                Err(e) => {
+                    log::error!(
+                        "Could not put {} back to {}: {e}",
+                        old.display(),
+                        target.display()
+                    );
+                    Err(reinstall_failed(&reason, false))
+                }
+            }
+        }
+    }
+}
+
+/// Starts `path` with this program's arguments in the current working folder
+/// and does not wait for it.
+#[allow(dead_code)] // used from Task 9
+pub fn start_program(path: &Path) -> Result<(), String> {
+    match std::process::Command::new(path)
+        .args(std::env::args_os().skip(1))
+        .spawn()
+    {
+        Ok(child) => {
+            log::info!("Started {} (process {})", path.display(), child.id());
+            Ok(())
+        }
+        Err(e) => {
+            log::warn!("Could not start {}: {e}", path.display());
+            Err(e.to_string())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1141,6 +1264,109 @@ mod tests {
         assert_eq!(
             running,
             FileState::Unreadable("no se encontró el archivo del programa".into())
+        );
+    }
+
+    #[test]
+    fn reinstall_puts_the_backup_in_place_of_a_damaged_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = booth(dir.path(), &main_name(), &damaged(b"MZ", V1));
+        fs::write(&files.backup, sealed(b"MZ", V1)).unwrap();
+        assert_eq!(reinstall(&files), Ok(files.running.clone()));
+        assert_eq!(fs::read(&files.running).unwrap(), sealed(b"MZ", V1));
+        assert_eq!(fs::read(files.old()).unwrap(), damaged(b"MZ", V1));
+        assert!(!new_path(&files.running).exists());
+    }
+
+    #[test]
+    fn reinstall_keeps_the_running_files_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = booth(
+            dir.path(),
+            &format!("photobooth (1){EXE_SUFFIX}"),
+            &damaged(b"MZ", V1),
+        );
+        fs::write(&files.backup, sealed(b"MZ", V1)).unwrap();
+        assert_eq!(reinstall(&files), Ok(files.running.clone()));
+        assert_eq!(fs::read(&files.running).unwrap(), sealed(b"MZ", V1));
+        assert!(!dir.path().join(main_name()).exists());
+    }
+
+    #[test]
+    fn the_backup_brings_back_a_missing_main_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = booth(dir.path(), &backup_name(), &sealed(b"MZ", V1));
+        assert_eq!(reinstall(&files), Ok(files.main.clone()));
+        assert_eq!(fs::read(&files.main).unwrap(), sealed(b"MZ", V1));
+        assert!(!files.old().exists());
+    }
+
+    #[test]
+    fn reinstall_rechecks_the_good_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = booth(dir.path(), &main_name(), &damaged(b"MZ", V1));
+        fs::write(&files.backup, damaged(b"MZ", V2)).unwrap();
+        let damaged_backup = format!(
+            "No se pudo reinstalar el programa: {} está dañado. Todo quedó como estaba.",
+            backup_name()
+        );
+        assert_eq!(reinstall(&files), Err(damaged_backup));
+        fs::remove_file(&files.backup).unwrap();
+        let missing_backup = format!(
+            "No se pudo reinstalar el programa: no se encontró {}. Todo quedó como estaba.",
+            backup_name()
+        );
+        assert_eq!(reinstall(&files), Err(missing_backup));
+        assert_eq!(fs::read(&files.running).unwrap(), damaged(b"MZ", V1));
+        assert!(!files.old().exists());
+    }
+
+    #[test]
+    fn reinstall_stops_when_the_old_copy_cannot_be_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = booth(dir.path(), &main_name(), &damaged(b"MZ", V1));
+        fs::write(&files.backup, sealed(b"MZ", V1)).unwrap();
+        fs::create_dir(files.old()).unwrap();
+        let message = reinstall(&files).unwrap_err();
+        let start = format!(
+            "No se pudo reinstalar el programa: no se pudo borrar {}: ",
+            old_name()
+        );
+        assert!(
+            message.starts_with(&start) && message.ends_with(". Todo quedó como estaba."),
+            "{message}"
+        );
+        assert_eq!(fs::read(&files.running).unwrap(), damaged(b"MZ", V1));
+    }
+
+    #[test]
+    fn a_failed_copy_puts_the_old_program_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = booth(dir.path(), &main_name(), &damaged(b"MZ", V1));
+        fs::write(&files.backup, sealed(b"MZ", V1)).unwrap();
+        fs::create_dir(new_path(&files.running)).unwrap();
+        assert!(
+            reinstall(&files)
+                .unwrap_err()
+                .ends_with(". Todo quedó como estaba.")
+        );
+        assert_eq!(fs::read(&files.running).unwrap(), damaged(b"MZ", V1));
+        assert_eq!(fs::read(&files.backup).unwrap(), sealed(b"MZ", V1));
+        assert!(!files.old().exists());
+    }
+
+    #[test]
+    fn a_failed_reinstall_says_where_the_old_program_is() {
+        assert_eq!(
+            reinstall_failed("disco lleno", true),
+            "No se pudo reinstalar el programa: disco lleno. Todo quedó como estaba."
+        );
+        assert_eq!(
+            reinstall_failed("disco lleno", false),
+            format!(
+                "No se pudo reinstalar el programa: disco lleno. El programa anterior quedó como {}.",
+                old_name()
+            )
         );
     }
 }
