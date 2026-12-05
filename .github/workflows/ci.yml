@@ -40,6 +40,16 @@ jobs:
       - name: Build the program for the booth
         if: runner.os == 'Windows'
         run: cargo build --release --locked
+      - name: Check that photobooth.exe needs no Visual C++ runtime
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products * -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          if (-not $dumpbin) { throw 'dumpbin.exe was not found' }
+          $dlls = & $dumpbin /nologo /dependents target\release\photobooth.exe
+          $dlls
+          if ($dlls -match 'vcruntime|msvcp') { throw 'photobooth.exe needs the Visual C++ Redistributable' }
       - name: Upload photobooth.exe
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v7
