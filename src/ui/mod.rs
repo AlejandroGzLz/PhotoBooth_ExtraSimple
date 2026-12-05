@@ -1152,6 +1152,15 @@ impl PhotoboothApp {
 }
 
 impl eframe::App for PhotoboothApp {
+    /// Background results are handled here, not in `ui`: eframe runs `logic`
+    /// on every pass, also while the window is minimized (the repair's
+    /// restore command must reach it), and runs `ui` only when it is shown.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let now = Instant::now();
+        self.handle_reports(ctx, now);
+        self.try_leftovers(ctx, now);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         fit_zoom(&ctx);
@@ -1229,11 +1238,7 @@ impl eframe::App for PhotoboothApp {
         }
         let (status, _) = self.observe_camera(&ctx, now);
 
-        // 3. Background results.
-        self.handle_reports(&ctx, now);
-        self.try_leftovers(&ctx, now);
-
-        // 4. The session.
+        // 3. The session.
         if let Some(action) = self.booth.tick(now) {
             if self.config.sound {
                 sound::play(sound_for(action));
