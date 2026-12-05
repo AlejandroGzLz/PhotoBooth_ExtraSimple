@@ -492,11 +492,15 @@ restart *(my call)*.
    permiso. Al terminar, reinicia la computadora." Two buttons follow:
    "Empezar la reparación" (gold) and "Cancelar".
 3. **"Empezar la reparación":**
-   1. The program minimizes its window, so that Windows' prompt and the
-      repair window are in front of it.
-   2. In a background thread, it asks Windows to run `cmd.exe` as
+   1. In a background thread, the program asks Windows to run `cmd.exe` as
       administrator. It uses `ShellExecuteExW` with the verb `runas`,
-      `SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC` and `SW_SHOWNORMAL`.
+      `SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC` and `SW_SHOWNORMAL`, and
+      sets the owner window (`hwnd`) to the foreground window, which is the
+      booth. The booth is not minimized yet: with a minimized requester and
+      no owner window, Windows tends to show the permission prompt as a
+      flashing taskbar button instead of in front.
+   2. When the repair has started, the program minimizes its window, so
+      that the repair window is in front of it.
    3. `cmd.exe` is `%SystemRoot%\System32\cmd.exe`, or plain `cmd.exe` when
       `SystemRoot` is not set.
    4. The call waits while Windows shows its prompt, which is why it runs in
@@ -663,7 +667,30 @@ and the panel closes with "Cerrar", a tap outside and Esc. The nine Tabs to
    - open `photobooth-respaldo.exe`, then "Mantenimiento", "Revisar el
      programa" and "Reinstalar el programa";
    - `photobooth.exe` comes back and opens.
-6. **The version** in the panel matches the download's date.
+6. **Reinstalling a damaged program:**
+   - copy `photobooth.exe` into a new empty folder, open it once and close
+     it (it makes `photobooth-respaldo.exe`);
+   - in PowerShell, in that folder, damage one byte of the seal's version
+     (the program still runs, but counts as damaged):
+
+     ```powershell
+     $f = (Resolve-Path 'photobooth.exe').Path; $b = [IO.File]::ReadAllBytes($f); $b[$b.Length - 80] = $b[$b.Length - 80] -bxor 1; [IO.File]::WriteAllBytes($f, $b)
+     ```
+
+     (`Resolve-Path` matters: `[IO.File]` reads a relative path from the
+     process's folder, not from PowerShell's current location);
+   - open `photobooth.exe`: the note "El programa está dañado. Toca
+     «Mantenimiento» para revisarlo." shows on the event screen;
+     "Mantenimiento", "Revisar el programa" shows "El programa está
+     dañado. El respaldo está bien: toca «Reinstalar el programa»." with
+     the gold "Reinstalar el programa" (the version line shows a wrong year:
+     the damaged byte is the first digit of the date); tapping it closes
+     the program and opens the good copy;
+   - `photobooth.exe` is then the same as the backup (`fc /b photobooth.exe
+     photobooth-respaldo.exe` says no differences), and
+     `photobooth-viejo.exe` is gone within a minute.
+7. **The version** in the panel matches the date the program was built
+   (the date of the GitHub Actions run the download comes from).
 
 ## Left to the builder
 

@@ -87,8 +87,10 @@ folder when you double-click it:
 - `photobooth.toml`: optional settings (see [Settings](#settings)).
 
 - `photobooth-respaldo.exe`: a backup copy of the program. The first start
-  makes it next to `photobooth.exe`, and every later start keeps it equal to
-  the program (see [Maintenance](#maintenance)).
+  makes it next to `photobooth.exe`. A later start makes it again only when
+  the downloaded program is intact and the backup is missing or another
+  version; "Revisar el programa" also repairs a damaged backup (see
+  [Maintenance](#maintenance)).
 
 The downloaded `photobooth.exe` is sealed by the CI, so the program can tell
 whether it is intact. A copy you build yourself is not sealed and cannot be
@@ -258,7 +260,8 @@ parpadee 1 vez."
 
 **Mantenimiento**, on the event screen next to "Comenzar evento", opens a
 panel over it. It shows the program's version ("Versión del 5 de diciembre de
-2026 (5ad7492)": the date of the download) and these actions. "Cerrar", a tap
+2026 (5ad7492)": the date the program was built, which is the date of the
+GitHub run you downloaded it from) and these actions. "Cerrar", a tap
 outside the panel or Esc closes it. It works by touch, by mouse and with Tab,
 Enter and Esc.
 
@@ -268,10 +271,14 @@ Enter and Esc.
   también." If the backup is missing, old or damaged, it makes a new one and
   says so. A program you built yourself says "Este programa no se puede
   revisar porque no es una copia descargada de GitHub."
-- **Reinstalar el programa** appears only when the check finds the program
-  damaged or missing and the backup good ("El programa está dañado. El
-  respaldo está bien: toca «Reinstalar el programa»."), or when you are
-  running the backup. The program closes and opens again with the good copy
+- **Reinstalar el programa** appears only after a check, and only when the
+  backup is good and the program is damaged ("El programa está dañado. El
+  respaldo está bien: toca «Reinstalar el programa».") or a copy you built
+  yourself. When you are running
+  the backup, it appears if the main program is missing, damaged, cannot be
+  checked or is another version; if the main program is fine and the same
+  version ("Estás usando el respaldo. El programa principal está bien.") there
+  is no button. The program closes and opens again with the good copy
   in place; the damaged one is moved to `photobooth-viejo.exe` and the program
   deletes it by itself shortly after. Photos, templates and settings are never touched. If it
   fails, the message says what went wrong and where the files are.
@@ -472,7 +479,30 @@ These depend on the booth's hardware and can only be checked there:
     - open `photobooth-respaldo.exe`, then "Mantenimiento", "Revisar el
       programa" and "Reinstalar el programa";
     - `photobooth.exe` comes back and opens.
-15. The version in the panel matches the download's date.
+15. **Reinstalling a damaged program:**
+    - copy `photobooth.exe` into a new empty folder, open it once and close
+      it (it makes `photobooth-respaldo.exe`);
+    - in PowerShell, in that folder, damage one byte of the seal's version
+      (the program still runs, but counts as damaged):
+
+      ```powershell
+      $f = (Resolve-Path 'photobooth.exe').Path; $b = [IO.File]::ReadAllBytes($f); $b[$b.Length - 80] = $b[$b.Length - 80] -bxor 1; [IO.File]::WriteAllBytes($f, $b)
+      ```
+
+      (`Resolve-Path` matters: `[IO.File]` reads a relative path from the
+      process's folder, not from PowerShell's current location);
+    - open `photobooth.exe`: the note "El programa está dañado. Toca
+      «Mantenimiento» para revisarlo." shows on the event screen;
+      "Mantenimiento", "Revisar el programa" shows "El programa está dañado.
+      El respaldo está bien: toca «Reinstalar el programa»." with the gold
+      "Reinstalar el programa" (the version line shows a wrong year: the
+      damaged byte is the first digit of the date); tapping it closes the
+      program and opens the good copy;
+    - `photobooth.exe` is then the same as the backup (`fc /b photobooth.exe
+      photobooth-respaldo.exe` says no differences), and
+      `photobooth-viejo.exe` is gone within a minute.
+16. The version in the panel matches the date the program was built (the date
+    of the GitHub run the download comes from).
 
 ## Development
 

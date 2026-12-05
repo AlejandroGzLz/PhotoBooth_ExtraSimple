@@ -101,7 +101,8 @@ A downloaded `photobooth.exe` is sealed: its last 80 bytes are the version
 (32 bytes of ASCII, padded on the right with spaces: the UTC build date
 `YYYY-MM-DD`, a space and the first 7 hex digits of the commit), the SHA-256
 of every byte before the hash (32 bytes) and the marker `PhotoBooth seal1`
-(16 bytes). `program.rs` checks and writes it. Local builds (`cargo build`,
+(16 bytes). `program.rs` reads and checks it; only CI writes it (the tests build
+sealed byte strings with their own helper). Local builds (`cargo build`,
 `cargo run`) are unsealed, so the panel says they cannot be checked.
 
 CI seals a copy of the release program in `dist\` (the "Seal a copy of
@@ -110,7 +111,20 @@ photobooth.exe" step, in PowerShell), checks it with the ignored test
 `PHOTOBOOTH_SEALED_EXE` and runs the program's own check (the step fails
 unless the output says `1 passed; 0 failed`), and uploads `dist\photobooth.exe`
 as `photobooth-windows`. To walk the backup and the reinstall locally, seal a
-release build with the same 80 bytes.
+copy of a release build with the same 80 bytes (the file and the version are
+the arguments; `ci_sealed_exe_is_intact` accepts the result):
+
+```bash
+python3 -I - photobooth-copy "2026-12-05 abcdef0" <<'EOF'
+import hashlib, sys
+path, version = sys.argv[1], sys.argv[2]
+data = open(path, "rb").read() + version.encode("ascii").ljust(32)
+open(path, "wb").write(data + hashlib.sha256(data).digest() + b"PhotoBooth seal1")
+EOF
+```
+
+Seal a copy, not `target/release/photobooth` itself: sealing twice appends a
+second seal.
 
 ## Checking the screen without a display
 
