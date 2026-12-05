@@ -50,6 +50,11 @@ how the owner gets the program.
 - `storage.rs`: JPEG saving with `create_new` (never overwrites), the write
   check, the day folders (`fotos/<event day>/`, `impresiones/`) and the
   yearly cleanup.
+- `program.rs`: the program file's integrity: the seal, the check, the
+  backup `photobooth-respaldo.exe`, the reinstall and the startup job. Pure
+  decisions plus file operations that run in background jobs.
+- `repair.rs`: "Reparar Windows" (Windows only): the command line (DISM, then
+  SFC), the elevated window through `ShellExecuteExW` and the wait.
 - `sound.rs`: the countdown beep and the photo sound, made in memory and
   played with `PlaySoundW` on Windows; silent elsewhere.
 - `camera/`: `CameraHandle` runs a `FrameSource` on its own thread and keeps
@@ -67,7 +72,8 @@ how the owner gets the program.
   saving and printing in the background, plus small pure helpers that carry
   the tests), `event_screen.rs` (the event screen), `booth_screen.rs` (the
   guests' screen: start, countdown, "Procesando…", the camera message, the
-  corner hold and its question), `backdrop.rs` (the red curtain, confetti and
+  corner hold and its question), `maintenance.rs` (the "Mantenimiento"
+  panel: its state, its messages and its drawing), `backdrop.rs` (the red curtain, confetti and
   fireworks), `keyboard.rs` (the on-screen keyboard), `widgets.rs` (the event
   screen's widgets).
 
@@ -88,6 +94,23 @@ are: `ui::ui_scale` zooms egui so that any window measures at least
 - Keep the OpenGL (`glow`) renderer: eframe's default `wgpu` renderer fails on
   machines without Vulkan, including the dev container.
 - Saved photos and prints are never mirrored; only the live preview is.
+
+## The seal
+
+A downloaded `photobooth.exe` is sealed: its last 80 bytes are the version
+(32 bytes of ASCII, padded on the right with spaces: the UTC build date
+`YYYY-MM-DD`, a space and the first 7 hex digits of the commit), the SHA-256
+of every byte before the hash (32 bytes) and the marker `PhotoBooth seal1`
+(16 bytes). `program.rs` checks and writes it. Local builds (`cargo build`,
+`cargo run`) are unsealed, so the panel says they cannot be checked.
+
+CI seals a copy of the release program in `dist\` (the "Seal a copy of
+photobooth.exe" step, in PowerShell), checks it with the ignored test
+`program::tests::ci_sealed_exe_is_intact`, which reads the file named by
+`PHOTOBOOTH_SEALED_EXE` and runs the program's own check (the step fails
+unless the output says `1 passed; 0 failed`), and uploads `dist\photobooth.exe`
+as `photobooth-windows`. To walk the backup and the reinstall locally, seal a
+release build with the same 80 bytes.
 
 ## Checking the screen without a display
 
@@ -119,6 +142,9 @@ moves the focus once per frame, so keys that move it need `--delay`. A mouse
 click stands for a tap (`xdotool mousemove X Y click 1`) and a hold is
 `mousedown 1`, `sleep`, `mouseup 1`; at 1280 × 720 a pixel is a point of the
 mockups.
+
+Ten Tabs from the same place reach "Mantenimiento" (the button after
+"Comenzar evento"), and Enter opens its panel.
 
 Expect: the event screen opens with the cursor in "Texto 1era línea", and
 "Valentina" shows in both strips of the preview; nine Tabs from there reach
@@ -157,8 +183,10 @@ says "La cámara no funciona", with "Probar otra cámara" under it.
 - Windows-only code (`#[cfg(windows)]`) can only be built by CI here:
   `mozjpeg-sys` (through nokhwa) needs MSVC's `lib.exe` to build for Windows.
   To type-check it locally, put copies of `print/printer.rs`,
-  `print/windows.rs` and `sound.rs` at the root of a scratch crate with the
-  same `windows-sys` features, `image`, `anyhow`, `log` and (for the tests)
+  `print/windows.rs`, `repair.rs` and `sound.rs` at the root of a scratch
+  crate (declare `mod repair;` too) with the same `windows-sys` features
+  (including `Win32_System_Com`, `Win32_System_Registry` and
+  `Win32_System_Threading`), `image`, `anyhow`, `log` and (for the tests)
   `tempfile`, declare `pub mod storage { pub const PRINTS_DIR: &str =
   "impresiones"; }` in its `lib.rs`, and run `cargo check --target
   x86_64-pc-windows-msvc --all-targets` (the target comes from `rustup target
@@ -171,6 +199,10 @@ says "La cámara no funciona", with "Probar otra cámara" under it.
 - Tests never print and never open windows: they cover the pure parts and
   printing nowhere; sending to a printer, opening a folder or the maintenance
   tool is only tried by hand on the booth.
+- eframe 0.38 runs only `App::logic`, not `App::ui`, while the window is
+  minimized or hidden, so the app handles its background results
+  (`handle_reports`, then `try_leftovers`) in `logic`: that is how the
+  repair's report restores the window when the repair ends.
 - Building on Linux needs libclang (`libclang-dev`): nokhwa's V4L2 bindings
   use bindgen.
 - Running under Xvfb needs `libxkbcommon-x11-0`.

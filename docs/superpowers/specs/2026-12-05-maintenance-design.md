@@ -516,8 +516,8 @@ restart *(my call)*.
 closes. Closing the program during a repair must not hang, and the repair
 goes on by itself.
 
-**Minimized windows.** eframe 0.38 keeps running the app while its window is
-minimized, so the restore can be a `ViewportCommand` from `ui()`.
+**Minimized windows.** The restore comes from `App::logic`, which eframe 0.38
+keeps running while the window is minimized; `App::ui` does not.
 
 - Restore means `Minimized(false)`, then `Focus`.
 - Fullscreen stays as it was.

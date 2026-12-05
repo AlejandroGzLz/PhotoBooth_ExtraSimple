@@ -50,11 +50,36 @@ jobs:
           $dlls = & $dumpbin /nologo /dependents target\release\photobooth.exe
           $dlls
           if ($dlls -match 'vcruntime|msvcp') { throw 'photobooth.exe needs the Visual C++ Redistributable' }
+      - name: Seal a copy of photobooth.exe
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target\release\photobooth.exe dist\photobooth.exe
+          $exe = 'dist\photobooth.exe'
+          $version = '{0:yyyy-MM-dd} {1}' -f (Get-Date).ToUniversalTime(), $env:COMMIT.Substring(0, 7)
+          $s = [IO.File]::Open($exe, [IO.FileMode]::Append, [IO.FileAccess]::Write)
+          try { $b = [Text.Encoding]::ASCII.GetBytes($version.PadRight(32)); $s.Write($b, 0, $b.Length) } finally { $s.Dispose() }
+          $hash = [Convert]::FromHexString((Get-FileHash -Algorithm SHA256 $exe).Hash)
+          $s = [IO.File]::Open($exe, [IO.FileMode]::Append, [IO.FileAccess]::Write)
+          try { $m = [Text.Encoding]::ASCII.GetBytes('PhotoBooth seal1'); $s.Write($hash, 0, 32); $s.Write($m, 0, 16) } finally { $s.Dispose() }
+          "Sealed $exe as $version"
+      - name: Check the seal with the program's own check
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:PHOTOBOOTH_SEALED_EXE = (Resolve-Path dist\photobooth.exe).Path
+          $out = cargo test --locked -- --ignored --exact program::tests::ci_sealed_exe_is_intact
+          $out
+          if ($LASTEXITCODE -ne 0) { throw 'The sealed photobooth.exe failed its check' }
+          if (-not ($out -match '1 passed; 0 failed')) { throw 'The seal check did not run' }
       - name: Upload photobooth.exe
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v7
         with:
           name: photobooth-windows
-          path: target/release/photobooth.exe
+          path: dist/photobooth.exe
           retention-days: 30
           if-no-files-found: error
