@@ -405,7 +405,9 @@ impl PhotoboothApp {
         let status = self.progress.as_ref().and_then(PrintProgress::status_text);
         if let Some((message, is_error)) = status {
             let color = if is_error { ERROR_TEXT } else { IVORY };
-            text(layout.status, &message, 32.0 * s, color);
+            let (pos, galley) =
+                layout_status(painter, screen, layout.status, &message, is_error, color);
+            paint_shadowed(painter, pos, galley, color, s);
         }
     }
 
@@ -669,6 +671,53 @@ pub fn processing_layout(
         bar: design(96.0, 486.0, 800.0, 10.0),
         status: design(96.0, 516.0, 800.0, 40.0),
     }
+}
+
+/// How far above the screen's bottom a print failure under the bar ends at
+/// the latest, in design points.
+const STATUS_MARGIN: f32 = 24.0;
+
+/// The print's state under the bar of "Procesando…", laid out in `color`,
+/// and where it goes. A short state is one line in 32 points, centered in
+/// `status`, as in the mockup. A failure can be long (it names the printer,
+/// the reason and the saved file), so it is wrapped to the status column in
+/// 22 points, each line centered and the first at the column's top, and
+/// ends [`STATUS_MARGIN`] above the screen's bottom at the latest: a longer
+/// one gets smaller type, down to 16 points, and is cut there with "…" if
+/// even that does not fit. Sizes are design points.
+fn layout_status(
+    painter: &Painter,
+    screen: Rect,
+    status: Rect,
+    message: &str,
+    is_error: bool,
+    color: Color32,
+) -> (Pos2, Arc<egui::Galley>) {
+    let s = design_scale(screen);
+    if !is_error {
+        let galley = painter.layout_no_wrap(message.to_owned(), super::font(32.0 * s), color);
+        return (status.center() - galley.size() / 2.0, galley);
+    }
+    let room = screen.bottom() - STATUS_MARGIN * s - status.top();
+    let wrapped = |size: f32, max_rows: usize| {
+        let font = super::font(size * s);
+        let mut job = LayoutJob::simple(message.to_owned(), font, color, status.width());
+        job.halign = Align::Center;
+        job.wrap.max_rows = max_rows;
+        painter.layout_job(job)
+    };
+    let mut size = 22.0;
+    let mut galley = wrapped(size, usize::MAX);
+    while galley.size().y > room && size > 16.0 {
+        size -= 1.0;
+        galley = wrapped(size, usize::MAX);
+    }
+    if galley.size().y > room {
+        let fitting = galley.rows.iter().take_while(|row| row.max_y() <= room);
+        galley = wrapped(size, fitting.count());
+    }
+    // A centered galley has its origin in the middle of its lines.
+    (pos2(status.center().x, status.top()), galley)
 }
 
 /// Paints a laid-out text with the booth's text shadow: black at 80 % just
@@ -1002,6 +1051,7 @@ fn paint_question(painter: &Painter, screen: Rect) {
 mod tests {
     use super::*;
     use eframe::egui::Rect;
+    use std::path::Path;
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
         Rect::from_min_size(pos2(x, y), vec2(w, h))
@@ -1049,6 +1099,98 @@ mod tests {
         let l = processing_layout(rect(0.0, 0.0, 1280.0, 720.0), (400, 300), (1200, 1800), 2);
         assert_close(l.photos[0], rect(121.333, 200.0, 341.333, 256.0));
         assert_close(l.photos[1], rect(529.333, 200.0, 341.333, 256.0));
+    }
+
+    /// About 80 characters, as a printer's reason may be.
+    const REASON: &str =
+        "la impresora no respondió a tiempo; revisa que esté encendida y que tenga papel";
+
+    /// A print failure as the print job words it: for the printer "Canon
+    /// G1010 series", with a print saved in the event day's folder.
+    fn print_failure(reason: &str) -> String {
+        let saved = Path::new("fotos")
+            .join("2026-12-05")
+            .join("impresiones")
+            .join("photobooth_20261205_052037_print.jpg");
+        let printer = PrintTarget::Printer("Canon G1010 series".into());
+        print_error_message(&printer, reason, &saved)
+    }
+
+    fn status_rect(screen: Rect) -> Rect {
+        processing_layout(screen, (1080, 1080), (1200, 1800), 3).status
+    }
+
+    /// The print's state as "Procesando…" lays it out on `screen`, in memory
+    /// with the app's fonts: its size, where it is and whether it was cut.
+    fn status_on(screen: Rect, message: &str, is_error: bool) -> (f32, Rect, bool) {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(super::super::fonts());
+        let painter = Painter::new(ctx, egui::LayerId::background(), screen);
+        let status = status_rect(screen);
+        let (pos, galley) = layout_status(&painter, screen, status, message, is_error, IVORY);
+        let size = galley.job.sections[0].format.font_id.size;
+        (size, galley.rect.translate(pos.to_vec2()), galley.elided)
+    }
+
+    /// `text` is inside the status column, starts at its top and ends the
+    /// margin above the screen's bottom.
+    fn assert_in_column(screen: Rect, text: Rect) {
+        let status = status_rect(screen);
+        assert!(
+            status.left() <= text.left() && text.right() <= status.right(),
+            "{text:?} leaves the column {status:?}"
+        );
+        assert_eq!(text.top(), status.top());
+        let bottom = screen.bottom() - STATUS_MARGIN * design_scale(screen);
+        assert!(text.bottom() <= bottom, "{text:?} runs past {bottom}");
+    }
+
+    const SCREENS: [Rect; 2] = [
+        Rect::from_min_max(pos2(0.0, 0.0), pos2(1280.0, 720.0)),
+        Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 1080.0)),
+    ];
+
+    #[test]
+    fn a_print_failure_wraps_in_the_status_column_above_the_bottom() {
+        let message = print_failure(REASON);
+        for screen in SCREENS {
+            let (size, text, cut) = status_on(screen, &message, true);
+            assert_in_column(screen, text);
+            assert_eq!((size, cut), (22.0 * design_scale(screen), false));
+        }
+    }
+
+    #[test]
+    fn a_very_long_print_failure_gets_smaller_then_is_cut_at_the_bottom() {
+        // (reasons in the message, in smaller type, cut)
+        for (reasons, smaller, cut) in [(4, false, false), (8, true, false), (20, true, true)] {
+            let message = print_failure(&vec![REASON; reasons].join("; "));
+            for screen in SCREENS {
+                let s = design_scale(screen);
+                let (size, text, was_cut) = status_on(screen, &message, true);
+                assert_in_column(screen, text);
+                if smaller {
+                    assert!(16.0 * s <= size && size < 22.0 * s, "{reasons}: {size}");
+                } else {
+                    assert_eq!(size, 22.0 * s, "{reasons}");
+                }
+                assert_eq!(was_cut, cut, "{reasons}: {size}");
+                if cut {
+                    assert_eq!(size, 16.0 * s);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_short_print_state_keeps_its_one_line_in_the_middle() {
+        let screen = SCREENS[0];
+        let status = status_rect(screen);
+        let message = "¡Listo! Recoge tu foto en la impresora.";
+        let (size, text, _) = status_on(screen, message, false);
+        assert_eq!(size, 32.0);
+        assert!(status.contains_rect(text), "{text:?}");
+        assert!((text.center() - status.center()).length() < 0.5, "{text:?}");
     }
 
     #[test]

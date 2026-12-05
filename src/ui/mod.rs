@@ -309,6 +309,20 @@ impl PrintProgress {
     }
 }
 
+/// Whether "Procesando…" shows a print failure, so that it is not a red
+/// message as well: a failure of the `current` session (the one whose print
+/// state the screen keeps) while the booth is in "Procesando…" or in the
+/// pause after the last of its `shots` photos, which leads into it. A
+/// release build often composes the print during that pause.
+pub fn failure_shown_on_processing(current: bool, phase: Phase, shots: u32) -> bool {
+    current
+        && match phase {
+            Phase::Captured { shot, .. } => shot >= shots,
+            Phase::Processing { .. } => true,
+            Phase::Idle | Phase::Countdown { .. } => false,
+        }
+}
+
 /// Everything about the running event that the booth needs.
 #[derive(Clone)]
 pub struct EventSetup {
@@ -812,8 +826,8 @@ impl PhotoboothApp {
         }
     }
 
-    /// Records the print state of `session`. A failure that "Procesando…" is
-    /// not showing for that session becomes a red message.
+    /// Records the print state of `session`. A failure becomes a red message
+    /// unless "Procesando…" shows it ([`failure_shown_on_processing`]).
     fn apply_print_state(&mut self, session: u64, state: PrintState, now: Instant) {
         let current = self.progress.as_mut().is_some_and(|progress| {
             let updated = progress.update(session, state.clone());
@@ -822,7 +836,7 @@ impl PhotoboothApp {
             }
             updated
         });
-        let shown = current && matches!(self.booth.phase(), Phase::Processing { .. });
+        let shown = failure_shown_on_processing(current, self.booth.phase(), self.booth.shots());
         if let (PrintState::Failed(message), false) = (state, shown) {
             self.show_toast(message, true, LONG_TOAST, now);
         }
@@ -1143,6 +1157,44 @@ mod tests {
             progress.status_text(),
             Some(("No se pudo imprimir".into(), true))
         );
+    }
+
+    #[test]
+    fn print_failures_are_toasted_unless_procesando_shows_them() {
+        let t0 = Instant::now();
+        let captured = |shot| Phase::Captured {
+            shot,
+            started_at: t0,
+        };
+        let processing = Phase::Processing { started_at: t0 };
+        let next_countdown = Phase::Countdown {
+            shot: 1,
+            started_at: t0,
+        };
+        // (the current session's, phase, photos per session, shown on it)
+        let cases = [
+            // The last photo's pause leads into "Procesando…"; a release
+            // build has often composed the print by then.
+            (true, captured(3), 3, true),
+            (true, processing, 3, true),
+            (true, captured(1), 1, true),
+            // Another session's.
+            (false, processing, 3, false),
+            (false, captured(3), 3, false),
+            // After "Procesando…" ended, or back on the event screen.
+            (true, Phase::Idle, 3, false),
+            // During the next session's countdown, before its first photo.
+            (true, next_countdown, 3, false),
+            // An earlier photo's pause leads into a countdown.
+            (true, captured(2), 3, false),
+        ];
+        for (current, phase, shots, shown) in cases {
+            assert_eq!(
+                failure_shown_on_processing(current, phase, shots),
+                shown,
+                "{current}, {phase:?}, {shots} photos"
+            );
+        }
     }
 
     #[test]
