@@ -1016,8 +1016,9 @@ These depend on the owner's hardware and can only be verified there:
    fields.
 7. Confetti and fireworks move smoothly on the booth's computer, and the
    curtain appears within a few seconds of opening the app.
-8. On a touchscreen, tapping a text field opens the app's keyboard, and
-   Windows' own touch keyboard does not pop up over it.
+8. On a touchscreen, tapping a text field opens the app's keyboard,
+   Windows' own touch keyboard does not pop up over it, and several keys
+   tapped quickly with a finger each reach the field.
 9. On a touchscreen, holding the top-right corner with a finger for 5 seconds
    shows the question, and quick taps there still start photos.
 
