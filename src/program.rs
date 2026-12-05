@@ -206,6 +206,111 @@ pub fn version_text(version: &str) -> String {
     format!("Versión {}", version_phrase(version))
 }
 
+/// The event screen's note when the program is damaged.
+#[allow(dead_code)] // used from Task 9
+pub const DAMAGED_NOTE: &str = "El programa está dañado. Toca «Mantenimiento» para revisarlo.";
+
+/// The event screen's note when the backup is the program that runs.
+#[allow(dead_code)] // used from Task 9
+pub const BACKUP_NOTE: &str = "Estás usando el respaldo del programa. Toca «Mantenimiento» para revisar el programa principal.";
+
+/// What the startup job found and did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)] // used from Task 9
+pub struct Startup {
+    /// A note for the event screen.
+    pub note: Option<&'static str>,
+    /// The backup, if one was tried.
+    pub backup: Option<Result<(), String>>,
+    /// Whether a leftover file is still there.
+    pub leftovers: bool,
+}
+
+/// The startup job: deletes the leftovers, then keeps the backup up to date
+/// while the main program runs and is intact.
+#[allow(dead_code)] // used from Task 9
+pub fn startup(files: &ProgramFiles) -> Startup {
+    let leftovers = delete_leftovers(files);
+    let mut result = Startup {
+        note: None,
+        backup: None,
+        leftovers,
+    };
+    if files.as_backup {
+        result.note = Some(BACKUP_NOTE);
+        return result;
+    }
+    // Only a sealed program can be checked; a different seal from the backup's
+    // means the backup is not this build.
+    match seal_of_file(&files.running) {
+        Ok(Some(_)) if !same_build(&files.running, &files.backup) => {}
+        _ => return result,
+    }
+    match check_file(&files.running) {
+        FileState::Intact { .. } => {
+            let made = make_backup(files);
+            match &made {
+                Ok(()) => log::info!("Made the backup {}", files.backup.display()),
+                Err(e) => log::warn!("Could not make the backup: {e}"),
+            }
+            result.backup = Some(made);
+        }
+        FileState::Damaged => {
+            log::warn!("The program {} is damaged", files.running.display());
+            result.note = Some(DAMAGED_NOTE);
+        }
+        _ => {}
+    }
+    result
+}
+
+/// Copies the running program over the backup, checked.
+#[allow(dead_code)] // used from Task 8
+pub fn make_backup(files: &ProgramFiles) -> Result<(), String> {
+    copy_checked(&files.running, &files.backup)
+}
+
+/// Copies `from` to `new_path(to)`, checks that the copy is intact and renames
+/// it over `to`. After any failure the copy is deleted and `to` is left alone.
+#[allow(dead_code)] // used from Task 8
+fn copy_checked(from: &Path, to: &Path) -> Result<(), String> {
+    let copy = new_path(to);
+    let done = || -> Result<(), String> {
+        fs::copy(from, &copy).map_err(|e| e.to_string())?;
+        match check_file(&copy) {
+            FileState::Intact { .. } => {}
+            _ => return Err("la copia salió dañada".to_string()),
+        }
+        fs::rename(&copy, to).map_err(|e| e.to_string())
+    };
+    let result = done();
+    if result.is_err() {
+        // Never a folder: `remove_file` refuses one.
+        let _ = fs::remove_file(&copy);
+    }
+    result
+}
+
+/// Deletes what a copy or a reinstall left behind: the old program and the
+/// temporary copies. Never the running file. Whether one is still there.
+#[allow(dead_code)] // used from Task 9
+pub fn delete_leftovers(files: &ProgramFiles) -> bool {
+    let mut left = false;
+    for path in [files.old(), new_path(&files.main), new_path(&files.backup)] {
+        if path == files.running || !path.exists() {
+            continue;
+        }
+        match fs::remove_file(&path) {
+            Ok(()) => log::info!("Deleted {}", path.display()),
+            Err(e) => {
+                log::warn!("Could not delete {}: {e}", path.display());
+                left = true;
+            }
+        }
+    }
+    left
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,5 +480,142 @@ mod tests {
             version_phrase(version).starts_with("del "),
             "the version is not a date: {version}"
         );
+    }
+
+    /// A folder holding the running program `name` with `bytes`.
+    fn booth(dir: &Path, name: &str, bytes: &[u8]) -> ProgramFiles {
+        let exe = dir.join(name);
+        fs::write(&exe, bytes).unwrap();
+        ProgramFiles::for_exe(&exe)
+    }
+
+    /// Sealed, then one byte of the program changed: the seal stays the same.
+    fn damaged(program: &[u8], version: &str) -> Vec<u8> {
+        let mut bytes = sealed(program, version);
+        bytes[0] ^= 1;
+        bytes
+    }
+
+    #[test]
+    fn startup_leaves_an_unsealed_program_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = booth(dir.path(), &main_name(), b"MZ a local build");
+        assert_eq!(
+            startup(&files),
+            Startup {
+                note: None,
+                backup: None,
+                leftovers: false
+            }
+        );
+        assert!(!files.backup.exists());
+    }
+
+    #[test]
+    fn startup_compares_only_the_seals_of_the_same_build() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = booth(dir.path(), &main_name(), &sealed(b"MZ", V1));
+        fs::write(&files.backup, damaged(b"MZ", V1)).unwrap();
+        assert_eq!(
+            startup(&files),
+            Startup {
+                note: None,
+                backup: None,
+                leftovers: false
+            }
+        );
+        assert_eq!(fs::read(&files.backup).unwrap(), damaged(b"MZ", V1));
+    }
+
+    #[test]
+    fn startup_backs_up_an_intact_program() {
+        for old_backup in [None, Some(sealed(b"MZ old", V2))] {
+            let dir = tempfile::tempdir().unwrap();
+            let files = booth(dir.path(), &main_name(), &sealed(b"MZ", V1));
+            if let Some(bytes) = &old_backup {
+                fs::write(&files.backup, bytes).unwrap();
+            }
+            assert_eq!(
+                startup(&files),
+                Startup {
+                    note: None,
+                    backup: Some(Ok(())),
+                    leftovers: false
+                }
+            );
+            assert_eq!(fs::read(&files.backup).unwrap(), sealed(b"MZ", V1));
+            assert!(!new_path(&files.backup).exists());
+        }
+    }
+
+    #[test]
+    fn a_damaged_program_gets_the_note_and_no_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = booth(dir.path(), &main_name(), &damaged(b"MZ", V2));
+        fs::write(&files.backup, sealed(b"MZ", V1)).unwrap();
+        assert_eq!(
+            startup(&files),
+            Startup {
+                note: Some(DAMAGED_NOTE),
+                backup: None,
+                leftovers: false
+            }
+        );
+        assert_eq!(fs::read(&files.backup).unwrap(), sealed(b"MZ", V1));
+    }
+
+    #[test]
+    fn running_as_the_backup_gives_its_note() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = booth(dir.path(), &backup_name(), &sealed(b"MZ", V1));
+        assert_eq!(
+            startup(&files),
+            Startup {
+                note: Some(BACKUP_NOTE),
+                backup: None,
+                leftovers: false
+            }
+        );
+        assert!(!files.main.exists());
+    }
+
+    #[test]
+    fn a_backup_that_cannot_be_written_keeps_the_old_one() {
+        // A folder in the copy's way stands for a folder the staff cannot write to.
+        let dir = tempfile::tempdir().unwrap();
+        let files = booth(dir.path(), &main_name(), &sealed(b"MZ", V1));
+        fs::write(&files.backup, sealed(b"MZ old", V2)).unwrap();
+        fs::create_dir(new_path(&files.backup)).unwrap();
+        assert!(matches!(startup(&files).backup, Some(Err(_))));
+        assert_eq!(fs::read(&files.backup).unwrap(), sealed(b"MZ old", V2));
+    }
+
+    #[test]
+    fn a_copy_that_fails_its_check_is_not_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = booth(dir.path(), &main_name(), &damaged(b"MZ", V1));
+        fs::write(&files.backup, sealed(b"MZ old", V2)).unwrap();
+        assert_eq!(
+            make_backup(&files),
+            Err("la copia salió dañada".to_string())
+        );
+        assert_eq!(fs::read(&files.backup).unwrap(), sealed(b"MZ old", V2));
+        assert!(!new_path(&files.backup).exists());
+    }
+
+    #[test]
+    fn leftovers_are_deleted_but_never_the_running_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = booth(dir.path(), &main_name(), &sealed(b"MZ", V1));
+        let leftovers = [files.old(), new_path(&files.main), new_path(&files.backup)];
+        for path in &leftovers {
+            fs::write(path, b"x").unwrap();
+        }
+        assert!(!delete_leftovers(&files));
+        assert!(leftovers.iter().all(|path| !path.exists()) && files.running.exists());
+        // Someone opened photobooth-viejo itself: it stays.
+        let files = booth(dir.path(), &old_name(), b"MZ");
+        assert!(!delete_leftovers(&files));
+        assert!(files.running.exists());
     }
 }
