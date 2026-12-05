@@ -13,16 +13,13 @@ use eframe::egui::{
 use super::booth_screen::DIM;
 use super::event_screen::{CAMERA_READY, ERROR, NOTE};
 use super::font;
-use super::widgets::{GOLD, GROUND, IVORY, outline_button_enabled};
+use super::widgets::{GOLD, GROUND, IVORY, gold_button, outline_button_enabled};
 use crate::program::{CheckMessage, Tone};
 
 pub const CHECK_PROMPT: &str = "Revisa que el programa y su respaldo no estén dañados.";
 pub const CHECKING: &str = "Revisando…";
-#[allow(dead_code)] // used from Task 9
 pub const REINSTALL_TEXT: &str = "El programa se cerrará y se abrirá de nuevo. Las fotos, las plantillas y los ajustes no se tocan.";
-#[allow(dead_code)] // used from Task 9
 pub const REINSTALLING: &str = "Reinstalando…";
-#[allow(dead_code)] // used from Task 9
 pub const NOT_REOPENED: &str = "El programa quedó reinstalado, pero no se pudo abrir: cierra este programa y abre photobooth.exe con doble clic.";
 #[allow(dead_code)] // used from Task 10
 pub const REPAIR_TEXT: &str = "Repara los archivos dañados de Windows con DISM y SFC. Tarda de 30 a 90 minutos o más y necesita internet.";
@@ -40,16 +37,14 @@ pub const REPAIR_REFUSED: &str = "Windows no dio permiso, así que la reparació
 /// How many times the leftovers are tried in all (the startup job's try is the first).
 const LEFTOVER_TRIES: u32 = 12;
 /// The wait between two tries.
-const LEFTOVER_GAP: Duration = Duration::from_secs(5);
+pub(super) const LEFTOVER_GAP: Duration = Duration::from_secs(5);
 
 /// The jobs on the program's files; only one runs at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProgramJob {
-    #[allow(dead_code)] // used from Task 9
     Startup,
     Check,
     Reinstall,
-    #[allow(dead_code)] // used from Task 9
     Leftovers,
 }
 
@@ -83,7 +78,6 @@ pub struct RepairView {
 pub struct PanelView {
     pub version: Option<String>,
     pub check: Button,
-    #[allow(dead_code)] // used from Task 9
     pub reinstall: Option<Button>,
     #[allow(dead_code)] // used from Task 10
     pub repair: Option<RepairView>,
@@ -184,13 +178,11 @@ impl MaintenancePanel {
     }
 
     /// The reinstall failed: its message replaces the reinstall's text.
-    #[allow(dead_code)] // used from Task 9
     pub fn reinstall_failed(&mut self, message: String) {
         self.reinstall_failure = Some(message);
     }
 
     /// The program was reinstalled but did not open again.
-    #[allow(dead_code)] // used from Task 9
     pub fn not_reopened(&mut self) {
         self.result = Some(one(NOT_REOPENED, Tone::Problem));
         self.offer = false;
@@ -243,14 +235,12 @@ impl MaintenancePanel {
     }
 
     /// Records a try of the leftovers and whether something is still there.
-    #[allow(dead_code)] // used from Task 9
     pub fn leftovers_tried(&mut self, left: bool, now: Instant) {
         self.leftover_tries += 1;
         self.leftover_left = left;
         self.last_try = Some(now);
     }
 
-    #[allow(dead_code)] // used from Task 9
     pub fn leftover_try_due(&self, now: Instant) -> bool {
         self.leftover_left
             && self.leftover_tries < LEFTOVER_TRIES
@@ -474,6 +464,7 @@ pub fn panel_layout(screen: Rect, parts: &PanelParts) -> PanelLayout {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelAction {
     Check,
+    Reinstall,
     Close,
 }
 
@@ -489,10 +480,14 @@ pub(super) fn show_panel(
         Id::unique("panel text"),
     ));
     let check_text = text_galley(&measure, &view.check.lines);
+    let reinstall_text = view
+        .reinstall
+        .as_ref()
+        .map(|button| text_galley(&measure, &button.lines));
     let parts = PanelParts {
         version: view.version.is_some(),
         check_text: check_text.size().y,
-        reinstall_text: None,
+        reinstall_text: reinstall_text.as_ref().map(|galley| galley.size().y),
         repair_text: None,
         confirm: false,
     };
@@ -553,6 +548,24 @@ pub(super) fn show_panel(
             );
             if check.clicked() {
                 action = Some(PanelAction::Check);
+            }
+            if let (Some(button), Some(rect), Some(text)) =
+                (&view.reinstall, layout.reinstall, layout.reinstall_text)
+            {
+                if let Some(galley) = reinstall_text {
+                    painter.galley(at(text).min, galley, NOTE);
+                }
+                let reinstall = gold_button(
+                    ui,
+                    at(rect),
+                    id.with("reinstall"),
+                    "Reinstalar el programa",
+                    22.0,
+                    button.enabled,
+                );
+                if reinstall.clicked() {
+                    action = Some(PanelAction::Reinstall);
+                }
             }
             let close = outline_button_enabled(
                 ui,

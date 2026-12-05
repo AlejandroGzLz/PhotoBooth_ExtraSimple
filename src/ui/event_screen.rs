@@ -406,6 +406,13 @@ impl EventScreen {
         self.keyboard = None;
     }
 
+    /// Shows `note` under the form until the event starts, once.
+    pub(super) fn add_note(&mut self, note: &str) {
+        if !self.notes.iter().any(|n| n == note) {
+            self.notes.push(note.to_string());
+        }
+    }
+
     /// A new event day: the text belonged to the last event.
     pub(super) fn new_day(&mut self) {
         self.line1.clear();
@@ -1286,6 +1293,14 @@ mod tests {
     fn day(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()
     }
+    #[test]
+    fn a_note_is_added_once() {
+        let mut event = EventScreen::new(PathBuf::from("plantillas"), Arc::new(Layout::included()));
+        event.add_note(crate::program::DAMAGED_NOTE);
+        event.add_note(crate::program::DAMAGED_NOTE);
+        assert_eq!(event.notes, vec![crate::program::DAMAGED_NOTE.to_string()]);
+    }
+
     #[test]
     fn the_start_row_puts_maintenance_between_start_and_quit() {
         let row = Rect::from_min_max(pos2(48.0, 616.0), pos2(884.0, 680.0));

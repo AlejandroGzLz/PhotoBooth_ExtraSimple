@@ -84,7 +84,6 @@ pub fn backup_name() -> String {
 }
 
 /// The name the previous program takes while a reinstall replaces it.
-#[allow(dead_code)] // used from Task 9
 pub fn old_name() -> String {
     format!("photobooth-viejo{EXE_SUFFIX}")
 }
@@ -133,7 +132,6 @@ impl ProgramFiles {
     }
 
     /// Where the running program goes while a reinstall replaces it.
-    #[allow(dead_code)] // used from Task 9
     pub fn old(&self) -> PathBuf {
         self.running.with_file_name(old_name())
     }
@@ -199,16 +197,13 @@ pub fn version_text(version: &str) -> String {
 }
 
 /// The event screen's note when the program is damaged.
-#[allow(dead_code)] // used from Task 9
 pub const DAMAGED_NOTE: &str = "El programa está dañado. Toca «Mantenimiento» para revisarlo.";
 
 /// The event screen's note when the backup is the program that runs.
-#[allow(dead_code)] // used from Task 9
 pub const BACKUP_NOTE: &str = "Estás usando el respaldo del programa. Toca «Mantenimiento» para revisar el programa principal.";
 
 /// What the startup job found and did.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)] // used from Task 9
 pub struct Startup {
     /// A note for the event screen.
     pub note: Option<&'static str>,
@@ -220,7 +215,6 @@ pub struct Startup {
 
 /// The startup job: deletes the leftovers, then keeps the backup up to date
 /// while the main program runs and is intact.
-#[allow(dead_code)] // used from Task 9
 pub fn startup(files: &ProgramFiles) -> Startup {
     let leftovers = delete_leftovers(files);
     let mut result = Startup {
@@ -287,7 +281,6 @@ fn copy_checked(from: &Path, to: &Path) -> Result<(), String> {
 
 /// Deletes what a copy or a reinstall left behind: the old program and the
 /// temporary copies. Never the running file. Whether one is still there.
-#[allow(dead_code)] // used from Task 9
 pub fn delete_leftovers(files: &ProgramFiles) -> bool {
     let mut left = false;
     for path in [files.old(), new_path(&files.main), new_path(&files.backup)] {
@@ -518,7 +511,6 @@ fn other_build_line(version: &str) -> (String, Tone) {
 
 /// The message a failed reinstall shows. `restored` is whether the old
 /// program is back where it was.
-#[allow(dead_code)] // used from Task 9
 pub fn reinstall_failed(reason: &str, restored: bool) -> String {
     if restored {
         format!("No se pudo reinstalar el programa: {reason}. Todo quedó como estaba.")
@@ -536,7 +528,6 @@ pub fn reinstall_failed(reason: &str, restored: bool) -> String {
 /// check the good file, clear `photobooth-viejo`, move the target there, copy
 /// the good file over the target (checked), and put the old one back if that
 /// fails. `Ok` is the target; `Err` is the whole message to show.
-#[allow(dead_code)] // used from Task 9
 pub fn reinstall(files: &ProgramFiles) -> Result<PathBuf, String> {
     let (good, target) = if files.as_backup {
         (&files.running, &files.main)
@@ -622,7 +613,6 @@ pub fn reinstall(files: &ProgramFiles) -> Result<PathBuf, String> {
 
 /// Starts `path` with this program's arguments in the current working folder
 /// and does not wait for it.
-#[allow(dead_code)] // used from Task 9
 pub fn start_program(path: &Path) -> Result<(), String> {
     match std::process::Command::new(path)
         .args(std::env::args_os().skip(1))

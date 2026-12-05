@@ -24,7 +24,8 @@ use crate::print::layout::Layout;
 use crate::print::printer::{PrintTarget, print_error_message, print_target, send_print};
 use crate::print::text::FONT;
 use crate::program::{
-    CheckMessage, ProgramFiles, check_message, check_program, seal_of_file, version_text,
+    self, CheckMessage, ProgramFiles, Startup, check_message, check_program, seal_of_file,
+    version_text,
 };
 use crate::session::{Action, Booth, Phase};
 use crate::sound;
@@ -41,7 +42,9 @@ use booth_screen::{
     question_layout, sound_for, trigger_allowed,
 };
 use event_screen::EventScreen;
-use maintenance::{MaintenancePanel, PanelAction, ProgramJob, check_failure, show_panel};
+use maintenance::{
+    LEFTOVER_GAP, MaintenancePanel, PanelAction, ProgramJob, check_failure, show_panel,
+};
 
 /// Keys that work like the big button. USB arcade buttons usually send Space
 /// or Enter; presentation clickers send PageDown, PageUp or the arrows.
@@ -257,6 +260,13 @@ enum Report {
     MaintenanceFailed(String),
     /// What "Revisar el programa" found.
     ProgramChecked(CheckMessage),
+    /// What the startup job found and did.
+    ProgramStartup(Startup),
+    /// The reinstall ended: the program's new file, or the whole message to
+    /// show.
+    Reinstalled(Result<PathBuf, String>),
+    /// A try at the leftover files ended; whether one is still there.
+    LeftoversTried(bool),
     /// The cleanup of old photo folders ended.
     CleanedUp(CleanupReport),
     /// The curtain's fabric, closed and open, drawn for a screen of `size`
@@ -539,6 +549,7 @@ impl PhotoboothApp {
         cc.egui_ctx.all_styles_mut(widgets::style);
         app.start_camera(&cc.egui_ctx);
         app.restore_last_event(&cc.egui_ctx);
+        app.start_program_startup(&cc.egui_ctx);
         app
     }
 
@@ -727,6 +738,7 @@ impl PhotoboothApp {
         let view = self.panel.view(cfg!(windows));
         match show_panel(ctx, screen, &view) {
             Some(PanelAction::Check) => self.check_program(ctx),
+            Some(PanelAction::Reinstall) => self.reinstall_program(ctx),
             Some(PanelAction::Close) if self.panel.close() => {
                 ctx.memory_mut(|memory| memory.stop_text_input());
             }
@@ -758,6 +770,103 @@ impl PhotoboothApp {
         if let Err(e) = spawned {
             self.panel.checked(check_failure(&e));
             self.panel.finished(ProgramJob::Check);
+        }
+    }
+
+    /// The startup job: the leftovers, then the backup.
+    fn start_program_startup(&mut self, ctx: &egui::Context) {
+        let Ok(files) = &self.program else {
+            return;
+        };
+        let files = files.clone();
+        if !self.panel.start(ProgramJob::Startup) {
+            return;
+        }
+        let spawned = self.spawn_job(ctx, "program startup", move |report| {
+            report(Report::ProgramStartup(program::startup(&files)));
+        });
+        if let Err(e) = spawned {
+            log::warn!("The program's startup job did not start: {e}");
+            self.panel.finished(ProgramJob::Startup);
+        }
+    }
+
+    /// Tries the leftover files again when one is still there and it is time.
+    fn try_leftovers(&mut self, ctx: &egui::Context, now: Instant) {
+        if !self.panel.leftover_try_due(now) {
+            return;
+        }
+        let Ok(files) = &self.program else {
+            return;
+        };
+        let files = files.clone();
+        if !self.panel.start(ProgramJob::Leftovers) {
+            return;
+        }
+        let spawned = self.spawn_job(ctx, "program leftovers", move |report| {
+            report(Report::LeftoversTried(program::delete_leftovers(&files)));
+        });
+        if let Err(e) = spawned {
+            log::warn!("The leftovers job did not start: {e}");
+            self.panel.finished(ProgramJob::Leftovers);
+            self.leftovers_recorded(ctx, true, now);
+        }
+    }
+
+    /// Records a try at the leftovers; the next one is due in a few seconds.
+    fn leftovers_recorded(&mut self, ctx: &egui::Context, left: bool, now: Instant) {
+        self.panel.leftovers_tried(left, now);
+        if left {
+            ctx.request_repaint_after(LEFTOVER_GAP);
+        }
+    }
+
+    /// "Reinstalar el programa": the reinstall runs in the background.
+    fn reinstall_program(&mut self, ctx: &egui::Context) {
+        let Ok(files) = &self.program else {
+            return;
+        };
+        let files = files.clone();
+        if !self.panel.start(ProgramJob::Reinstall) {
+            return;
+        }
+        log::info!("Reinstalling the program");
+        let spawned = self.spawn_job(ctx, "program reinstall", move |report| {
+            report(Report::Reinstalled(program::reinstall(&files)));
+        });
+        if let Err(e) = spawned {
+            self.panel
+                .reinstall_failed(program::reinstall_failed(&e, true));
+            self.panel.finished(ProgramJob::Reinstall);
+        }
+    }
+
+    /// The reinstall ended: close this program and open the new one, or say
+    /// why not.
+    fn reinstalled(&mut self, ctx: &egui::Context, result: Result<PathBuf, String>) {
+        let target = match result {
+            Ok(target) => target,
+            Err(message) => {
+                log::warn!("The reinstall failed: {message}");
+                self.panel.reinstall_failed(message);
+                self.panel.finished(ProgramJob::Reinstall);
+                return;
+            }
+        };
+        log::info!("Reinstalled the program as {}", target.display());
+        // The new program needs the camera.
+        self.stop_camera();
+        match program::start_program(&target) {
+            Ok(()) => {
+                log::info!("Started the reinstalled program; closing this one");
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+            Err(e) => {
+                log::warn!("Could not start the reinstalled program: {e}");
+                self.panel.not_reopened();
+                self.panel.finished(ProgramJob::Reinstall);
+                self.start_camera(ctx);
+            }
         }
     }
 
@@ -904,6 +1013,23 @@ impl PhotoboothApp {
                     self.panel.checked(message);
                     self.panel.finished(ProgramJob::Check);
                 }
+                Report::ProgramStartup(startup) => {
+                    self.panel.finished(ProgramJob::Startup);
+                    if let Some(note) = startup.note {
+                        self.event.add_note(note);
+                    }
+                    match &startup.backup {
+                        Some(Ok(())) => log::info!("The program's backup is up to date"),
+                        Some(Err(e)) => log::warn!("The program's backup was not made: {e}"),
+                        None => {}
+                    }
+                    self.leftovers_recorded(ctx, startup.leftovers, now);
+                }
+                Report::Reinstalled(result) => self.reinstalled(ctx, result),
+                Report::LeftoversTried(left) => {
+                    self.panel.finished(ProgramJob::Leftovers);
+                    self.leftovers_recorded(ctx, left, now);
+                }
                 Report::CleanedUp(report) => self.cleanup_finished(report),
                 Report::CurtainDrawn { size, fabric } => self.curtain_drawn(ctx, size, fabric),
             }
@@ -1046,6 +1172,7 @@ impl eframe::App for PhotoboothApp {
 
         // 3. Background results.
         self.handle_reports(&ctx, now);
+        self.try_leftovers(&ctx, now);
 
         // 4. The session.
         if let Some(action) = self.booth.tick(now) {
