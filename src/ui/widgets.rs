@@ -174,6 +174,13 @@ pub(super) fn drop_down<T: Clone + PartialEq>(
     Some(choice)
 }
 
+/// A button beside a field, as high as the row and as wide as its text at 18.
+pub(super) fn side_button(ui: &mut Ui, id_salt: &str, text: &str) -> Response {
+    let (_, rect) = ui.allocate_space(vec2(text_width(ui, text, 18.0) + 32.0, ROW_HEIGHT));
+    let id = ui.make_persistent_id(id_salt);
+    outline_button(ui, rect, id, text, 18.0, 8.0)
+}
+
 /// A button with a thin bronze border and no fill.
 pub(super) fn outline_button(
     ui: &Ui,

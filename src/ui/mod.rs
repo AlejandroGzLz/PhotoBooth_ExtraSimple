@@ -25,7 +25,7 @@ use crate::print::printer::{PrintTarget, print_error_message, print_target, send
 use crate::print::text::FONT;
 use crate::session::{Action, Booth, Phase};
 use crate::sound;
-use crate::storage::{self, PHOTO_QUALITY};
+use crate::storage::{self, CleanupReport, PHOTO_QUALITY};
 
 mod booth_screen;
 mod event_screen;
@@ -238,6 +238,11 @@ enum Report {
     },
     /// The templates folder could not be opened; the whole message to show.
     FolderFailed(String),
+    /// The printer's maintenance could not be opened; the whole message to
+    /// show.
+    MaintenanceFailed(String),
+    /// The cleanup of old photo folders ended.
+    CleanedUp(CleanupReport),
 }
 
 /// How far the print of a session has come.
@@ -406,16 +411,6 @@ impl PhotoboothApp {
         let wall_clock = Local::now().naive_local();
         let setup = EventSetup::default_for(wall_clock);
         let event = EventScreen::new(templates_dir, setup.layout.clone());
-        let save_problem = [
-            storage::day_dir(&output_dir, setup.event_day),
-            storage::prints_dir(&output_dir, setup.event_day),
-        ]
-        .iter()
-        .find_map(|dir| storage::check_writable(dir).err())
-        .map(|e| format!("{e:#}"));
-        if let Some(problem) = &save_problem {
-            log::error!("Photos cannot be saved: {problem}");
-        }
         let (reports_tx, reports) = mpsc::channel();
         let now = Instant::now();
         let mut app = PhotoboothApp {
@@ -452,12 +447,13 @@ impl PhotoboothApp {
             shot_pictures: Vec::new(),
             progress: None,
             print: None,
-            save_problem,
+            save_problem: None,
             toast: None,
         };
         cc.egui_ctx.set_fonts(fonts());
         cc.egui_ctx.all_styles_mut(widgets::style);
         app.start_camera(&cc.egui_ctx);
+        app.restore_last_event(&cc.egui_ctx);
         app
     }
 
@@ -700,6 +696,8 @@ impl PhotoboothApp {
                     self.preview_ready(ctx, generation, image)
                 }
                 Report::FolderFailed(message) => self.folder_failed(message),
+                Report::MaintenanceFailed(message) => self.maintenance_failed(message),
+                Report::CleanedUp(report) => self.cleanup_finished(report),
             }
         }
     }

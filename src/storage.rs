@@ -182,7 +182,6 @@ pub struct CleanupReport {
 /// Deletes the day folders in `output_dir` that are more than 12 months old,
 /// unless the computer's date looks wrong. Only real folders directly inside
 /// `output_dir` are looked at. One folder failing does not stop the rest.
-#[allow(dead_code)] // used from Task 16
 pub fn clean_old_days(output_dir: &Path, today: NaiveDate) -> CleanupReport {
     let entries = match fs::read_dir(output_dir) {
         Ok(entries) => entries,

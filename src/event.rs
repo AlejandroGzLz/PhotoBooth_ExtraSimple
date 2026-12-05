@@ -14,7 +14,6 @@ pub const MAX_LINE_CHARS: usize = 40;
 /// the event screen.
 pub const IDLE_BEFORE_NEW_DAY: Duration = Duration::from_secs(2 * 60 * 60);
 /// The file that remembers the last event, next to the app.
-#[allow(dead_code)] // used from Task 16
 pub const LAST_EVENT_FILE: &str = "ultimo-evento.toml";
 
 /// The date of the event `now` belongs to: the day changes at 6 a.m., so a
@@ -110,7 +109,6 @@ impl Background {
 }
 
 /// A date like "viernes 4 de diciembre de 2026".
-#[allow(dead_code)] // used from Task 16
 pub fn long_date_es(day: NaiveDate) -> String {
     const WEEKDAYS: [&str; 7] = [
         "lunes",
@@ -158,7 +156,6 @@ pub fn back_to_event_screen(
 }
 
 /// What the event screen remembers between runs.
-#[allow(dead_code)] // used from Task 16
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LastEvent {
     /// A file name in the templates folder; `None` is the included template.
@@ -173,7 +170,6 @@ pub struct LastEvent {
     pub event_day: String,
 }
 
-#[allow(dead_code)] // used from Task 16
 impl LastEvent {
     /// The remembered event, or `None` if the file is missing or unreadable.
     pub fn load(path: &Path) -> Option<LastEvent> {

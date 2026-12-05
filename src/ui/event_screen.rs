@@ -1,11 +1,12 @@
-//! The event screen: the operator picks the template, the text, its color and
-//! the guests' background, checks the preview and starts the event.
+//! The event screen: the operator picks the template, the text, its color,
+//! the guests' background and the printer, checks the preview and starts the
+//! event. The screen starts with what the last event chose.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use chrono::Local;
+use chrono::{Local, NaiveDate};
 use eframe::egui::{
     self, Align2, Color32, ColorImage, CornerRadius, Margin, Painter, Pos2, Rect, ScrollArea,
     Sense, Stroke, TextEdit, Ui, UiBuilder, Vec2, ViewportCommand,
@@ -16,21 +17,25 @@ use eframe::egui::{
 use super::booth_screen::crop_uv;
 use super::widgets::{
     FIELD_BORDER, FIELD_FILL, GROUND, IVORY, ROW_HEIGHT, choice_row, drop_down, focus_outline,
-    form_row, message, outline_button, text_width,
+    form_row, message, outline_button, side_button, text_width,
 };
 use super::{
     ERROR_RED, EventSetup, PhotoboothApp, Picture, QuitGuard, Report, Screen, compose_print,
     cover_crop, fit_rect, font, label, shown_status, texture_image, upload,
 };
 use crate::camera::CameraStatus;
-use crate::event::{Background, MAX_LINE_CHARS, TextColor, event_day, event_lines, suggest_color};
+use crate::event::{
+    Background, LAST_EVENT_FILE, LastEvent, MAX_LINE_CHARS, TextColor, event_day, event_lines,
+    long_date_es, suggest_color,
+};
 use crate::print::compose::EventText;
 use crate::print::layout::{
     Layout, Slot, TEXT_BOXES, decoration_color, template_files, template_label,
 };
-use crate::print::printer::open_folder;
+use crate::print::printer::{default_printer, installed_printers, open_folder, open_maintenance};
 use crate::print::text::{MIN_READABLE_SIZE, fit_lines, missing_chars};
 use crate::session::Booth;
+use crate::storage::{self, CleanupReport, clean_old_days};
 
 // The look of `Evento.dc.html`, besides its widgets' (in `widgets`). Sizes
 // are points; the window always measures at least 1280 x 720 points (see
@@ -40,6 +45,8 @@ const NOTE: Color32 = Color32::from_rgb(0xCB, 0xBD, 0xA9);
 const WARNING: Color32 = Color32::from_rgb(0xE8, 0xCD, 0x86);
 const ERROR: Color32 = Color32::from_rgb(0xFF, 0x8A, 0x80);
 const CAMERA_READY: Color32 = Color32::from_rgb(0x5B, 0xBF, 0x7A);
+/// The date and folder lines.
+const DAY_TEXT: Color32 = Color32::from_rgb(0xE6, 0xDA, 0xCA);
 
 const MARGIN_Y: f32 = 40.0;
 const MARGIN_X: f32 = 48.0;
@@ -54,7 +61,151 @@ const OUTLINE_REACH: f32 = 5.0;
 
 /// How the included template is called in the list.
 const INCLUDED_TEMPLATE: &str = "Plantilla sin logos (incluida)";
+/// How printing nowhere is called in the printer list.
+const NO_PRINTER: &str = "No imprimir";
 const NEW_DAY_NOTE: &str = "Empezó un nuevo día: escribe el texto del nuevo evento.";
+const RESTORED_TEXT_NOTE: &str = "Texto recuperado del evento de hoy. Cámbialo si es otro evento.";
+const QUICK_CLEANING_TIP: &str = "Limpieza rápida sin computadora: mantén presionado el botón REANUDAR/CANCELAR de la impresora y suéltalo cuando la luz de alarma parpadee 1 vez.";
+
+/// What the event screen starts with: the last event's choices, as far as
+/// they still apply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choices {
+    /// A file in the templates folder; `None` is the included template.
+    pub template: Option<String>,
+    /// `None`: the color the template suggests (Dorado when it suggests none).
+    pub color: Option<TextColor>,
+    pub background: Background,
+    /// `None` is "No imprimir".
+    pub printer: Option<String>,
+    pub line1: String,
+    pub line2: String,
+    /// The lines hold text from earlier on the same event day.
+    pub restored_text: bool,
+    /// What could not be kept, for the operator.
+    pub notes: Vec<String>,
+}
+
+/// The choices the event screen starts with, from the `last` event:
+/// - its template if it is still among `templates`, with its color; otherwise
+///   the included template, with the color it suggests (a note says so);
+/// - its background;
+/// - its printer if it is still among `printers`, or its "No imprimir";
+///   otherwise [`fallback_printer`] (a note says so when its printer is gone);
+/// - its lines when it is from `today`'s event day.
+///
+/// Without a last event: the included template, "Telón rojo", the fallback
+/// printer and empty lines.
+pub fn initial_choices(
+    last: Option<&LastEvent>,
+    templates: &[String],
+    printers: &[String],
+    default_printer: Option<&str>,
+    today: NaiveDate,
+) -> Choices {
+    let mut notes = Vec::new();
+    let (template, color) = match last {
+        None => (None, None),
+        Some(last) => match &last.template {
+            None => (None, Some(last.color)),
+            Some(file) if templates.contains(file) => (Some(file.clone()), Some(last.color)),
+            Some(file) => {
+                notes.push(format!(
+                    "La plantilla «{}» ya no está en la carpeta de plantillas; se eligió la plantilla incluida.",
+                    template_label(file)
+                ));
+                (None, None)
+            }
+        },
+    };
+    let printer = match last.map(|last| &last.printer) {
+        Some(Some(name)) if printers.contains(name) => Some(name.clone()),
+        Some(None) => None,
+        remembered => {
+            let fallback = fallback_printer(printers, default_printer);
+            if let Some(Some(name)) = remembered {
+                notes.push(format!(
+                    "La impresora «{name}» ya no está instalada; se eligió «{}».",
+                    fallback.as_deref().unwrap_or(NO_PRINTER)
+                ));
+            }
+            fallback
+        }
+    };
+    let (line1, line2) = last
+        .and_then(|last| last.lines_for(today))
+        .unwrap_or_default();
+    let restored_text = !(line1.trim().is_empty() && line2.trim().is_empty());
+    Choices {
+        template,
+        color,
+        background: last.map_or_else(Background::default, |last| last.background),
+        printer,
+        line1,
+        line2,
+        restored_text,
+        notes,
+    }
+}
+
+/// The printer used when none is remembered or the remembered one is gone:
+/// Windows' default if it is installed and not virtual, otherwise the only
+/// installed printer that is not virtual, otherwise none ("No imprimir").
+fn fallback_printer(printers: &[String], default_printer: Option<&str>) -> Option<String> {
+    if let Some(name) = default_printer
+        && printers.iter().any(|printer| printer == name)
+        && !is_virtual_printer(name)
+    {
+        return Some(name.to_string());
+    }
+    let mut real = printers.iter().filter(|name| !is_virtual_printer(name));
+    match (real.next(), real.next()) {
+        (Some(only), None) => Some(only.clone()),
+        _ => None,
+    }
+}
+
+/// Whether `name` is a printer that makes a file or a fax instead of a print:
+/// ignoring case, it contains "pdf", "xps" or "onenote", or is "fax". Such a
+/// printer is never chosen by itself: printing to it opens a Save dialog
+/// behind the fullscreen booth, so nothing prints.
+pub fn is_virtual_printer(name: &str) -> bool {
+    let name = name.to_lowercase();
+    ["pdf", "xps", "onenote"]
+        .iter()
+        .any(|word| name.contains(word))
+        || name == "fax"
+}
+
+/// The note under the printer list: the print command from `photobooth.toml`
+/// wins over the list; on Windows, no installed printer means prints are only
+/// saved.
+pub fn printer_notice(
+    printers: &[String],
+    command: &[String],
+    windows: bool,
+) -> Option<&'static str> {
+    if !command.is_empty() {
+        Some("Se usa el comando de impresión de photobooth.toml.")
+    } else if windows && printers.is_empty() {
+        Some("No hay impresoras instaladas: las impresiones solo se guardarán.")
+    } else {
+        None
+    }
+}
+
+/// "Hoy es" and the event day written out, so a wrong clock shows.
+pub fn date_line(day: NaiveDate) -> String {
+    format!("Hoy es {}", long_date_es(day))
+}
+
+/// Where the photos of the event day go.
+pub fn folder_line(output_dir: &Path, day: NaiveDate) -> String {
+    format!(
+        "Las fotos se guardan en: {}",
+        storage::day_dir(output_dir, day).display()
+    )
+}
 
 /// What to tell the operator under each text field: the characters the print
 /// cannot show, and a line that will print smaller than `MIN_READABLE_SIZE`.
@@ -146,7 +297,24 @@ pub(super) struct EventScreen {
     background: Background,
     /// Shown under the first line until the event starts.
     note: Option<String>,
+    /// "Texto recuperado…" shows under the lines until the event starts.
+    restored_text: bool,
+    /// What the last event's choices could not keep; shown until the event
+    /// starts.
+    notes: Vec<String>,
     folder_error: Option<String>,
+    /// The installed printers, read at startup.
+    printers: Vec<String>,
+    /// The chosen printer; `None` is "No imprimir".
+    printer: Option<String>,
+    maintenance_error: Option<String>,
+    /// The next load of the chosen template keeps `color`: the remembered
+    /// template keeps its remembered color.
+    keep_color: bool,
+    /// A cleanup of old photo folders is running.
+    cleaning: bool,
+    /// What the last cleanup did or why it did nothing, and in which color.
+    cleanup: Option<(String, Color32)>,
     refresh: Refresh,
     preview: Option<Picture>,
     /// The pixels per point the preview is made for.
@@ -156,8 +324,8 @@ pub(super) struct EventScreen {
 }
 
 impl EventScreen {
-    /// Starts with the included template, already loaded as `included`, and
-    /// the color its decoration suggests.
+    /// Starts with the included template, already loaded as `included`, the
+    /// color its decoration suggests and "No imprimir".
     pub(super) fn new(templates_dir: PathBuf, included: Arc<Layout>) -> EventScreen {
         let color =
             suggest_color(decoration_color(&included.template)).unwrap_or(TextColor::Dorado);
@@ -175,7 +343,15 @@ impl EventScreen {
             color,
             background: Background::default(),
             note: None,
+            restored_text: false,
+            notes: Vec::new(),
             folder_error: None,
+            printers: Vec::new(),
+            printer: None,
+            maintenance_error: None,
+            keep_color: false,
+            cleaning: false,
+            cleanup: None,
             refresh,
             preview: None,
             preview_ppp: 0.0,
@@ -193,6 +369,7 @@ impl EventScreen {
         self.line1.clear();
         self.line2.clear();
         self.text_changed();
+        self.restored_text = false;
         self.note = Some(NEW_DAY_NOTE.to_string());
     }
 
@@ -231,6 +408,20 @@ fn entry_label(entry: Option<&str>) -> String {
     entry.map_or_else(|| INCLUDED_TEMPLATE.to_string(), template_label)
 }
 
+/// The printer list's entries: the printers, then "No imprimir".
+fn printer_entries(printers: &[String]) -> Vec<Option<String>> {
+    printers
+        .iter()
+        .cloned()
+        .map(Some)
+        .chain(std::iter::once(None))
+        .collect()
+}
+
+fn printer_label(entry: Option<&str>) -> &str {
+    entry.unwrap_or(NO_PRINTER)
+}
+
 impl PhotoboothApp {
     /// Lays out the event screen and does what the operator asks on it.
     pub(super) fn show_event_screen(&mut self, ui: &mut Ui, status: &CameraStatus, now: Instant) {
@@ -248,20 +439,38 @@ impl PhotoboothApp {
         let aside = Rect::from_min_max(pos2(main.right() - ASIDE_WIDTH, main.top()), main.max);
         let form = Rect::from_min_max(main.min, pos2(aside.left() - COLUMN_GAP, main.bottom()));
 
-        // The bottom of the form: why "Comenzar evento" is off, then its row.
+        // The bottom of the form, above the start row: the notes and what the
+        // cleanup did, why "Comenzar evento" is off, then the date and folder
+        // lines.
         let start_row =
             Rect::from_min_max(pos2(form.left(), form.bottom() - START_HEIGHT), form.max);
-        let mut fields_bottom = start_row.top() - 14.0;
-        let blocked = self.event.start_blocked().map(|(text, color)| {
-            let galley = ui.painter().layout(text, font(16.0), color, form.width());
-            fields_bottom -= galley.size().y;
-            (pos2(form.left(), fields_bottom), galley, color)
-        });
-        let fields = Rect::from_min_max(form.min, pos2(form.right(), fields_bottom - ROW_GAP));
+        let day = event_day(Local::now().naive_local());
+        let notes = self.event.notes.iter().map(|note| (note.clone(), NOTE));
+        let texts: Vec<(String, f32, Color32)> = notes
+            .chain(self.event.cleanup.clone())
+            .chain(self.event.start_blocked())
+            .map(|(text, color)| (text, 16.0, color))
+            .chain([
+                (date_line(day), 19.0, DAY_TEXT),
+                (folder_line(&self.output_dir, day), 19.0, DAY_TEXT),
+            ])
+            .collect();
+        let galleys: Vec<_> = texts
+            .into_iter()
+            .map(|(text, size, color)| {
+                let galley = ui.painter().layout(text, font(size), color, form.width());
+                (galley, color)
+            })
+            .collect();
+        let height: f32 = galleys.iter().map(|(galley, _)| galley.size().y).sum();
+        let mut y = start_row.top() - 14.0 - height;
+        let fields = Rect::from_min_max(form.min, pos2(form.right(), y - ROW_GAP));
 
         self.show_fields(ui, fields);
-        if let Some((pos, galley, color)) = blocked {
-            ui.painter().galley(pos, galley, color);
+        for (galley, color) in galleys {
+            let height = galley.size().y;
+            ui.painter().galley(pos2(form.left(), y), galley, color);
+            y += height;
         }
         self.show_start_row(ui, start_row, now);
         self.paint_aside(ui.painter(), aside, status);
@@ -321,9 +530,7 @@ impl PhotoboothApp {
             self.template_list(ui);
             ui.add_space(12.0);
             let text = "Abrir carpeta de plantillas";
-            let (_, rect) = ui.allocate_space(vec2(text_width(ui, text, 18.0) + 32.0, ROW_HEIGHT));
-            let id = ui.make_persistent_id("open templates folder");
-            if outline_button(ui, rect, id, text, 18.0, 8.0).clicked() {
+            if side_button(ui, "open templates folder", text).clicked() {
                 self.open_templates_folder(ui.ctx());
             }
         });
@@ -350,6 +557,9 @@ impl PhotoboothApp {
             for warning in &self.event.warnings[field] {
                 message(ui, warning, WARNING);
             }
+        }
+        if self.event.restored_text {
+            message(ui, RESTORED_TEXT_NOTE, NOTE);
         }
 
         ui.add_space(ROW_GAP);
@@ -397,6 +607,30 @@ impl PhotoboothApp {
         if let Some(background) = picked {
             self.event.background = background;
         }
+
+        ui.add_space(ROW_GAP);
+        form_row(ui, "Impresora:", |ui| {
+            self.printer_list(ui);
+            if cfg!(windows) {
+                ui.add_space(12.0);
+                let text = "Mantenimiento de la impresora";
+                if side_button(ui, "printer maintenance", text).clicked() {
+                    self.open_printer_maintenance(ui.ctx());
+                }
+            }
+        });
+        let command = &self.config.print_command;
+        if let Some(notice) = printer_notice(&self.event.printers, command, cfg!(windows)) {
+            // Without a command, the notice is that nothing will print.
+            let color = if command.is_empty() { WARNING } else { NOTE };
+            message(ui, notice, color);
+        }
+        if let Some(error) = &self.event.maintenance_error {
+            message(ui, error, ERROR);
+        }
+        if cfg!(windows) {
+            message(ui, QUICK_CLEANING_TIP, NOTE);
+        }
     }
 
     /// The template drop-down; the folder is read again each time it opens.
@@ -415,7 +649,25 @@ impl PhotoboothApp {
             },
         );
         if let Some(choice) = picked {
-            self.choose_template(ui.ctx(), choice);
+            self.choose_template(ui.ctx(), choice, false);
+        }
+    }
+
+    /// The printer drop-down: the installed printers, then "No imprimir".
+    fn printer_list(&mut self, ui: &mut Ui) {
+        let event = &mut self.event;
+        let picked = drop_down(
+            ui,
+            "printer",
+            &event.printer,
+            |entry| printer_label(entry.as_deref()).to_string(),
+            |_| printer_entries(&event.printers),
+        );
+        if let Some(choice) = picked
+            && choice != event.printer
+        {
+            log::info!("Printer chosen: {}", choice.as_deref().unwrap_or("none"));
+            event.printer = choice;
         }
     }
 
@@ -452,8 +704,52 @@ impl PhotoboothApp {
         focus_outline(ui.painter(), &response, 8.0);
     }
 
+    /// Starts the event screen with the last event's choices, as far as they
+    /// still apply (see [`initial_choices`]), and loads its template.
+    pub(super) fn restore_last_event(&mut self, ctx: &egui::Context) {
+        let path = Path::new(LAST_EVENT_FILE);
+        let last = LastEvent::load(path);
+        match &last {
+            Some(_) => log::info!("Starting with the last event from {}", path.display()),
+            None => log::info!("No last event in {}", path.display()),
+        }
+        let printers = installed_printers();
+        let choices = initial_choices(
+            last.as_ref(),
+            &self.event.templates,
+            &printers,
+            default_printer().as_deref(),
+            self.setup.event_day,
+        );
+        for note in &choices.notes {
+            log::warn!("{note}");
+        }
+        log::info!(
+            "Printers: {:?}; chosen: {}",
+            printers,
+            choices.printer.as_deref().unwrap_or("none")
+        );
+        let event = &mut self.event;
+        event.printers = printers;
+        event.printer = choices.printer;
+        event.background = choices.background;
+        if let Some(color) = choices.color {
+            event.color = color;
+        }
+        event.line1 = choices.line1;
+        event.line2 = choices.line2;
+        event.text_changed();
+        event.restored_text = choices.restored_text;
+        event.notes = choices.notes;
+        if let Some(file) = choices.template {
+            self.choose_template(ctx, Some(file), choices.color.is_some());
+        }
+    }
+
     /// Loads `choice` in a job, unless it is already chosen and did not fail.
-    fn choose_template(&mut self, ctx: &egui::Context, choice: Option<String>) {
+    /// With `keep_color`, the loaded template keeps the chosen color instead
+    /// of the one it suggests.
+    fn choose_template(&mut self, ctx: &egui::Context, choice: Option<String>, keep_color: bool) {
         if choice == self.event.template && !matches!(self.event.load, TemplateLoad::Failed(_)) {
             return;
         }
@@ -471,6 +767,7 @@ impl PhotoboothApp {
         self.event.generation += 1;
         self.event.load = TemplateLoad::Loading;
         self.event.preview = None;
+        self.event.keep_color = keep_color;
         let generation = self.event.generation;
         let spawned = self.spawn_job(ctx, "load template", move |report| {
             let layout = match &path {
@@ -495,10 +792,13 @@ impl PhotoboothApp {
             log::info!("Dropped a template loaded for an earlier choice");
             return;
         }
+        let keep_color = std::mem::take(&mut self.event.keep_color);
         match layout {
             Ok(layout) => {
                 log::info!("Template loaded: {} photo(s)", layout.shots());
-                if let Some(color) = suggest_color(decoration_color(&layout.template)) {
+                if !keep_color
+                    && let Some(color) = suggest_color(decoration_color(&layout.template))
+                {
                     self.event.color = color;
                 }
                 self.event.load = TemplateLoad::Ready(layout);
@@ -530,6 +830,33 @@ impl PhotoboothApp {
     pub(super) fn folder_failed(&mut self, message: String) {
         log::error!("{message}");
         self.event.folder_error = Some(message);
+    }
+
+    /// Opens the printer's maintenance tool for the chosen printer (Windows).
+    fn open_printer_maintenance(&mut self, ctx: &egui::Context) {
+        self.event.maintenance_error = None;
+        let printer = self.event.printer.clone();
+        log::info!(
+            "Opening the printer maintenance; chosen printer: {}",
+            printer.as_deref().unwrap_or("none")
+        );
+        let spawned = self.spawn_job(ctx, "open printer maintenance", move |report| {
+            if let Err(e) = open_maintenance(printer.as_deref()) {
+                report(Report::MaintenanceFailed(format!(
+                    "No se pudo abrir el mantenimiento de la impresora: {e:#}."
+                )));
+            }
+        });
+        if let Err(e) = spawned {
+            self.maintenance_failed(format!(
+                "No se pudo abrir el mantenimiento de la impresora: {e}."
+            ));
+        }
+    }
+
+    pub(super) fn maintenance_failed(&mut self, message: String) {
+        log::error!("{message}");
+        self.event.maintenance_error = Some(message);
     }
 
     /// Starts a preview job when the inputs changed and none is running.
@@ -627,11 +954,12 @@ impl PhotoboothApp {
             return;
         };
         let wall_clock = Local::now().naive_local();
+        let day = event_day(wall_clock);
         self.setup = EventSetup {
             layout: layout.clone(),
             text: self.event.text(),
-            printer: None,
-            event_day: event_day(wall_clock),
+            printer: self.event.printer.clone(),
+            event_day: day,
             background: self.event.background,
         };
         self.booth = Booth::new(
@@ -640,20 +968,102 @@ impl PhotoboothApp {
             self.config.processing(),
         );
         log::info!(
-            "Event started for {}: template {}, lines {:?}, color {}, background {}",
+            "Event started for {}: template {}, lines {:?}, color {}, background {}, printer {}",
             self.setup.event_day,
             entry_label(self.event.template.as_deref()),
             self.setup.text.lines,
             self.event.color.label(),
             self.setup.background.label(),
+            self.setup.printer.as_deref().unwrap_or("none"),
         );
+        self.remember_event(day);
+        self.check_folders(day);
+        self.clean_old_folders(ctx, day);
         self.event.note = None;
+        self.event.restored_text = false;
+        self.event.notes.clear();
         self.screen = Screen::Booth;
         self.entered_booth_at = now;
         self.last_activity = wall_clock;
         self.quit_guard = QuitGuard::default();
         self.clear_info_toast();
         ctx.memory_mut(|memory| memory.stop_text_input());
+    }
+
+    /// Writes the event's choices to `ultimo-evento.toml`, for the next start.
+    fn remember_event(&self, day: NaiveDate) {
+        let event = &self.event;
+        let last = LastEvent {
+            template: event.template.clone(),
+            line1: event.line1.clone(),
+            line2: event.line2.clone(),
+            color: event.color,
+            background: event.background,
+            printer: event.printer.clone(),
+            event_day: day.format("%Y-%m-%d").to_string(),
+        };
+        if let Err(e) = last.save(Path::new(LAST_EVENT_FILE)) {
+            log::error!("Could not remember the event: {e:#}");
+        }
+    }
+
+    /// Checks that the day's photos and prints can be saved. When they cannot,
+    /// the red banner says so on both screens.
+    fn check_folders(&mut self, day: NaiveDate) {
+        self.save_problem = [
+            storage::day_dir(&self.output_dir, day),
+            storage::prints_dir(&self.output_dir, day),
+        ]
+        .iter()
+        .find_map(|dir| storage::check_writable(dir).err())
+        .map(|e| format!("{e:#}"));
+        if let Some(problem) = &self.save_problem {
+            log::error!("Photos cannot be saved: {problem}");
+        }
+    }
+
+    /// Deletes the day folders more than a year older than `day` in a job;
+    /// what it did shows on the event screen. A cleanup still running is left
+    /// to finish and report.
+    fn clean_old_folders(&mut self, ctx: &egui::Context, day: NaiveDate) {
+        if self.event.cleaning {
+            log::info!("The last cleanup of old photos is still running");
+            return;
+        }
+        self.event.cleanup = None;
+        self.event.cleaning = true;
+        let output_dir = self.output_dir.clone();
+        let spawned = self.spawn_job(ctx, "clean up old photos", move |report| {
+            report(Report::CleanedUp(clean_old_days(&output_dir, day)));
+        });
+        if let Err(e) = spawned {
+            self.cleanup_finished(CleanupReport {
+                deleted: Vec::new(),
+                message: Some(format!(
+                    "No se pudo empezar a borrar las fotos antiguas ({e})."
+                )),
+            });
+        }
+    }
+
+    /// The cleanup of old photos ended: its message shows on the event screen.
+    pub(super) fn cleanup_finished(&mut self, report: CleanupReport) {
+        self.event.cleaning = false;
+        for name in &report.deleted {
+            log::info!("Deleted the old photo folder {name}");
+        }
+        let Some(message) = report.message else {
+            return;
+        };
+        // Without a deleted folder, the message is about a problem.
+        let color = if report.deleted.is_empty() {
+            log::warn!("{message}");
+            WARNING
+        } else {
+            log::info!("{message}");
+            NOTE
+        };
+        self.event.cleanup = Some((message, color));
     }
 
     /// The print preview, and under it the camera and its state.
@@ -753,6 +1163,255 @@ impl PhotoboothApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::event::LastEvent;
+    use chrono::NaiveDate;
+    use std::path::Path;
+
+    fn day(y: i32, m: u32, d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    }
+    fn last() -> LastEvent {
+        LastEvent {
+            template: Some("Boda naranja.png".into()),
+            line1: "Ana".into(),
+            line2: "Luis".into(),
+            color: TextColor::Naranja,
+            background: Background::Fireworks,
+            printer: Some("Canon G1010 series".into()),
+            event_day: "2026-12-04".into(),
+        }
+    }
+    fn strings(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn everything_is_remembered_on_the_same_event_day() {
+        let c = initial_choices(
+            Some(&last()),
+            &strings(&["Boda naranja.png"]),
+            &strings(&["Canon G1010 series", "Microsoft Print to PDF"]),
+            Some("Microsoft Print to PDF"),
+            day(2026, 12, 4),
+        );
+        assert_eq!(
+            c,
+            Choices {
+                template: Some("Boda naranja.png".into()),
+                color: Some(TextColor::Naranja),
+                background: Background::Fireworks,
+                printer: Some("Canon G1010 series".into()),
+                line1: "Ana".into(),
+                line2: "Luis".into(),
+                restored_text: true,
+                notes: vec![]
+            }
+        );
+    }
+
+    #[test]
+    fn the_color_is_remembered_with_the_included_template() {
+        let included = LastEvent {
+            template: None,
+            ..last()
+        };
+        let c = initial_choices(
+            Some(&included),
+            &[],
+            &strings(&["Canon G1010 series"]),
+            None,
+            day(2026, 12, 4),
+        );
+        assert_eq!(
+            (c.template, c.color, c.notes),
+            (None, Some(TextColor::Naranja), vec![])
+        );
+    }
+
+    #[test]
+    fn the_next_event_starts_with_empty_lines() {
+        let c = initial_choices(
+            Some(&last()),
+            &strings(&["Boda naranja.png"]),
+            &strings(&["Canon G1010 series"]),
+            None,
+            day(2026, 12, 11),
+        );
+        assert_eq!(
+            (c.line1.as_str(), c.line2.as_str(), c.restored_text),
+            ("", "", false)
+        );
+        assert_eq!(
+            (c.template.as_deref(), c.printer.as_deref()),
+            (Some("Boda naranja.png"), Some("Canon G1010 series"))
+        );
+    }
+
+    #[test]
+    fn a_missing_template_falls_back_to_the_included_one_with_a_note() {
+        let c = initial_choices(
+            Some(&last()),
+            &[],
+            &strings(&["Canon G1010 series"]),
+            None,
+            day(2026, 12, 4),
+        );
+        assert_eq!((c.template, c.color), (None, None));
+        assert_eq!(
+            c.notes,
+            [
+                "La plantilla «Boda naranja» ya no está en la carpeta de plantillas; se eligió la plantilla incluida."
+            ]
+        );
+    }
+
+    #[test]
+    fn a_missing_printer_falls_back_to_the_default_with_a_note() {
+        let renamed = "Canon G1010 series (Copia 1)";
+        let c = initial_choices(
+            Some(&last()),
+            &strings(&["Boda naranja.png"]),
+            &strings(&[renamed]),
+            Some(renamed),
+            day(2026, 12, 4),
+        );
+        assert_eq!(c.printer.as_deref(), Some(renamed));
+        assert_eq!(
+            c.notes,
+            [format!(
+                "La impresora «Canon G1010 series» ya no está instalada; se eligió «{renamed}»."
+            )]
+        );
+        let c = initial_choices(
+            Some(&last()),
+            &strings(&["Boda naranja.png"]),
+            &[],
+            None,
+            day(2026, 12, 4),
+        );
+        assert_eq!(c.printer, None);
+        assert_eq!(
+            c.notes,
+            ["La impresora «Canon G1010 series» ya no está instalada; se eligió «No imprimir»."]
+        );
+    }
+
+    #[test]
+    fn a_remembered_no_printer_stays() {
+        let no_printer = LastEvent {
+            printer: None,
+            ..last()
+        };
+        let c = initial_choices(
+            Some(&no_printer),
+            &strings(&["Boda naranja.png"]),
+            &strings(&["Canon G1010 series"]),
+            Some("Canon G1010 series"),
+            day(2026, 12, 4),
+        );
+        assert_eq!((c.printer, c.notes), (None, vec![]));
+    }
+
+    #[test]
+    fn without_a_last_event_the_defaults_apply() {
+        let c = initial_choices(
+            None,
+            &strings(&["Boda naranja.png"]),
+            &strings(&["Canon G1010 series"]),
+            Some("Canon G1010 series"),
+            day(2026, 12, 4),
+        );
+        assert_eq!(
+            c,
+            Choices {
+                template: None,
+                color: None,
+                background: Background::RedCurtain,
+                printer: Some("Canon G1010 series".into()),
+                line1: String::new(),
+                line2: String::new(),
+                restored_text: false,
+                notes: vec![]
+            }
+        );
+    }
+
+    #[test]
+    fn a_virtual_default_printer_is_never_chosen_by_itself() {
+        let pdf = "Microsoft Print to PDF";
+        let c = initial_choices(
+            None,
+            &[],
+            &strings(&["Canon G1010 series", pdf]),
+            Some(pdf),
+            day(2026, 12, 4),
+        );
+        assert_eq!(c.printer.as_deref(), Some("Canon G1010 series"));
+        let c = initial_choices(
+            None,
+            &[],
+            &strings(&["Canon G1010 series", "Epson L3250", pdf]),
+            Some(pdf),
+            day(2026, 12, 4),
+        );
+        assert_eq!(c.printer, None);
+        for name in [
+            pdf,
+            "Microsoft XPS Document Writer",
+            "OneNote (Desktop)",
+            "Fax",
+        ] {
+            assert!(is_virtual_printer(name), "{name}");
+        }
+        assert!(!is_virtual_printer("Canon G1010 series"));
+    }
+
+    #[test]
+    fn a_remembered_blank_text_is_not_marked_as_restored() {
+        let blank = LastEvent {
+            line1: String::new(),
+            line2: "  ".into(),
+            ..last()
+        };
+        let c = initial_choices(
+            Some(&blank),
+            &strings(&["Boda naranja.png"]),
+            &strings(&["Canon G1010 series"]),
+            None,
+            day(2026, 12, 4),
+        );
+        assert!(!c.restored_text);
+    }
+
+    #[test]
+    fn printer_notices() {
+        assert_eq!(
+            printer_notice(&[], &strings(&["lp"]), false),
+            Some("Se usa el comando de impresión de photobooth.toml.")
+        );
+        assert_eq!(
+            printer_notice(&[], &[], true),
+            Some("No hay impresoras instaladas: las impresiones solo se guardarán.")
+        );
+        assert_eq!(printer_notice(&strings(&["Canon"]), &[], true), None);
+        assert_eq!(printer_notice(&[], &[], false), None);
+    }
+
+    #[test]
+    fn date_and_folder_lines() {
+        assert_eq!(
+            date_line(day(2026, 12, 4)),
+            "Hoy es viernes 4 de diciembre de 2026"
+        );
+        let out = Path::new("fotos");
+        assert_eq!(
+            folder_line(out, day(2026, 12, 4)),
+            format!(
+                "Las fotos se guardan en: {}",
+                out.join("2026-12-04").display()
+            )
+        );
+    }
 
     #[test]
     fn warnings_name_unprintable_characters_and_tiny_lines() {

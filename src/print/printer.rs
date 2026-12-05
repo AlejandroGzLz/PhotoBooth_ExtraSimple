@@ -226,7 +226,6 @@ fn document_name(file: &Path) -> String {
 
 /// The printers installed in Windows, sorted ignoring case. Empty on other
 /// systems, and when Windows cannot list them (the reason is logged).
-#[allow(dead_code)] // used from Task 16
 pub fn installed_printers() -> Vec<String> {
     #[cfg(windows)]
     {
@@ -248,7 +247,6 @@ pub fn installed_printers() -> Vec<String> {
 }
 
 /// Windows' default printer, if it has one. `None` on other systems.
-#[allow(dead_code)] // used from Task 16
 pub fn default_printer() -> Option<String> {
     #[cfg(windows)]
     {
@@ -264,7 +262,6 @@ pub fn default_printer() -> Option<String> {
 /// Printer Assistant Tool from its Start menu shortcut, otherwise the chosen
 /// printer's printing preferences, which hold Canon's Maintenance tab. Only
 /// on Windows.
-#[allow(dead_code)] // used from Task 16
 pub fn open_maintenance(printer: Option<&str>) -> anyhow::Result<()> {
     #[cfg(windows)]
     {
