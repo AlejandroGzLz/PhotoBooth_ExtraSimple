@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 
 /// Why the repair did not run.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)] // used from Task 10
 pub enum RepairError {
     /// The staff refused Windows' permission prompt.
+    #[cfg_attr(not(windows), allow(dead_code))]
     Refused,
     /// Anything else, with the reason to show.
     Failed(String),
@@ -50,7 +50,6 @@ fn wide(text: &OsStr) -> Vec<u16> {
 /// Runs the repair as administrator and blocks until its window closes.
 /// `started` is called once Windows has started it.
 #[cfg(windows)]
-#[allow(dead_code)] // used from Task 10
 pub fn run_repair(started: impl FnOnce()) -> Result<(), RepairError> {
     use windows_sys::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, GetLastError};
     use windows_sys::Win32::System::Com::{
@@ -60,7 +59,7 @@ pub fn run_repair(started: impl FnOnce()) -> Result<(), RepairError> {
     use windows_sys::Win32::UI::Shell::{
         SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SW_SHOWNORMAL};
 
     let verb = wide(OsStr::new("runas"));
     let file = wide(cmd_path(std::env::var_os("SystemRoot").as_deref()).as_os_str());
@@ -76,6 +75,9 @@ pub fn run_repair(started: impl FnOnce()) -> Result<(), RepairError> {
         let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
         info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
         info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+        // The owner keeps Windows' permission prompt in front instead of a
+        // flashing taskbar button once the booth is minimized.
+        info.hwnd = GetForegroundWindow();
         info.lpVerb = verb.as_ptr();
         info.lpFile = file.as_ptr();
         info.lpParameters = parameters.as_ptr();
@@ -114,7 +116,6 @@ pub fn run_repair(started: impl FnOnce()) -> Result<(), RepairError> {
 
 /// The repair only exists on Windows.
 #[cfg(not(windows))]
-#[allow(dead_code)] // used from Task 10
 pub fn run_repair(_started: impl FnOnce()) -> Result<(), RepairError> {
     Err(RepairError::Failed("solo funciona en Windows".into()))
 }

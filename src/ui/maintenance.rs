@@ -15,23 +15,19 @@ use super::event_screen::{CAMERA_READY, ERROR, NOTE};
 use super::font;
 use super::widgets::{GOLD, GROUND, IVORY, gold_button, outline_button_enabled};
 use crate::program::{CheckMessage, Tone};
+use crate::repair::RepairError;
 
 pub const CHECK_PROMPT: &str = "Revisa que el programa y su respaldo no estén dañados.";
 pub const CHECKING: &str = "Revisando…";
 pub const REINSTALL_TEXT: &str = "El programa se cerrará y se abrirá de nuevo. Las fotos, las plantillas y los ajustes no se tocan.";
 pub const REINSTALLING: &str = "Reinstalando…";
 pub const NOT_REOPENED: &str = "El programa quedó reinstalado, pero no se pudo abrir: cierra este programa y abre photobooth.exe con doble clic.";
-#[allow(dead_code)] // used from Task 10
 pub const REPAIR_TEXT: &str = "Repara los archivos dañados de Windows con DISM y SFC. Tarda de 30 a 90 minutos o más y necesita internet.";
-#[allow(dead_code)] // used from Task 10
 pub const REPAIR_CONFIRM: &str = "No uses la cabina mientras tanto y no apagues la computadora. Windows te pedirá permiso. Al terminar, reinicia la computadora.";
-#[allow(dead_code)] // used from Task 10
 pub const REPAIR_RUNNING: &str =
     "La reparación está corriendo en la ventana «Reparar Windows». No apagues la computadora.";
-#[allow(dead_code)] // used from Task 10
 pub const REPAIR_ENDED: &str =
     "Se cerró la ventana de la reparación. Si llegó a «Listo», reinicia la computadora.";
-#[allow(dead_code)] // used from Task 10
 pub const REPAIR_REFUSED: &str = "Windows no dio permiso, así que la reparación no empezó.";
 
 /// How many times the leftovers are tried in all (the startup job's try is the first).
@@ -50,12 +46,22 @@ pub enum ProgramJob {
 
 /// What the repair's thread reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)] // used from Task 10
 pub enum RepairEvent {
     Started,
     Ended,
     Refused,
     Failed(String),
+}
+
+impl RepairEvent {
+    /// How the repair ended, as an event.
+    pub fn ended(result: Result<(), RepairError>) -> RepairEvent {
+        match result {
+            Ok(()) => RepairEvent::Ended,
+            Err(RepairError::Refused) => RepairEvent::Refused,
+            Err(RepairError::Failed(reason)) => RepairEvent::Failed(reason),
+        }
+    }
 }
 
 /// A button and the text beside it.
@@ -67,10 +73,8 @@ pub struct Button {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepairView {
-    #[allow(dead_code)] // used from Task 10
     pub button: Button,
     /// Whether the two confirmation buttons show.
-    #[allow(dead_code)] // used from Task 10
     pub confirm: bool,
 }
 
@@ -79,7 +83,6 @@ pub struct PanelView {
     pub version: Option<String>,
     pub check: Button,
     pub reinstall: Option<Button>,
-    #[allow(dead_code)] // used from Task 10
     pub repair: Option<RepairView>,
     pub can_close: bool,
 }
@@ -189,14 +192,12 @@ impl MaintenancePanel {
         self.reinstall_failure = None;
     }
 
-    #[allow(dead_code)] // used from Task 10
     pub fn repair_pressed(&mut self) {
         if self.repair == RepairStage::Idle {
             self.repair = RepairStage::Asking;
         }
     }
 
-    #[allow(dead_code)] // used from Task 10
     pub fn repair_cancelled(&mut self) {
         if self.repair == RepairStage::Asking {
             self.repair = RepairStage::Idle;
@@ -204,7 +205,6 @@ impl MaintenancePanel {
     }
 
     /// `true` once per confirmation; the caller then starts the repair.
-    #[allow(dead_code)] // used from Task 10
     pub fn repair_confirmed(&mut self) -> bool {
         if self.repair != RepairStage::Asking {
             return false;
@@ -215,7 +215,6 @@ impl MaintenancePanel {
     }
 
     /// Any event but `Started` also opens the panel, so its message shows.
-    #[allow(dead_code)] // used from Task 10
     pub fn repair_event(&mut self, event: RepairEvent) {
         let note = match event {
             RepairEvent::Started => {
@@ -465,6 +464,12 @@ pub fn panel_layout(screen: Rect, parts: &PanelParts) -> PanelLayout {
 pub enum PanelAction {
     Check,
     Reinstall,
+    /// "Reparar Windows": ask first.
+    Repair,
+    /// "Empezar la reparación".
+    StartRepair,
+    /// "Cancelar" the repair's question.
+    CancelRepair,
     Close,
 }
 
@@ -484,12 +489,16 @@ pub(super) fn show_panel(
         .reinstall
         .as_ref()
         .map(|button| text_galley(&measure, &button.lines));
+    let repair_text = view
+        .repair
+        .as_ref()
+        .map(|repair| text_galley(&measure, &repair.button.lines));
     let parts = PanelParts {
         version: view.version.is_some(),
         check_text: check_text.size().y,
         reinstall_text: reinstall_text.as_ref().map(|galley| galley.size().y),
-        repair_text: None,
-        confirm: false,
+        repair_text: repair_text.as_ref().map(|galley| galley.size().y),
+        confirm: view.repair.as_ref().is_some_and(|repair| repair.confirm),
     };
     let layout = panel_layout(screen, &parts);
     let id = Id::unique("maintenance panel");
@@ -565,6 +574,50 @@ pub(super) fn show_panel(
                 );
                 if reinstall.clicked() {
                     action = Some(PanelAction::Reinstall);
+                }
+            }
+            if let (Some(repair), Some(rect), Some(text)) =
+                (&view.repair, layout.repair, layout.repair_text)
+            {
+                if let Some(galley) = repair_text {
+                    painter.galley(at(text).min, galley, NOTE);
+                }
+                let button = outline_button_enabled(
+                    ui,
+                    at(rect),
+                    id.with("repair"),
+                    "Reparar Windows",
+                    22.0,
+                    10.0,
+                    repair.button.enabled,
+                );
+                if button.clicked() {
+                    action = Some(PanelAction::Repair);
+                }
+                if let (Some(start), Some(cancel)) = (layout.start_repair, layout.cancel_repair) {
+                    let start = gold_button(
+                        ui,
+                        at(start),
+                        id.with("start repair"),
+                        "Empezar la reparación",
+                        22.0,
+                        true,
+                    );
+                    if start.clicked() {
+                        action = Some(PanelAction::StartRepair);
+                    }
+                    let cancel = outline_button_enabled(
+                        ui,
+                        at(cancel),
+                        id.with("cancel repair"),
+                        "Cancelar",
+                        22.0,
+                        10.0,
+                        true,
+                    );
+                    if cancel.clicked() {
+                        action = Some(PanelAction::CancelRepair);
+                    }
                 }
             }
             let close = outline_button_enabled(
@@ -702,6 +755,19 @@ mod tests {
         assert_eq!(
             (view.check.lines, view.reinstall, view.can_close),
             (text(NOT_REOPENED, Tone::Problem), None, true)
+        );
+    }
+
+    #[test]
+    fn a_repair_result_becomes_an_event() {
+        assert_eq!(RepairEvent::ended(Ok(())), RepairEvent::Ended);
+        assert_eq!(
+            RepairEvent::ended(Err(RepairError::Refused)),
+            RepairEvent::Refused
+        );
+        assert_eq!(
+            RepairEvent::ended(Err(RepairError::Failed("x".into()))),
+            RepairEvent::Failed("x".into())
         );
     }
 

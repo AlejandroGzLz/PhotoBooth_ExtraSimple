@@ -27,6 +27,7 @@ use crate::program::{
     self, CheckMessage, ProgramFiles, Startup, check_message, check_program, seal_of_file,
     version_text,
 };
+use crate::repair::run_repair;
 use crate::session::{Action, Booth, Phase};
 use crate::sound;
 use crate::storage::{self, CleanupReport, PHOTO_QUALITY};
@@ -43,7 +44,7 @@ use booth_screen::{
 };
 use event_screen::EventScreen;
 use maintenance::{
-    LEFTOVER_GAP, MaintenancePanel, PanelAction, ProgramJob, check_failure, show_panel,
+    LEFTOVER_GAP, MaintenancePanel, PanelAction, ProgramJob, RepairEvent, check_failure, show_panel,
 };
 
 /// Keys that work like the big button. USB arcade buttons usually send Space
@@ -267,6 +268,8 @@ enum Report {
     Reinstalled(Result<PathBuf, String>),
     /// A try at the leftover files ended; whether one is still there.
     LeftoversTried(bool),
+    /// The Windows repair started, ended or could not start.
+    Repair(RepairEvent),
     /// The cleanup of old photo folders ended.
     CleanedUp(CleanupReport),
     /// The curtain's fabric, closed and open, drawn for a screen of `size`
@@ -722,6 +725,29 @@ impl PhotoboothApp {
         }
     }
 
+    /// Like [`Self::spawn_job`], but the thread is not kept in `jobs`, so
+    /// quitting does not wait for it (the repair can take hours).
+    fn spawn_detached(
+        &self,
+        ctx: &egui::Context,
+        name: &str,
+        job: impl FnOnce(&dyn Fn(Report)) + Send + 'static,
+    ) -> Result<(), String> {
+        let (sender, repaint) = (self.reports_tx.clone(), ctx.clone());
+        let report = move |report: Report| {
+            let _ = sender.send(report);
+            repaint.request_repaint();
+        };
+        thread::Builder::new()
+            .name(name.into())
+            .spawn(move || job(&report))
+            .map(drop)
+            .map_err(|e| {
+                log::error!("Could not start the {name} thread: {e}");
+                e.to_string()
+            })
+    }
+
     /// Opens the "Mantenimiento" panel. The form lets go of the keyboard
     /// first, so Tab reaches the panel's first button.
     fn open_maintenance(&mut self, ctx: &egui::Context) {
@@ -739,6 +765,9 @@ impl PhotoboothApp {
         match show_panel(ctx, screen, &view) {
             Some(PanelAction::Check) => self.check_program(ctx),
             Some(PanelAction::Reinstall) => self.reinstall_program(ctx),
+            Some(PanelAction::Repair) => self.panel.repair_pressed(),
+            Some(PanelAction::CancelRepair) => self.panel.repair_cancelled(),
+            Some(PanelAction::StartRepair) => self.start_repair(ctx),
             Some(PanelAction::Close) if self.panel.close() => {
                 ctx.memory_mut(|memory| memory.stop_text_input());
             }
@@ -771,6 +800,35 @@ impl PhotoboothApp {
             self.panel.checked(check_failure(&e));
             self.panel.finished(ProgramJob::Check);
         }
+    }
+
+    /// "Empezar la reparación": the repair runs in its own window; this
+    /// thread only waits for it.
+    fn start_repair(&mut self, ctx: &egui::Context) {
+        if !self.panel.repair_confirmed() {
+            return;
+        }
+        log::info!("Starting the Windows repair");
+        let spawned = self.spawn_detached(ctx, "windows repair", move |report| {
+            let result = run_repair(|| report(Report::Repair(RepairEvent::Started)));
+            report(Report::Repair(RepairEvent::ended(result)));
+        });
+        if let Err(e) = spawned {
+            self.panel.repair_event(RepairEvent::Failed(e));
+        }
+    }
+
+    /// The repair's thread reported: the booth steps aside while the repair's
+    /// window is open and comes back when it ends.
+    fn repair_reported(&mut self, ctx: &egui::Context, event: RepairEvent) {
+        log::info!("Windows repair: {event:?}");
+        if event == RepairEvent::Started {
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+        } else {
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+        }
+        self.panel.repair_event(event);
     }
 
     /// The startup job: the leftovers, then the backup.
@@ -1030,6 +1088,7 @@ impl PhotoboothApp {
                     self.panel.finished(ProgramJob::Leftovers);
                     self.leftovers_recorded(ctx, left, now);
                 }
+                Report::Repair(event) => self.repair_reported(ctx, event),
                 Report::CleanedUp(report) => self.cleanup_finished(report),
                 Report::CurtainDrawn { size, fabric } => self.curtain_drawn(ctx, size, fabric),
             }
