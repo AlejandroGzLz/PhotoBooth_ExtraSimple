@@ -3,6 +3,8 @@
 - **Date:** 2026-12-04
 - **Status:** approved by the owner on 2026-12-04. Decision 15 (the three
   backgrounds) was added the same day, from the mockups the owner chose.
+  Decision 16 (a booth with only a touchscreen) was added on 2026-12-05 at
+  the owner's request.
 - **Builds on:** [the first design](2026-12-04-photobooth-design.md), the MVP
   merged in PR #1. Everything there still holds unless this document changes
   it.
@@ -104,7 +106,9 @@ These are the owner's requests, with the decisions the conversation settled:
   - Windows 10 or 11.
   - Canon's own G1110 driver installed.
   - 4x6 photo paper.
-  - A keyboard for the operator, unplugged while guests use the booth.
+  - A keyboard for the operator, unplugged while guests use the booth. The
+    booth may also have no keyboard at all, only a touchscreen
+    (decision 16).
 - **Conventions from the first design:**
   - Pure functions carry the tests; the screen and hardware code stay thin.
   - Failures are shown in plain language and recovered from.
@@ -201,6 +205,8 @@ Moving between them:
   - The first press shows "Presiona Esc otra vez para volver a la
     configuración".
   - A session in progress is abandoned. Photos already taken stay saved.
+  - Holding the screen's top-right corner for 5 seconds also goes back, after
+    a question (decision 16).
 - On the event screen, the "Salir" button closes the app. Pressing Esc twice
   there also closes it.
 - The app also goes back to the event screen by itself when a new event day
@@ -213,8 +219,10 @@ The keyboard (the owner's answer):
 - So the booth screen needs no keyboard: the guest button and screen taps
   are enough.
 - To get back to the event screen during an event, the operator plugs the
-  keyboard back in and presses Esc twice. No touch gesture leads there,
-  so guests can't reach it.
+  keyboard back in and presses Esc twice.
+- Changed on 2026-12-05 (decision 16): the booth may have no keyboard at
+  all. Holding the top-right corner for 5 seconds, then answering a question,
+  also leads back, and an on-screen keyboard types the event text.
 
 Other behavior:
 
@@ -236,7 +244,8 @@ and also with the keyboard alone *(my call)*:
 - Enter or Space presses the focused one.
 - The arrow keys change the focused list or color.
 
-Accents and ñ come from the Windows keyboard layout.
+Accents and ñ come from the Windows keyboard layout, or from the on-screen
+keyboard (decision 16).
 
 - **Plantilla:** a drop-down list.
   - The first entry is "Plantilla sin logos (incluida)".
@@ -749,6 +758,116 @@ operator's form:
   on the guests' screen. There is no setting to stop the motion: an operator
   who wants a still screen chooses the curtain *(my call)*.
 
+### 16. A booth with only a touchscreen
+
+Added on 2026-12-05 at the owner's request. A booth may have a touchscreen
+and no keyboard at all, so everything the operator does must also work by
+touch. Until now, two steps needed a keyboard: typing the event text, and
+going back from the guests' screen to the event screen (Esc twice). A third
+was a keyboard shortcut: C, to try the next camera. The mockups are
+`Teclado.dc.html` and `Volver.dc.html` in
+[2026-12-04-backgrounds/](2026-12-04-backgrounds/).
+
+**Approaches considered:**
+
+- For typing:
+  - **Windows' own touch keyboard.** It costs nothing to build. But with the
+    app fullscreen it does not always appear by itself, it depends on how
+    Windows is set up, and it can cover the screen. Making it work would be
+    troubleshooting, which the owner should never have to do.
+  - **Our own keyboard, drawn by the app** (chosen). It looks like the rest of
+    the screen and behaves the same on every computer.
+- For going back (the owner chose the first):
+  - **Hold the top-right corner for 5 seconds, then answer a question**
+    (chosen).
+  - **The same, then a 4-digit code.** It is safer with curious children,
+    but if the code is forgotten nobody can go back without closing the app.
+
+**The on-screen keyboard** (event screen):
+
+- **Opening:** it opens when the operator taps or clicks "Texto 1era línea"
+  or "Texto 2da línea". It does not open by itself when the screen opens with
+  the cursor already in the first line.
+- **Closing:** it closes:
+  - with "Listo";
+  - with a tap outside the keyboard and the two text fields, which still does
+    what it lands on;
+  - as soon as a real keyboard types. The real keyboard's keys work as before.
+    This keeps it out of the way of an operator who has a keyboard *(my
+    call)*.
+- **Place and size**, as in `Teclado.dc.html`:
+  - a panel across the bottom of the screen, 290 points tall;
+  - keys 56 points tall and 10 apart, in a block 1000 points wide;
+  - letters in Crimson Pro.
+
+  The text fields and the text on the print preview stay visible above it,
+  so the operator sees the text on the print while typing.
+- **The letters page:** `q w e r t y u i o p`, `a s d f g h j k l ñ`,
+  `Mayús z x c v b n m Borrar`, `123 ´ espacio Listo`.
+- **"123"** switches to a page of numbers and signs. On that page the same key
+  reads "abc" and switches back. The page has the digits, at least
+  `. , : ; - / & @ # ' " ( ) ¡ ! ¿ ?`, and `ü`.
+- **"´"** turns the vowel keys into á é í ó ú for the next letter, and the
+  keys show it. Tapping "´" again cancels it, and so does any key that is not
+  a vowel.
+- **"Mayús":**
+  - one tap makes the next letter uppercase;
+  - two quick taps keep uppercase on until it is tapped again;
+  - an empty line starts with an uppercase letter, as on a phone *(my call)*.
+- **Typing:**
+  - Keys type at the text field's cursor and replace any selected text.
+  - "Borrar" deletes the selection, or else the character before the cursor.
+  - A full line (40 characters) takes no more.
+  - The field keeps the cursor while keys are tapped. The preview and the
+    warnings update as they do when typing on a real keyboard.
+
+**Going back to the event screen** (the guests' screen):
+
+- **The spot** is the top-right corner of the guests' screen, 120 × 120
+  points, scaled like the rest of the screen (decision 15).
+- **Holding:** the operator holds a finger, or the mouse button, down in the
+  spot.
+  - After 1 second a gold ring appears there and fills.
+  - At 5 seconds the question appears.
+  - Lifting the finger or leaving the spot earlier cancels the hold, and
+    nothing else happens.
+- **A short tap** in the spot (lifted within 1 second) works like a tap
+  anywhere else: it starts the photos. In the spot, the photos start when the
+  finger lifts instead of when it touches.
+- **The question**, as in `Volver.dc.html`: the screen dims, and a panel asks
+  "¿Volver a la configuración?" with two large buttons, "Volver a la
+  configuración" and "Seguir con el evento" (gold).
+- **"Volver a la configuración"** does what Esc twice does: it goes back to the
+  event screen, a session in progress is abandoned, and photos already taken
+  stay saved.
+- **The question closes and the event goes on** with any of these:
+  "Seguir con el evento", a tap outside the panel, the guest button, or 15
+  seconds without an answer. That tap or press does not start photos. A guest
+  who finds the corner by chance gets back to the booth *(my call)*.
+- **While the question is open,** no photos start. A session already running
+  goes on behind it.
+- **It works in every state** of the guests' screen: the start, the countdown,
+  "Procesando…" and the camera message. Esc twice still works.
+
+**Trying another camera by touch:**
+
+- **The button:** a button "Probar otra cámara" does what C does: on the
+  booth screen with the message that the camera is not working, and on the
+  event screen under the camera status. On the event screen it is always
+  there, because a camera that works can still be the wrong one, such as a
+  laptop's own *(my call)*. It tries the next camera, and the usual message
+  says which camera it found, or "No se encontró otra cámara".
+- **The message:** the booth screen's message drops "Presiona C para probar
+  la siguiente cámara.", because the button replaces it. C still works.
+- **Its look** is outlined like "Salir" on the event screen, with ivory text:
+  - on the booth screen, 56 points tall, centered under the message;
+  - on the event screen, 44 points tall, under the camera status.
+
+  Tapping it never starts photos.
+- **Two keys stay keyboard-only:** R, which retries the camera now, and F11,
+  which toggles fullscreen. The camera already retries by itself every few
+  seconds, and the app opens fullscreen.
+
 ## Architecture
 
 | File | Change |
@@ -761,7 +880,7 @@ operator's form:
 | `src/sound.rs` (new) | Generating the tone WAVs (pure) and playing them (Windows only) |
 | `src/storage.rs` | Day folders; the cleanup decision (pure) and the deletion |
 | `src/session.rs` | Countdown announcements; "Procesando…" replaces the review |
-| `src/ui/` (was `ui.rs`) | Split because `ui.rs` already has 1,200 lines: `mod.rs` (the app and switching screens), `event_screen.rs`, `booth_screen.rs`, and `backdrop.rs` (the three backgrounds: the curtain image and its trim, the confetti and the fireworks) |
+| `src/ui/` (was `ui.rs`) | Split because `ui.rs` already has 1,200 lines: `mod.rs` (the app and switching screens), `event_screen.rs`, `booth_screen.rs`, `backdrop.rs` (the three backgrounds: the curtain image and its trim, the confetti and the fireworks), and `keyboard.rs` (the on-screen keyboard, decision 16) |
 | `src/config.rs`, `src/main.rs`, `src/cli.rs` | New and removed settings; the template is no longer loaded at startup |
 | `assets/` | `print-template.png`, `fonts/CrimsonPro.ttf`, `fonts/OFL.txt` |
 | `.github/workflows/ci.yml` | The Windows job builds the release version and uploads `photobooth.exe` |
@@ -857,12 +976,28 @@ before:
   - bursts and fireworks come more often during "Procesando…".
 - **Layouts:** the start, countdown and "Procesando…" screens match the
   mockups at 1280 x 720, scale on 16:9 and 4:3 screens, and stay on screen.
+- **On-screen keyboard:**
+  - keys type at the cursor and replace a selection;
+  - a full line takes no more;
+  - "´" then a vowel gives the accented vowel, and "´" then a consonant
+    cancels it;
+  - "Mayús" once and twice;
+  - an empty line starts uppercase;
+  - "Borrar" at the start of a line does nothing.
+- **The corner:**
+  - the ring after 1 second and the question at 5;
+  - lifting or leaving the spot cancels;
+  - a short tap in the spot starts photos when it lifts;
+  - the question closes after 15 seconds, and the guest button closes it
+    without starting photos.
 
 The Windows-only code (printing, sounds, opening maintenance) is compiled and
 linted by the Windows CI job, but CI cannot print. The event screen and the
 guest flow are checked under Xvfb as before, with `--test-pattern`. That
 check also walks the event screen with the keyboard alone, from typing the
-lines to "Comenzar evento".
+lines to "Comenzar evento". It also uses the mouse alone, as a finger would:
+it types the lines on the on-screen keyboard, holds the top-right corner for
+5 seconds, and answers the question both ways.
 
 ## To check on the real booth
 
@@ -881,6 +1016,10 @@ These depend on the owner's hardware and can only be verified there:
    fields.
 7. Confetti and fireworks move smoothly on the booth's computer, and the
    curtain appears within a few seconds of opening the app.
+8. On a touchscreen, tapping a text field opens the app's keyboard, and
+   Windows' own touch keyboard does not pop up over it.
+9. On a touchscreen, holding the top-right corner with a finger for 5 seconds
+   shows the question, and quick taps there still start photos.
 
 ## Left to the builder
 
@@ -890,3 +1029,5 @@ These depend on the owner's hardware and can only be verified there:
 - Internal names, and how the session state machine reports its
   announcements.
 - How the preview is throttled while the operator types.
+- The arrangement of the on-screen keyboard's numbers-and-signs page, in the
+  letters page's grid (decision 16).

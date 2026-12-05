@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Turn the MVP into the owner's event workflow on Windows: an event setup screen (template, two lines of text, color, background, printer), Spanish screens in Crimson Pro on the background chosen for the event (red curtain, confetti or fireworks), a 5-second countdown with beeps, a 20-second "Procesando…" pause showing the photos, square originals in one folder per day with a yearly cleanup, the event text drawn on the print, and prints sent straight to the Canon printer.
+**Goal:** Turn the MVP into the owner's event workflow on Windows: an event setup screen (template, two lines of text, color, background, printer), Spanish screens in Crimson Pro on the background chosen for the event (red curtain, confetti or fireworks), a 5-second countdown with beeps, a 20-second "Procesando…" pause showing the photos, square originals in one folder per day with a yearly cleanup, the event text drawn on the print, and prints sent straight to the Canon printer; all of it also with a touchscreen alone (an on-screen keyboard, the top-right corner held for 5 seconds to go back, a button to try another camera).
 
-**Architecture:** Same binary crate. New pure, unit-tested modules (`event.rs`, `print/text.rs`, `sound.rs`, `ui/backdrop.rs`) and pure additions to `config.rs`, `session.rs`, `storage.rs`, `print/layout.rs`, `print/compose.rs` and `print/printer.rs` carry the rules. Thin shells do the rest: `print/windows.rs` (GDI printing, printer list, shell) and `ui/` (split into the app, the event screen and the booth screen). Slow work (template decoding, previews, prints, saving, deleting, printing, drawing the curtain) runs in background jobs.
+**Architecture:** Same binary crate. New pure, unit-tested modules (`event.rs`, `print/text.rs`, `sound.rs`, `ui/backdrop.rs`, `ui/keyboard.rs`) and pure additions to `config.rs`, `session.rs`, `storage.rs`, `print/layout.rs`, `print/compose.rs` and `print/printer.rs` carry the rules. Thin shells do the rest: `print/windows.rs` (GDI printing, printer list, shell) and `ui/` (split into the app, the event screen and the booth screen). Slow work (template decoding, previews, prints, saving, deleting, printing, drawing the curtain) runs in background jobs.
 
 **Tech Stack:** Rust 2024, eframe/egui 0.38 (glow), image 0.25, harfrust 0.15 + skrifa 0.49 + vello_cpu 0.4 (already compiled by egui), windows-sys 0.61 (Windows only, already compiled by winit), chrono 0.4, serde + toml 1, anyhow, log; tempfile for tests.
 
@@ -34,12 +34,14 @@
 
 ## Review Focus
 
-1. **A double click or double tap on "Comenzar evento"** (or Enter pressed twice). The second press lands on the booth screen. A reasonable person expects no photo session to start. Pinned by `presses_right_after_starting_the_event_are_ignored` in Task 15 and the double-Enter check in Task 19.
+1. **A double click or double tap on "Comenzar evento"** (or Enter pressed twice). The second press lands on the booth screen. A reasonable person expects no photo session to start. Pinned by `presses_right_after_starting_the_event_are_ignored` in Task 15 and the double-Enter check in Task 21.
 2. **A print result that arrives late:** after the next group's session started, or after the operator went back to the event screen. Expected: "Procesando…" shows only the current session's print state; a late failure still shows as a red message. Pinned by `print_progress_ignores_other_sessions` in Task 14.
 3. **A template that isn't 1200 × 1800, or is a JPEG.** Expected: the text boxes and the color sample scale with it, and the text stays inside the scaled boxes. Pinned by `text_boxes_scale_with_the_template`, `decoration_is_sampled_where_the_line_is_at_any_size` and `from_file_reads_png_and_jpeg` in Task 3, and `text_stays_inside_the_scaled_boxes_of_a_smaller_template` in Task 5.
 4. **Printer names with spaces, accents or "(Copia 1)".** Expected: printing, matching the remembered printer and the maintenance fallback all use the exact name. Pinned by `printer_names_keep_accents_and_spaces` in Task 8 and `a_missing_printer_falls_back_to_the_default_with_a_note` in Task 16.
-5. **The guest button pressed while the event screen is open** (it types Space or Enter, and stays plugged in). Expected: it never starts the event, quits or changes a choice; at worst it adds a space that trimming removes. Pinned by the event screen opening with the cursor in "Texto 1era línea" (Task 15) and the Space-and-Enter check in Task 19.
+5. **The guest button pressed while the event screen is open** (it types Space or Enter, and stays plugged in). Expected: it never starts the event, quits or changes a choice; at worst it adds a space that trimming removes. Pinned by the event screen opening with the cursor in "Texto 1era línea" (Task 15) and the Space-and-Enter check in Task 21.
 6. **A slow booth computer, or a window that changes size** (an old laptop; `--windowed` resized). Expected: the screen keeps responding while the curtain is drawn (the plain curtain color shows until then), the curtain is redrawn for the new size, and the amount of confetti and stars follows the size instead of growing without end. Pinned by `the_curtain_texture_is_made_once_per_size` in Task 18 and `confetti_keeps_the_same_amount` and `stars_follow_the_screen_size` in Task 17.
+7. **A guest who finds the top-right corner** (a tap there, a hand resting on it, a finger that slides out of it). Expected: a tap takes photos as anywhere else; only an unbroken 5-second hold asks the question, and nothing else happens; the question goes away by itself after 15 seconds and never starts photos. Pinned by `a_short_tap_in_the_corner_takes_photos_when_lifted`, `lifting_or_leaving_the_corner_early_cancels` and `the_question_closes_without_photos_unless_the_operator_goes_back` in Task 20.
+8. **The guest button while the question or the on-screen keyboard is open.** Expected: with the question open it closes it and no photos start; on the event screen it closes the keyboard and types as a real key does there (at worst a space that trimming removes). Pinned by `the_question_closes_without_photos_unless_the_operator_goes_back` and the Space check in Task 20, and the touch walk in Task 21.
 
 ## Calls this plan makes
 
@@ -60,6 +62,14 @@ The spec leaves these to the builder. The tasks below carry them out, with a tes
   - There is no setting to stop the motion.
 - **Scale:** egui's zoom factor is set so the window is at least 1280 × 720 points with the design's proportions (`ui_scale`). The event screen keeps the mockup's sizes on any monitor.
 - **The countdown ring** empties during each second, starting full when the number changes.
+- **The on-screen keyboard** (spec decision 16):
+  - The signs page is `1 2 3 4 5 6 7 8 9 0`, `- / : ; ( ) & @ " '`, `Mayús . , ¿ ? ¡ ! # Borrar` and `abc ü espacio Listo`: ü takes the place of ´.
+  - Mayús: two taps within 0.5 s, with no other key between them, lock it; a tap that unlocks never counts as the first of two. On for one letter, it waits for a letter: digits, signs and espacio leave it on.
+  - Mayús does not cancel ´, so ´, Mayús, a types Á.
+  - Tapping a text field always starts the keyboard afresh on the letters page, so an empty field starts with a capital again.
+  - Any key press or typed text from a real keyboard closes it.
+- **The corner** is the screen's own top-right corner, also on screens with other proportions, where the 1280 × 720 box is centered and does not reach it. The question's buttons act on the press, as the rest of the booth screen does.
+- **"Probar otra cámara"** is always on the event screen, under the camera status: a camera that works can still be the wrong one (a laptop's own), and a touchscreen has no C. On the booth screen it comes only with the camera message, on the dial's dark color so it shows on every background.
 
 ---
 
@@ -79,14 +89,15 @@ The spec leaves these to the builder. The tasks below carry them out, with a tes
 | `src/print/printer.rs` | Where a print goes, page placement, bitmap rows, messages, maintenance helpers, the cross-platform facade | 8, 9 |
 | `src/print/windows.rs` (new, Windows only) | Printer list, GDI printing, shell | 9 |
 | `src/sound.rs` (new) | Tone WAVs and playing them | 10 |
-| `src/ui/mod.rs` (was `src/ui.rs`) | The app: screens, camera, jobs, reports, shared drawing, font and scale | 11–16, 18 |
-| `src/ui/booth_screen.rs` (new) | Guest screen: layouts, preview, countdown, photos, "Procesando…", painting the background | 11–15, 18 |
-| `src/ui/event_screen.rs` (new) | Event setup screen | 15, 16 |
+| `src/ui/mod.rs` (was `src/ui.rs`) | The app: screens, camera, jobs, reports, shared drawing, font and scale, the booth screen's input | 11–16, 18–20 |
+| `src/ui/booth_screen.rs` (new) | Guest screen: layouts, preview, countdown, photos, "Procesando…", painting the background, the corner, the question, the camera button | 11–15, 18, 20 |
+| `src/ui/event_screen.rs` (new) | Event setup screen, the on-screen keyboard's place on it, the camera button | 15, 16, 19, 20 |
 | `src/ui/backdrop.rs` (new) | The three backgrounds: the curtain's fabric and trim, the confetti, the fireworks, the plain grounds | 17 |
+| `src/ui/keyboard.rs` (new) | The on-screen keyboard: its pages, Mayús, the accent, typing at the cursor, the keys' places | 19 |
 | `src/camera/mod.rs`, `src/camera/webcam.rs` | Spanish failure reasons | 12 |
 | `src/main.rs` | Module list, startup | 1, 2, 3, 10, 13 |
-| `.github/workflows/ci.yml`, `README.md`, `CLAUDE.md`, `.gitignore` | Windows download, docs | 19 |
-| `docs/superpowers/specs/2026-12-04-backgrounds/` | The approved mockups: the reference for the look (read, never built) | 15, 17, 18 |
+| `.github/workflows/ci.yml`, `README.md`, `CLAUDE.md`, `.gitignore` | Windows download, docs | 21 |
+| `docs/superpowers/specs/2026-12-04-backgrounds/` | The approved mockups: the reference for the look (read, never built) | 15, 17–20 |
 
 ---
 
@@ -1879,15 +1890,353 @@ fn the_curtain_texture_is_made_once_per_size() {
 
 ---
 
-### Task 19: The program for the booth, docs and the full check
+### Task 19: The on-screen keyboard
+
+**Files:**
+- Create: `src/ui/keyboard.rs`
+- Modify: `src/ui/mod.rs` (the module line), `src/ui/event_screen.rs`
+
+**Interfaces:**
+- Consumes: `MAX_LINE_CHARS` (Task 2); the event screen's `line_field`, `text_changed`, `font` and colors (Task 15).
+- Produces, in `keyboard.rs`:
+  - `#[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Key { Char(char), Shift, Accent, Signs, Letters, Delete, Space, Done }` — a `Char` holds the key's plain letter or sign (`'a'`, `'ñ'`, `'?'`); `Shift` is "Mayús", `Accent` "´", `Signs` "123", `Letters` "abc", `Delete` "Borrar", `Space` "espacio", `Done` "Listo".
+  - `#[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Look { Plain, Muted, On, Gold }`.
+  - `#[derive(Debug, Clone, PartialEq)] pub struct KeyCap { pub key: Key, pub label: String, pub grow: f32, pub size: f32, pub look: Look }` — one key as drawn: its label now, its share of the row (the mockup's `flex`), its font size and its look.
+  - `pub struct Keyboard` with:
+    - `pub fn open_for(line: &str) -> Keyboard` — the letters page; Mayús on for one letter when `line` is empty;
+    - `pub fn rows(&self) -> [Vec<KeyCap>; 4]`;
+    - `pub fn press(&mut self, key: Key, line: &str, selection: Range<usize>, now: Instant) -> Option<(String, usize)>` — `selection` is the field's selection in characters, sorted (start = end for a plain cursor); returns the new line and the cursor's place in characters, or `None` when the line does not change.
+  - `pub fn keyboard_panel(screen: Rect) -> Rect` and `pub fn key_rects(panel: Rect, rows: &[Vec<KeyCap>; 4]) -> [Vec<Rect>; 4]`.
+
+The keys (spec decision 16, `Teclado.dc.html`):
+
+| Row | Letters page | Signs page |
+|---|---|---|
+| 1 | `q w e r t y u i o p` | `1 2 3 4 5 6 7 8 9 0` |
+| 2 | `a s d f g h j k l ñ` | `- / : ; ( ) & @ " '` |
+| 3 | `Mayús z x c v b n m Borrar` | `Mayús . , ¿ ? ¡ ! # Borrar` |
+| 4 | `123 ´ espacio Listo` | `abc ü espacio Listo` |
+
+- `grow` and `size`: letters, digits, signs and ü 1 and 26; Mayús, Borrar, 123 and abc 1.5 and 20; ´ 1 and 30; espacio 5 and 20; Listo 2.5 and 24.
+- `look`: Listo `Gold`; espacio `Muted`; Mayús `On` while on for one letter and `Gold` while locked; ´ `On` while on; the rest `Plain`.
+- Labels: with Mayús on, letters show in uppercase (ñ → Ñ, ü → Ü); with ´ on, a e i o u show á é í ó ú (Á É Í Ó Ú with Mayús).
+
+`press`:
+- A letter, sign or espacio replaces the selection, or goes in at the cursor; the cursor ends after it. When the line would pass `MAX_LINE_CHARS` characters, nothing changes: `None`, and the keyboard's state stays as it was.
+- With ´ on, a e i o u type á é í ó ú. Every key but Mayús and ´ itself turns ´ off; ´ toggles it.
+- Mayús on for one letter is used up by the next letter, not by digits, signs or espacio; locked, it types uppercase until Mayús is tapped again. Two taps on Mayús within 0.5 s, with no other key between them, lock it; a tap while locked turns it off and never counts as the first of two; any other tap switches between off and on for one letter.
+- Borrar deletes the selection, or else the character before the cursor; `None` at the start of the line. When it leaves the line empty and Mayús is off, Mayús turns on for one letter.
+- 123 and abc switch pages; Mayús stays as it is. Listo returns `None`: the event screen closes the keyboard.
+
+The panel and the keys, in points (`Teclado.dc.html`): the panel is the bottom 290 of `screen`, across its width; the rows are a block 1000 wide, centered, starting 17 below the panel's top (its 1-point border and 16 of padding); keys 56 tall and 10 apart both ways; each row's width less its gaps is shared out by `grow`. (The mockup's 1-point key borders shift some keys by a point; ignore that.)
+
+Painting:
+- The panel: `#140D0F`, a 1-point `#6E5A3A` line along its top, the shadow `0 −12 30` black at 50 %.
+- The keys, radius 8, each label in Crimson Pro at its `size`, centered: `Plain` filled `#2B1E22` with a 1-point `#6E5A3A` border and `#F7EEDC` text; `Muted` the same with `#CBBDA9` text; `On` filled `#6E5A3A` with `#F7EEDC` text; `Gold` filled `#C7A34F` with `#1D1316` text and no border.
+
+On the event screen (spec decision 16):
+- It opens when "Texto 1era línea" or "Texto 2da línea" is tapped or clicked (`response.clicked()`), for that field: `Keyboard::open_for` with its text. Tapping the other field while it is open opens it again for that one. It never opens by itself, also not when the screen opens with the cursor in the first line.
+- It closes with Listo; with a press outside the panel and the two fields, which still does what it lands on; and in any frame in which the real keyboard sends a key press or text (`egui::Event::Key { pressed: true, .. }`, `egui::Event::Text`), whose keys then work as before.
+- The panel is an `egui::Area` in `Order::Foreground`, so what lies under it cannot be tapped while it shows. The keys sense clicks only (`Sense::CLICK`, not focusable): Tab never lands on them, and a key acts on its click.
+- A key's click: take the field's selection from `egui::text_edit::TextEditState::load` (`cursor.char_range()`, `as_sorted_char_range()`; no range: the end of the line) and call `press`. On `Some((line, cursor))`: store the line, call `text_changed()` (the preview and the warnings update as with a real keyboard), and store the cursor with `set_char_range(Some(CCursorRange::one(CCursor::new(cursor))))`.
+- While it is open, the field it types into has the focus: give it back (`request_focus`) after every key and in any frame that lost it (a tap between the keys). egui collapses a field's selection at the start of every frame in which the field lacks the focus, and a click elsewhere takes the focus in that click's frame; the field is drawn before the keyboard, so in a key's click frame the stored selection is still the one the operator sees.
+
+- [ ] **Step 1: Write the failing tests** (in `keyboard.rs`)
+
+```rust
+fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
+    Rect::from_min_size(pos2(x, y), vec2(w, h))
+}
+
+fn assert_close(a: Rect, b: Rect) {
+    assert!((a.min - b.min).length() < 0.01 && (a.max - b.max).length() < 0.01, "{a:?} vs {b:?}");
+}
+
+fn labels(keyboard: &Keyboard) -> Vec<Vec<String>> {
+    keyboard.rows().iter().map(|row| row.iter().map(|key| key.label.clone()).collect()).collect()
+}
+
+/// Taps `key` with the cursor at the end of `line`, as the event screen would.
+fn tap(keyboard: &mut Keyboard, line: &mut String, key: Key, at: Instant) {
+    let end = line.chars().count();
+    if let Some((typed, cursor)) = keyboard.press(key, line, end..end, at) {
+        assert_eq!(cursor, typed.chars().count());
+        *line = typed;
+    }
+}
+
+#[test]
+fn the_keyboard_follows_the_mockup() {
+    let panel = keyboard_panel(rect(0.0, 0.0, 1280.0, 720.0));
+    assert_close(panel, rect(0.0, 430.0, 1280.0, 290.0));
+    let keyboard = Keyboard::open_for("Valentina");
+    let rows = ["q w e r t y u i o p", "a s d f g h j k l ñ", "Mayús z x c v b n m Borrar", "123 ´ espacio Listo"];
+    assert_eq!(labels(&keyboard), rows.map(|row| row.split(' ').map(String::from).collect::<Vec<_>>()));
+    let keys = key_rects(panel, &keyboard.rows());
+    assert_close(keys[0][0], rect(140.0, 447.0, 91.0, 56.0));
+    assert_close(keys[1][9], rect(1049.0, 513.0, 91.0, 56.0));
+    assert_close(keys[2][0], rect(140.0, 579.0, 138.0, 56.0));
+    assert_close(keys[3][2], rect(402.5, 645.0, 485.0, 56.0));
+    assert_close(keys[3][3], rect(897.5, 645.0, 242.5, 56.0));
+}
+
+#[test]
+fn keys_type_at_the_cursor_and_replace_the_selection() {
+    let t0 = Instant::now();
+    let mut keyboard = Keyboard::open_for("Mis XV Años");
+    // The selection and the cursor count characters: "ñ" is two bytes.
+    assert_eq!(keyboard.press(Key::Char('s'), "Mis XV Años", 9..9, t0), Some(("Mis XV Añsos".into(), 10)));
+    assert_eq!(keyboard.press(Key::Char('n'), "Mis XV Años", 7..11, t0), Some(("Mis XV n".into(), 8)));
+    assert_eq!(keyboard.press(Key::Space, "Años", 0..0, t0), Some((" Años".into(), 1)));
+}
+
+#[test]
+fn borrar_deletes_the_selection_or_the_character_before_the_cursor() {
+    let t0 = Instant::now();
+    let mut keyboard = Keyboard::open_for("Años");
+    assert_eq!(keyboard.press(Key::Delete, "Años", 2..2, t0), Some(("Aos".into(), 1)));
+    assert_eq!(keyboard.press(Key::Delete, "Años", 1..3, t0), Some(("As".into(), 1)));
+    assert_eq!(keyboard.press(Key::Delete, "Años", 0..0, t0), None);
+}
+
+#[test]
+fn a_full_line_takes_no_more() {
+    let t0 = Instant::now();
+    let full = "a".repeat(40);
+    let mut keyboard = Keyboard::open_for(&full);
+    assert_eq!(keyboard.press(Key::Char('b'), &full, 40..40, t0), None);
+    assert_eq!(keyboard.press(Key::Space, &full, 0..0, t0), None);
+    assert_eq!(keyboard.press(Key::Char('b'), &full, 0..1, t0), Some((format!("b{}", "a".repeat(39)), 1)));
+}
+
+#[test]
+fn an_empty_line_starts_with_a_capital() {
+    let t0 = Instant::now();
+    let mut keyboard = Keyboard::open_for("");
+    assert_eq!(labels(&keyboard)[0][0], "Q");
+    let mut line = String::new();
+    for key in [Key::Char('m'), Key::Char('i'), Key::Char('s')] {
+        tap(&mut keyboard, &mut line, key, t0);
+    }
+    assert_eq!(line, "Mis");
+    for _ in 0..3 {
+        tap(&mut keyboard, &mut line, Key::Delete, t0);
+    }
+    assert_eq!(labels(&keyboard)[0][0], "Q");
+}
+
+#[test]
+fn mayus_once_for_a_letter_and_twice_quickly_to_stay() {
+    let t0 = Instant::now();
+    let at = |ms: u64| t0 + Duration::from_millis(ms);
+    let mut keyboard = Keyboard::open_for("x");
+    let mut line = "x".to_string();
+    let mut taps = |keyboard: &mut Keyboard, keys: &[(Key, u64)]| {
+        for &(key, ms) in keys {
+            tap(keyboard, &mut line, key, at(ms));
+        }
+    };
+    // Once: the next letter, not the space before it.
+    taps(&mut keyboard, &[(Key::Shift, 0), (Key::Space, 100), (Key::Char('v'), 200), (Key::Char('v'), 300)]);
+    // Twice within 0.5 s: locked until tapped again.
+    taps(&mut keyboard, &[(Key::Shift, 1000), (Key::Shift, 1400)]);
+    assert_eq!(keyboard.rows()[2][0].look, Look::Gold);
+    taps(&mut keyboard, &[(Key::Char('x'), 1500), (Key::Char('v'), 1600)]);
+    // Unlocking is never the first of two taps.
+    taps(&mut keyboard, &[(Key::Shift, 1700), (Key::Shift, 1800)]);
+    assert_eq!(keyboard.rows()[2][0].look, Look::On);
+    // Two slow taps: on, then off.
+    taps(&mut keyboard, &[(Key::Shift, 4000), (Key::Char('v'), 4100)]);
+    // A letter between two taps: twice once.
+    taps(&mut keyboard, &[(Key::Shift, 5000), (Key::Char('a'), 5100), (Key::Shift, 5200), (Key::Char('b'), 5300), (Key::Char('c'), 5400)]);
+    assert_eq!(line, "x VvXVvABc");
+}
+
+#[test]
+fn the_accent_key_marks_the_next_vowel() {
+    let t0 = Instant::now();
+    let mut keyboard = Keyboard::open_for("x");
+    let mut line = "x".to_string();
+    tap(&mut keyboard, &mut line, Key::Accent, t0);
+    assert_eq!((labels(&keyboard)[0][2].as_str(), keyboard.rows()[3][1].look), ("é", Look::On));
+    tap(&mut keyboard, &mut line, Key::Char('e'), t0);
+    assert_eq!(labels(&keyboard)[0][2], "e");
+    // Tapping ´ again cancels it, and so does a key that is not a vowel; Mayús does not.
+    for key in [Key::Accent, Key::Accent, Key::Char('a'), Key::Accent, Key::Char('n'), Key::Char('o'), Key::Accent, Key::Shift, Key::Char('u')] {
+        tap(&mut keyboard, &mut line, key, t0);
+    }
+    assert_eq!(line, "xéanoÚ");
+}
+
+#[test]
+fn the_signs_page_has_the_digits_and_the_signs() {
+    let t0 = Instant::now();
+    let mut keyboard = Keyboard::open_for("x");
+    keyboard.press(Key::Signs, "x", 1..1, t0);
+    let rows = keyboard.rows();
+    let typed: String = rows.iter().flatten().filter_map(|key| match key.key {
+        Key::Char(c) => Some(c),
+        _ => None,
+    }).collect();
+    for c in "0123456789.,:;-/&@#'\"()¡!¿?ü".chars() {
+        assert!(typed.contains(c), "{c} is missing");
+    }
+    assert_eq!(rows[3][0].label, "abc");
+    keyboard.press(Key::Letters, "x", 1..1, t0);
+    assert_eq!(keyboard.rows()[3][0].label, "123");
+}
+```
+
+- [ ] **Step 2: Run `cargo test ui::keyboard`.** Expected: compile errors.
+- [ ] **Step 3: Implement `keyboard.rs`** and add `mod keyboard;` to `src/ui/mod.rs`.
+- [ ] **Step 4: Put it on the event screen** as described above.
+- [ ] **Step 5: Run `cargo test` and clippy.** Expected: all pass.
+- [ ] **Step 6: Run it headless with the mouse alone** (release, `--test-pattern --windowed`, a fresh temporary folder; `xdotool mousemove X Y click 1` stands for a tap; find the window's place with `xdotool getwindowgeometry` and the keys at the places `the_keyboard_follows_the_mockup` pins). Click "Texto 1era línea": the keyboard shows and the first key reads "Q". Type "Mis XV Años" on it (Mayús twice quickly for "XV"). Expected: the field and the print preview show "Mis XV Años"; the field keeps its outline and cursor while keys are clicked. Click "Listo": the keyboard goes away. Click the field again, then press a real key (`xdotool key a`): the keyboard goes away and the "a" is typed. Click the field again, then click "Confeti" in "Fondo": the keyboard goes away and Confeti is chosen. Keep the screenshots for the PR.
+- [ ] **Step 7: Commit** — "Event screen: an on-screen keyboard for the text".
+
+---
+
+### Task 20: Going back by touch, and a button to try another camera
+
+**Files:**
+- Modify: `src/ui/booth_screen.rs`, `src/ui/mod.rs`, `src/ui/event_screen.rs`
+
+**Interfaces:**
+- Consumes: `design_scale`, `from_design`, `paint_shadowed` (Task 14); `paint_dial`'s ring and the `DIAL` color (Task 18); `leave_booth`, `switch_to_next_camera`, `read_input`, `TRIGGER_KEYS` and `booth_accepts_press` (Tasks 11–15); `outline_button` (Task 15).
+- Produces, in `booth_screen.rs`:
+  - `pub fn corner_spot(screen: Rect) -> Rect` — the screen's own top-right corner, 120·s × 120·s (`s = design_scale(screen)`).
+  - `#[derive(Debug, Clone, Copy, PartialEq)] pub enum Hold { Nothing, Tap, Ring(f32), Ask }` and `#[derive(Default)] pub struct CornerHold` with `pub fn update(&mut self, spot: Rect, pointer: Option<Pos2>, down: bool, pressed: bool, now: Instant) -> Hold` — called once a frame on the booth screen with the pointer's position, whether the primary button is down, and whether it went down this frame.
+  - `pub struct QuestionLayout { pub panel: Rect, pub title: Rect, pub back: Rect, pub stay: Rect }` and `pub fn question_layout(screen: Rect) -> QuestionLayout` — `Volver.dc.html` through `from_design`: the panel (280, 241, 720 × 238), the title (330, 283, 620 × 46), "Volver a la configuración" (330, 361, 302 × 72), "Seguir con el evento" (648, 361, 302 × 72).
+  - `#[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Answer { None, Back, Stay }` and `pub fn answer_question(layout: &QuestionLayout, press: Option<Pos2>, guest_button: bool, opened: Instant, now: Instant) -> Answer`.
+  - `pub fn camera_button(screen: Rect) -> Rect` — the booth screen's "Probar otra cámara": 300·s × 56·s, centered across, its center at 80 % of the screen's height.
+
+The rules (spec decision 16):
+- **The hold** (`CornerHold::update`): a press in the spot starts it. While the button stays down in the spot: `Nothing` up to 1 s, then `Ring((t − 1 s) / 4 s)`, `Ask` once at 5 s, then `Nothing`. Leaving the spot while down cancels it. Lifting before 1 s gives `Tap`; lifting later, or after it was cancelled, gives `Nothing`. A press outside the spot starts nothing.
+- **The question** (`answer_question`), in this order: a press on "Volver a la configuración" is `Back`; a press on "Seguir con el evento" or outside the panel is `Stay`; the guest button (a trigger key) is `Stay`; 15 s after it opened, `Stay`; anything else (a press on the title or the panel's margins, no press) is `None`.
+- **Input on the booth screen** (`mod.rs`; `read_input` reports the press's position, the pointer, whether it is down, and the trigger keys separately):
+  - The pointer starts photos with a press outside the corner spot (and outside the camera button while it shows), or with `Hold::Tap`. Trigger keys work as before.
+  - `Hold::Ask` opens the question. While it is open: no photos start and no hold starts; `Back` does what Esc twice does (`leave_booth`); `Stay` closes it; the press or key that answers does nothing else; a session in progress goes on behind it; Esc, C, R and F11 work as before. `leave_booth` closes the question and drops a hold.
+  - A press on the camera button, while it shows, does what C does and is not a trigger.
+  - While a hold runs or the question is open, ask for the next frame: the ring fills and the question times out without other input.
+- **The event screen:** "Probar otra cámara" (`outline_button`, text 20, radius 10, 44 tall, as wide as its text plus 56), left-aligned with the camera view, 16 below it. It is always there: a camera that works can still be the wrong one (a laptop's own). Its click does what C does.
+
+Painting on the booth screen:
+- The camera message: its hint drops "Presiona C para probar la siguiente cámara." The button: the dial's circle color `rgba(26, 4, 8, 0.58)`, a 1·s `#8C7448` border, radius 10·s, "Probar otra cámara" in ivory at 24·s with `paint_shadowed`.
+- Over everything else, while `Ring(share)`: a disc of radius 52·s in `rgba(26, 4, 8, 0.58)` at the spot's center, and the countdown's ring around it (radius 40·s, 6·s wide, the track gold at 28 %, `share` of a full turn in `#E3C574` from the top, clockwise, round ends). Move the ring out of `paint_dial` into `fn paint_ring(painter: &Painter, center: Pos2, radius: f32, width: f32, share: f32)`, which both call.
+- Over everything, while the question is open (`Volver.dc.html`): the screen in `rgba(12, 3, 6, 0.62)`; the panel `#1D1316` with a 2·s `#C7A34F` border, radius 14·s, its shadow 18·s down, blur 50·s, black at 65 %; "¿Volver a la configuración?" at 40·s in ivory, centered in `title`; "Volver a la configuración" outlined like "Salir" (1·s `#8C7448`, radius 10·s, ivory text at 24·s); "Seguir con el evento" filled `#C7A34F`, radius 10·s, `#1D1316` text at 26·s.
+
+- [ ] **Step 1: Write the failing tests** (in `booth_screen.rs`; `rect` and `assert_close` are Task 14's)
+
+```rust
+#[test]
+fn the_corner_spot_is_the_screens_top_right_corner() {
+    assert_close(corner_spot(rect(0.0, 0.0, 1280.0, 720.0)), rect(1160.0, 0.0, 120.0, 120.0));
+    assert_close(corner_spot(rect(0.0, 0.0, 1920.0, 1080.0)), rect(1740.0, 0.0, 180.0, 180.0));
+    assert_close(corner_spot(rect(0.0, 0.0, 1024.0, 768.0)), rect(928.0, 0.0, 96.0, 96.0));
+}
+
+#[test]
+fn holding_the_corner_for_five_seconds_asks_once() {
+    let (spot, inside) = (rect(1160.0, 0.0, 120.0, 120.0), Some(pos2(1220.0, 60.0)));
+    let t0 = Instant::now();
+    let at = |ms: u64| t0 + Duration::from_millis(ms);
+    let mut hold = CornerHold::default();
+    assert_eq!(hold.update(spot, inside, true, true, at(0)), Hold::Nothing);
+    assert_eq!(hold.update(spot, inside, true, false, at(900)), Hold::Nothing);
+    assert_eq!(hold.update(spot, inside, true, false, at(3000)), Hold::Ring(0.5));
+    assert_eq!(hold.update(spot, inside, true, false, at(5000)), Hold::Ask);
+    assert_eq!(hold.update(spot, inside, true, false, at(5100)), Hold::Nothing);
+    assert_eq!(hold.update(spot, inside, false, false, at(5200)), Hold::Nothing);
+}
+
+#[test]
+fn a_short_tap_in_the_corner_takes_photos_when_lifted() {
+    let (spot, inside) = (rect(1160.0, 0.0, 120.0, 120.0), Some(pos2(1220.0, 60.0)));
+    let t0 = Instant::now();
+    let mut hold = CornerHold::default();
+    assert_eq!(hold.update(spot, inside, true, true, t0), Hold::Nothing);
+    assert_eq!(hold.update(spot, inside, false, false, t0 + Duration::from_millis(400)), Hold::Tap);
+    assert_eq!(hold.update(spot, None, false, false, t0 + Duration::from_millis(500)), Hold::Nothing);
+}
+
+#[test]
+fn lifting_or_leaving_the_corner_early_cancels() {
+    let (spot, inside, outside) = (rect(1160.0, 0.0, 120.0, 120.0), Some(pos2(1220.0, 60.0)), Some(pos2(600.0, 300.0)));
+    let t0 = Instant::now();
+    let at = |ms: u64| t0 + Duration::from_millis(ms);
+    let mut hold = CornerHold::default();
+    // Lifted after 2 s.
+    hold.update(spot, inside, true, true, at(0));
+    assert_eq!(hold.update(spot, inside, true, false, at(2000)), Hold::Ring(0.25));
+    assert_eq!(hold.update(spot, inside, false, false, at(2100)), Hold::Nothing);
+    // Slid out of the corner, and back in.
+    hold.update(spot, inside, true, true, at(3000));
+    assert_eq!(hold.update(spot, outside, true, false, at(3300)), Hold::Nothing);
+    assert_eq!(hold.update(spot, inside, true, false, at(9000)), Hold::Nothing);
+    assert_eq!(hold.update(spot, inside, false, false, at(9100)), Hold::Nothing);
+    // Pressed outside the corner.
+    assert_eq!(hold.update(spot, outside, true, true, at(10_000)), Hold::Nothing);
+    assert_eq!(hold.update(spot, inside, true, false, at(16_000)), Hold::Nothing);
+}
+
+#[test]
+fn the_question_follows_the_mockup() {
+    let l = question_layout(rect(0.0, 0.0, 1280.0, 720.0));
+    assert_close(l.panel, rect(280.0, 241.0, 720.0, 238.0));
+    assert_close(l.title, rect(330.0, 283.0, 620.0, 46.0));
+    assert_close(l.back, rect(330.0, 361.0, 302.0, 72.0));
+    assert_close(l.stay, rect(648.0, 361.0, 302.0, 72.0));
+    assert_close(question_layout(rect(0.0, 0.0, 1920.0, 1080.0)).panel, rect(420.0, 361.5, 1080.0, 357.0));
+}
+
+#[test]
+fn the_question_closes_without_photos_unless_the_operator_goes_back() {
+    let l = question_layout(rect(0.0, 0.0, 1280.0, 720.0));
+    let t0 = Instant::now();
+    let answer = |press: Option<Pos2>, button: bool, ms: u64| {
+        answer_question(&l, press, button, t0, t0 + Duration::from_millis(ms))
+    };
+    assert_eq!(answer(Some(pos2(480.0, 397.0)), false, 0), Answer::Back);
+    assert_eq!(answer(Some(pos2(800.0, 397.0)), false, 0), Answer::Stay);
+    assert_eq!(answer(Some(pos2(100.0, 600.0)), false, 0), Answer::Stay); // outside the panel
+    assert_eq!(answer(Some(pos2(640.0, 300.0)), false, 0), Answer::None); // the title
+    assert_eq!(answer(None, true, 0), Answer::Stay); // the guest button
+    assert_eq!(answer(None, false, 14_900), Answer::None);
+    assert_eq!(answer(None, false, 15_000), Answer::Stay);
+}
+
+#[test]
+fn the_camera_button_sits_under_the_camera_message() {
+    assert_close(camera_button(rect(0.0, 0.0, 1280.0, 720.0)), rect(490.0, 548.0, 300.0, 56.0));
+    assert_close(camera_button(rect(0.0, 0.0, 1920.0, 1080.0)), rect(735.0, 822.0, 450.0, 84.0));
+}
+```
+
+- [ ] **Step 2: Run `cargo test ui::booth_screen`.** Expected: compile errors.
+- [ ] **Step 3: Implement** the functions, the input and the painting above, and the event screen's button.
+- [ ] **Step 4: Run `cargo test` and clippy.** Expected: all pass.
+- [ ] **Step 5: Run it headless with the mouse alone** (release, `--test-pattern --windowed`, a fresh temporary folder; a hold is `xdotool mousemove X Y mousedown 1`, `sleep`, `mouseup 1`). Start the event with a click on "Comenzar evento", wait 2 s, then:
+  - hold the corner 3 s and take a screenshot: the ring is half full; hold on to 5.5 s: the question shows; lift: it stays;
+  - click "Seguir con el evento": it closes, and a screenshot 1 s later shows the start, not "Foto 1 de 3";
+  - hold 5.5 s again and press Space: it closes and no countdown starts; hold 5.5 s again and wait 16 s: it closes by itself;
+  - hold 2 s and lift, or press in the corner and slide out: nothing happens;
+  - click the corner quickly: the countdown starts ("Foto 1 de 3"); after the session, hold 5.5 s and click "Volver a la configuración": the event screen shows.
+
+  Then without `--test-pattern` (no camera here): the event screen shows "Probar otra cámara" under the camera status, and clicking it shows the next-camera message; start the event: the booth's camera message has the button and no "Presiona C…", and clicking it shows the same message and starts no photos. Keep the screenshots for the PR.
+- [ ] **Step 6: Commit** — "Touch: hold the corner to go back, and a button to try another camera".
+
+---
+
+### Task 21: The program for the booth, docs and the full check
 
 **Files:**
 - Modify: `.github/workflows/ci.yml`, `README.md`, `CLAUDE.md`, `.gitignore`
 
 - [ ] **Step 1: CI download.** In the `test` job, after `cargo test --locked`, two steps with `if: runner.os == 'Windows'`: `cargo build --release --locked`, then `actions/upload-artifact@v7` with `name: photobooth-windows`, `path: target/release/photobooth.exe`, `retention-days: 30`, `if-no-files-found: error`.
 - [ ] **Step 2: `.gitignore`:** add `/fotos/`, `/plantillas/` and `/ultimo-evento.toml`.
-- [ ] **Step 3: README.md** (English): what the booth does now (event screen, Spanish screens in Crimson Pro on the background chosen for the event — red curtain, confetti or fireworks —, 5 s countdown with beeps, "Procesando…", text on the print, printing to the Canon); getting the program (the latest successful CI run on `main` → Artifacts → `photobooth-windows`; unzip `photobooth.exe` into a fixed folder such as `C:\PhotoBooth`, not Downloads; `fotos`, `plantillas` and `ultimo-evento.toml` appear next to it); first setup of the printer (Canon's driver, 10x15 cm photo paper, borderless, set once in the printer's preferences); the event screen field by field; templates (same layout as the included one; copy PNG or JPEG files into `plantillas`); where photos go and the yearly cleanup (with the clock warning); maintenance (the button, the REANUDAR/CANCELAR hint); settings table from Task 1; troubleshooting (no printers, print errors name the saved file, no sound, wrong date); the list "To check on the real booth" from the spec; development (`cargo test`, fmt, clippy, CI; Linux needs `libclang-dev`; Windows-only code is checked by CI). Remove the `mspaint` advice.
-- [ ] **Step 4: CLAUDE.md:** module map (`event.rs`, `sound.rs`, `print/text.rs`, `print/windows.rs`, `ui/mod.rs`, `ui/event_screen.rs`, `ui/booth_screen.rs`, `ui/backdrop.rs`); the look follows the mockups in `docs/superpowers/specs/2026-12-04-backgrounds/` (positions for 1280 × 720, `ui_scale` zooms the screens); conventions (on-screen text in Spanish with "tú", everything else in English); the headless recipe now starts on the event screen (Tab to "Comenzar evento", Enter) and finds photos in `fotos/<event day>/`; gotchas: harfrust, skrifa and vello_cpu must stay at the versions egui uses; Windows code can only be built by CI here (`mozjpeg-sys` needs `lib.exe`; the scratch type-check); tests never print; the template is `assets/print-template.png` (drop the "not in the repository yet" note).
+- [ ] **Step 3: README.md** (English): what the booth does now (event screen, Spanish screens in Crimson Pro on the background chosen for the event — red curtain, confetti or fireworks —, 5 s countdown with beeps, "Procesando…", text on the print, printing to the Canon; a touchscreen alone is enough: the on-screen keyboard, the top-right corner held for 5 seconds to go back, "Probar otra cámara"); getting the program (the latest successful CI run on `main` → Artifacts → `photobooth-windows`; unzip `photobooth.exe` into a fixed folder such as `C:\PhotoBooth`, not Downloads; `fotos`, `plantillas` and `ultimo-evento.toml` appear next to it); first setup of the printer (Canon's driver, 10x15 cm photo paper, borderless, set once in the printer's preferences); the event screen field by field (tapping a text field opens the on-screen keyboard); templates (same layout as the included one; copy PNG or JPEG files into `plantillas`); where photos go and the yearly cleanup (with the clock warning); maintenance (the button, the REANUDAR/CANCELAR hint); settings table from Task 1; troubleshooting (no printers, print errors name the saved file, no sound, wrong date); the list "To check on the real booth" from the spec; development (`cargo test`, fmt, clippy, CI; Linux needs `libclang-dev`; Windows-only code is checked by CI). Remove the `mspaint` advice.
+- [ ] **Step 4: CLAUDE.md:** module map (`event.rs`, `sound.rs`, `print/text.rs`, `print/windows.rs`, `ui/mod.rs`, `ui/event_screen.rs`, `ui/booth_screen.rs`, `ui/backdrop.rs`, `ui/keyboard.rs`); the look follows the mockups in `docs/superpowers/specs/2026-12-04-backgrounds/` (positions for 1280 × 720, `ui_scale` zooms the screens); conventions (on-screen text in Spanish with "tú", everything else in English); the headless recipe now starts on the event screen (Tab to "Comenzar evento", Enter) and finds photos in `fotos/<event day>/`, and a mouse click stands for a tap (`xdotool mousemove X Y click 1`; a hold is `mousedown 1`, `sleep`, `mouseup 1`); gotchas: harfrust, skrifa and vello_cpu must stay at the versions egui uses; Windows code can only be built by CI here (`mozjpeg-sys` needs `lib.exe`; the scratch type-check); tests never print; the template is `assets/print-template.png` (drop the "not in the repository yet" note).
 - [ ] **Step 5: Verify locally.** `python3 -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml'))"`, `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`, the lockfile `diff`, and the dead-code `grep`. Expected: all pass; the `grep` and the `diff` print nothing.
 - [ ] **Step 6: The full headless walk with the keyboard only** (release build, `--test-pattern --windowed`, fresh temporary folder): the event screen opens with the cursor in "Texto 1era línea"; Space then Enter change nothing but a space that trimming removes (Review Focus 5); type "Valentina", Tab, "Mis XV Años" (if `xdotool` cannot type ñ under Xvfb, use "Anos" and say so); Tab to "Fondo" and ArrowRight to "Confeti"; Tab to "Comenzar evento" and press Enter twice quickly: the booth screen shows and no countdown starts (Review Focus 1); Space: "Foto 1 de 3" and three photos; "Procesando…" with the photos, the print with both lines in both strips and "Tu foto quedó guardada."; back to the start after 20 s. The booth screen shows falling confetti, and the cannons fire during "Procesando…". Files: three 1080 × 1080 photos and one 1200 × 1800 print in `fotos/<event day>/…`, and `ultimo-evento.toml` with `background = "confetti"`. Keep the screenshots for the PR.
-- [ ] **Step 7: Commit and push** — "Windows download in CI; README and CLAUDE.md for the event setup"; wait for CI. Expected: all jobs pass and the Windows run lists the `photobooth-windows` artifact.
+- [ ] **Step 7: The full headless walk with the mouse alone** (release build, `--test-pattern --windowed`, fresh temporary folder): click "Texto 1era línea" and type "Valentina" on the on-screen keyboard (the V comes in uppercase by itself), then "Listo"; click "Texto 2da línea" and type "Mis XV Años"; click "Fuegos artificiales" (the keyboard goes away and the choice is made); click "Comenzar evento" twice quickly: the booth screen shows and no countdown starts (Review Focus 1); click: three photos, "Procesando…" with more fireworks, back to the start; hold the corner 5 s: the question; press Space: it closes and no photos start (Review Focus 8); hold it again and click "Volver a la configuración": the event screen, with both lines still there. Keep the screenshots for the PR.
+- [ ] **Step 8: Commit and push** — "Windows download in CI; README and CLAUDE.md for the event setup"; wait for CI. Expected: all jobs pass and the Windows run lists the `photobooth-windows` artifact.
