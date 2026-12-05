@@ -1,0 +1,32 @@
+# Mockups of the screens (chosen 2026-12-04)
+
+These are the mockups the owner chose from: three backgrounds and the
+screens drawn on them. Decisions 15 and 16 of the
+[event setup design](../2026-12-04-event-setup-design.md) say what they
+mean for the app. `Teclado.dc.html` and `Volver.dc.html` were added on
+2026-12-05 for decision 16, a booth with only a touchscreen.
+
+They are design canvas files. Their markup gives the sizes (in a 1280 × 720
+screen) and the colors; their scripts (`class Component`) draw the
+backgrounds. They render in the owner's design canvas artifact
+(<https://claude.ai/artifact/BMQYqYmupGC2DYRtjCTnBs>). Opened straight in a
+browser they lack the canvas runtime (`support.js`), but the text is the
+reference.
+
+| File | What it shows |
+|---|---|
+| `Telon-Inicio.dc.html` | The start screen on the curtain |
+| `Telon-Cuenta.dc.html` | The countdown on the curtain |
+| `Telon-Procesando.dc.html` | "Procesando…" on the open curtain |
+| `Confeti-Inicio.dc.html`, `Confeti-Procesando.dc.html` | The start and "Procesando…" on confetti |
+| `Fuegos-Inicio.dc.html`, `Fuegos-Procesando.dc.html` | The start and "Procesando…" on fireworks |
+| `Evento.dc.html` | The event screen |
+| `Teclado.dc.html` | The event screen with the on-screen keyboard open, after a tap on "Texto 1era línea" |
+| `Volver.dc.html` | The question after the top-right corner was held for 5 seconds, on the curtain's start screen |
+| `FondoTelon.dc.html` | The curtain. `draw()` computes the fabric pixel by pixel and `trim()` draws the gold trim; `abierto` 0 is closed, 1 open |
+| `FondoConfeti.dc.html` | The confetti: `piece()`, `step()`, `paint()`; `festejo` turns on the bursts |
+| `FondoFuegos.dc.html` | The fireworks: `launch()`, `explode()`, `step()`, `paint()`; `festejo` launches more often |
+| `Camara.dc.html`, `Impresion.dc.html` | Stand-ins for the camera view and the print |
+| `curtain-fabric-reference.js` | The fabric part of `FondoTelon.dc.html`'s `draw()`, unchanged, for Node: `node curtain-fabric-reference.js` prints the pixels that `the_curtain_matches_the_mockup` (`src/ui/backdrop.rs`) expects |
+
+The app uses the curtain screens' positions for all three backgrounds.

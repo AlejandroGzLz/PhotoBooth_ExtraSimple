@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Telón rojo: procesando</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Crimson+Pro:wght@400&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<main style="position: relative; width: 1280px; height: 720px; overflow: hidden; background: #2A0509; font-family: 'Crimson Pro', Georgia, serif; color: #F7EEDC">
+<div style="position: absolute; inset: 0">
+<dc-import name="FondoTelon" abierto="{{ abierto }}" hint-size="1280px,720px"></dc-import>
+</div>
+<h1 style="position: absolute; left: 0; top: 128px; width: 1280px; margin: 0; text-align: center; font-weight: 400; font-size: 46px; line-height: 1; text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85)">Procesando…</h1>
+<div style="position: absolute; left: 96px; top: 200px; width: 800px; height: 256px; display: flex; gap: 16px">
+<div style="position: relative; flex: none; width: 256px; height: 256px; box-sizing: border-box; border: 2px solid #C7A34F; overflow: hidden; box-shadow: 0 12px 30px rgba(0, 0, 0, 0.6)">
+<dc-import name="Camara" pose="{{ uno }}" hint-size="252px,252px"></dc-import>
+</div>
+<div style="position: relative; flex: none; width: 256px; height: 256px; box-sizing: border-box; border: 2px solid #C7A34F; overflow: hidden; box-shadow: 0 12px 30px rgba(0, 0, 0, 0.6)">
+<dc-import name="Camara" pose="{{ dos }}" hint-size="252px,252px"></dc-import>
+</div>
+<div style="position: relative; flex: none; width: 256px; height: 256px; box-sizing: border-box; border: 2px solid #C7A34F; overflow: hidden; box-shadow: 0 12px 30px rgba(0, 0, 0, 0.6)">
+<dc-import name="Camara" pose="{{ tres }}" hint-size="252px,252px"></dc-import>
+</div>
+</div>
+<div style="position: absolute; left: 928px; top: 200px; width: 256px; height: 384px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6)">
+<dc-import name="Impresion" linea1="Mis XV Años" linea2="Valentina" color="#C7A34F" hint-size="256px,384px"></dc-import>
+</div>
+<div role="progressbar" aria-label="Tiempo restante" aria-valuemin="0" aria-valuemax="20" aria-valuenow="12" style="position: absolute; left: 96px; top: 486px; width: 800px; height: 10px; border-radius: 5px; overflow: hidden; background: rgba(247, 238, 220, 0.18)">
+<div style="width: 60%; height: 100%; border-radius: 5px; background: #C7A34F"></div>
+</div>
+<p style="position: absolute; left: 96px; top: 516px; width: 800px; margin: 0; text-align: center; font-size: 32px; line-height: 1.2; text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85)">¡Listo! Recoge tu foto en la impresora.</p>
+</main>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":720}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { abierto: 1, uno: 1, dos: 2, tres: 3 };
+  }
+}
+</script>
+</body>
+</html>

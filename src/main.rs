@@ -1,8 +1,10 @@
 mod camera;
 mod cli;
 mod config;
+mod event;
 mod print;
 mod session;
+mod sound;
 mod storage;
 mod ui;
 
@@ -14,7 +16,6 @@ use eframe::egui;
 
 use crate::camera::CameraChoice;
 use crate::cli::Args;
-use crate::print::layout::load_layout;
 
 fn main() -> ExitCode {
     env_logger::Builder::from_env(
@@ -36,8 +37,7 @@ fn main() -> ExitCode {
         ),
         (None, Some(_)) => {} // the warning below says what went wrong
     }
-    let (layout, template_warning) = load_layout(config.print_template.as_deref());
-    let warnings: Vec<String> = loaded.warning.into_iter().chain(template_warning).collect();
+    let warnings: Vec<String> = loaded.warning.into_iter().collect();
     for warning in &warnings {
         log::warn!("{warning}");
     }
@@ -74,7 +74,7 @@ fn main() -> ExitCode {
         options,
         Box::new(move |cc| {
             Ok(Box::new(ui::PhotoboothApp::new(
-                cc, config, warnings, choice, layout,
+                cc, config, warnings, choice,
             )))
         }),
     );

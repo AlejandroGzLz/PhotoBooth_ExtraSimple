@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Impresión de ejemplo</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Crimson+Pro:wght@400&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="position: absolute; inset: 0; overflow: hidden; background: #FFFFFF">
+<svg viewBox="0 0 1200 1800" role="img" aria-label="Vista previa de la impresión: dos tiras iguales con tres fotos y el texto del evento" style="position: absolute; inset: 0; width: 100%; height: 100%; display: block">
+<defs>
+<linearGradient id="impresion-pared" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" style="stop-color: #DDD3C7"></stop>
+<stop offset="1" style="stop-color: #B5A796"></stop>
+</linearGradient>
+<g id="impresion-gente">
+<path d="M12 100 C12 82 18 71 30 69 C42 71 48 82 48 100 Z" style="fill: #2F5D62"></path>
+<rect x="27" y="58" width="6" height="12" rx="2.5" style="fill: #A8714F"></rect>
+<circle cx="30" cy="51" r="9.5" style="fill: #C68E6B"></circle>
+<path d="M20.6 50 C20.4 41 26 37.5 31 37.6 C37 37.8 40.4 42.5 39.6 49 C37 45 32 43.6 27 44.5 C24 45 22 47 20.6 50 Z" style="fill: #2A1B15"></path>
+<path d="M56 100 C56 83 62 73 74 71 C86 73 92 83 92 100 Z" style="fill: #D9A441"></path>
+<rect x="71" y="60" width="6" height="12" rx="2.5" style="fill: #6E4429"></rect>
+<circle cx="74" cy="52" r="9.5" style="fill: #8D5A3B"></circle>
+<path d="M64.6 50 C63.6 41 69 37 74.5 37 C80 37 85 41 83.6 50 C82 45.5 78 43.6 74 43.8 C70 44 66.4 46 64.6 50 Z" style="fill: #1F1410"></path>
+<circle cx="70.6" cy="52.5" r="3.2" style="fill: none; stroke: #1C1C1C; stroke-width: 1.1"></circle>
+<circle cx="77.4" cy="52.5" r="3.2" style="fill: none; stroke: #1C1C1C; stroke-width: 1.1"></circle>
+<path d="M41 46 C40 34 46 28 52 28 C58 28 64 34 63 46 L64 64 C60 62 57 60 56 57 L48 57 C47 60 44 62 40 64 Z" style="fill: #4A2C1E"></path>
+<path d="M34 100 C34 80 41 69 52 67 C63 69 70 80 70 100 Z" style="fill: #B3475A"></path>
+<rect x="49" y="55" width="6" height="13" rx="2.5" style="fill: #C99377"></rect>
+<circle cx="52" cy="46" r="10" style="fill: #E2B49A"></circle>
+<path d="M42 45 C42 37 47 33.5 52.5 33.5 C58 33.5 62.5 37.5 62 45 C59 40 54 38.6 48 40 C45 41 43.4 43 42 45 Z" style="fill: #4A2C1E"></path>
+<path d="M45 34.5 L47 30.5 L49 33.5 L52 28.8 L55 33.5 L57 30.5 L59 34.5 Z" style="fill: #C7A34F"></path>
+</g>
+<g id="impresion-tira">
+<svg x="83" y="15" width="431" height="431" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice">
+<rect width="100" height="100" style="fill: url(#impresion-pared)"></rect>
+<use href="#impresion-gente"></use>
+</svg>
+<svg x="83" y="461" width="431" height="431" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice">
+<rect width="100" height="100" style="fill: url(#impresion-pared)"></rect>
+<use href="#impresion-gente" transform="translate(50 60) rotate(-3) translate(-50 -60)"></use>
+</svg>
+<svg x="83" y="908" width="431" height="430" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice">
+<rect width="100" height="100" style="fill: url(#impresion-pared)"></rect>
+<use href="#impresion-gente" transform="translate(50 58) scale(1.12) translate(-50 -58)"></use>
+</svg>
+<rect x="99" y="1370" width="398" height="5" style="fill: #C7A34F"></rect>
+<rect x="124" y="1564" width="348" height="5" style="fill: #C7A34F"></rect>
+</g>
+</defs>
+<rect width="1200" height="1800" style="fill: #FFFFFF"></rect>
+<use href="#impresion-tira"></use>
+<use href="#impresion-tira" x="600"></use>
+<text x="298" y="{{ y1 }}" style="font-family: 'Crimson Pro', Georgia, serif; font-size: {{ s1 }}px; text-anchor: middle; fill: {{ color }}">{{ t1 }}</text>
+<text x="898" y="{{ y1 }}" style="font-family: 'Crimson Pro', Georgia, serif; font-size: {{ s1 }}px; text-anchor: middle; fill: {{ color }}">{{ t1 }}</text>
+<text x="298" y="{{ y2 }}" style="font-family: 'Crimson Pro', Georgia, serif; font-size: {{ s2 }}px; text-anchor: middle; fill: {{ color }}">{{ t2 }}</text>
+<text x="898" y="{{ y2 }}" style="font-family: 'Crimson Pro', Georgia, serif; font-size: {{ s2 }}px; text-anchor: middle; fill: {{ color }}">{{ t2 }}</text>
+</svg>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"linea1":{"editor":"text","default":"Mis XV Años"},"linea2":{"editor":"text","default":"Valentina"},"color":{"editor":"color","default":"#C7A34F","options":["#D57C2F","#C7A34F","#3B3B3B"]},"$preview":{"width":480,"height":720}}'>
+class Component extends DCLogic {
+  // Same rule as the print: one line uses the whole box between the gold
+  // lines, two lines share it; each line is as large as fits (approximated
+  // here from the number of letters).
+  renderVals() {
+    const color = this.props.color ?? '#C7A34F';
+    const lines = [this.props.linea1 ?? 'Mis XV Años', this.props.linea2 ?? 'Valentina']
+      .map((t) => String(t).trim())
+      .filter((t) => t.length > 0);
+    const ascent = 918 / 1024;
+    const lineHeight = 1138 / 1024;
+    const place = (text, top, height, largest) => {
+      const size = Math.min(largest, 380 / (0.46 * Math.max(1, text.length)));
+      const y = top + (height - lineHeight * size) / 2 + ascent * size;
+      return { text, size: size.toFixed(1), y: y.toFixed(1) };
+    };
+    let a = { text: '', size: '10', y: '0' };
+    let b = { text: '', size: '10', y: '0' };
+    if (lines.length === 1) a = place(lines[0], 1385, 168, 151);
+    if (lines.length === 2) {
+      a = place(lines[0], 1385, 79, 71);
+      b = place(lines[1], 1474, 79, 71);
+    }
+    return { color, t1: a.text, s1: a.size, y1: a.y, t2: b.text, s2: b.size, y2: b.y };
+  }
+}
+</script>
+</body>
+</html>

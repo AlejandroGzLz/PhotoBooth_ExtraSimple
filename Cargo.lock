@@ -2306,12 +2306,16 @@ dependencies = [
  "clap",
  "eframe",
  "env_logger",
+ "harfrust",
  "image",
  "log",
  "nokhwa",
  "serde",
+ "skrifa",
  "tempfile",
  "toml",
+ "vello_cpu",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

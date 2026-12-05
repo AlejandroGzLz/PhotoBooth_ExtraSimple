@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Fondo: confeti</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="position: absolute; inset: 0; overflow: hidden; background: #0E3637">
+<canvas ref="{{ setCanvas }}" aria-hidden="true" style="position: absolute; inset: 0; width: 100%; height: 100%; display: block"></canvas>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"festejo":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":720}}'>
+class Component extends DCLogic {
+  renderVals() {
+    if (!this.setCanvas) {
+      this.setCanvas = (el) => {
+        this.canvas = el;
+      };
+    }
+    return { setCanvas: this.setCanvas };
+  }
+
+  // Confetti falls slowly all the time; with "festejo" (the "Procesando…"
+  // screen) two cannons in the bottom corners fire every few seconds.
+  componentDidMount() {
+    this.pieces = [];
+    this.clock = 0;
+    this.nextBurst = 0.4;
+    const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (still) {
+      for (let j = 0; j < 150; j++) this.step(1 / 60);
+      this.paint();
+      return;
+    }
+    let last = performance.now();
+    const tick = (now) => {
+      const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+      last = now;
+      this.step(dt);
+      this.paint();
+      this.frame = requestAnimationFrame(tick);
+    };
+    this.frame = requestAnimationFrame(tick);
+  }
+
+  componentWillUnmount() {
+    cancelAnimationFrame(this.frame);
+  }
+
+  size() {
+    const c = this.canvas;
+    if (!c) return null;
+    const w = Math.round(c.clientWidth);
+    const h = Math.round(c.clientHeight);
+    if (w < 2 || h < 2) return null;
+    if (c.width !== w || c.height !== h) {
+      c.width = w;
+      c.height = h;
+      this.ground = null;
+    }
+    return { w, h };
+  }
+
+  piece(w, h, from) {
+    const r = Math.random;
+    const colors = ['#D57C2F', '#C7A34F', '#F3E9D2', '#E46F84', '#E8CD86'];
+    const roll = r();
+    const p = {
+      x: r() * w,
+      y: from === 'fill' ? r() * h : -20 - r() * h * 0.3,
+      vx: 0,
+      vy: 0,
+      burst: false,
+      fall: h * (0.06 + 0.06 * r()),
+      sway: (14 + r() * 26) * (w / 1280),
+      phase: r() * 6.28,
+      swaySpeed: 1 + r() * 1.5,
+      angle: r() * 6.28,
+      spin: (r() - 0.5) * 6,
+      flip: r() * 6.28,
+      flipSpeed: 3 + r() * 5,
+      size: (7 + r() * 7) * (w / 1280),
+      color: colors[Math.floor(r() * colors.length)],
+      shape: roll < 0.68 ? 0 : roll < 0.87 ? 1 : 2,
+    };
+    if (from === 'left' || from === 'right') {
+      const left = from === 'left';
+      const tilt = 0.2 + r() * 0.55;
+      const speed = h * (1.6 + r() * 0.7);
+      p.x = left ? -8 : w + 8;
+      p.y = h + 8;
+      p.vx = (left ? 1 : -1) * Math.sin(tilt) * speed;
+      p.vy = -Math.cos(tilt) * speed;
+      p.burst = true;
+    }
+    return p;
+  }
+
+  step(dt) {
+    const s = this.size();
+    if (!s) return;
+    const { w, h } = s;
+    this.clock += dt;
+    const target = Math.round((70 * w * h) / (1280 * 720));
+    let falling = 0;
+    for (const p of this.pieces) if (!p.burst) falling += 1;
+    const first = this.pieces.length === 0;
+    for (let j = falling; j < target; j++) this.pieces.push(this.piece(w, h, first ? 'fill' : 'top'));
+    if (this.props.festejo) {
+      this.nextBurst -= dt;
+      if (this.nextBurst <= 0) {
+        this.nextBurst = 3.8;
+        for (let j = 0; j < 45; j++) this.pieces.push(this.piece(w, h, 'left'), this.piece(w, h, 'right'));
+      }
+    }
+    const g = 1.1 * h;
+    for (const p of this.pieces) {
+      if (p.burst) {
+        p.vy += g * dt;
+        p.vx -= p.vx * 3 * dt;
+        p.vy -= p.vy * 3 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        if (p.vy > p.fall) p.burst = false;
+      } else {
+        p.y += p.fall * dt;
+        p.x += Math.cos(p.phase + this.clock * p.swaySpeed) * p.sway * dt;
+      }
+      p.angle += p.spin * dt;
+      p.flip += p.flipSpeed * dt;
+    }
+    this.pieces = this.pieces.filter((p) => p.y < h + 30);
+  }
+
+  paint() {
+    const s = this.size();
+    if (!s) return;
+    const { w, h } = s;
+    const ctx = this.canvas.getContext('2d');
+    if (!this.ground) {
+      const g = ctx.createRadialGradient(w / 2, h * 0.42, h * 0.05, w / 2, h * 0.5, Math.max(w, h) * 0.72);
+      g.addColorStop(0, '#1C5E5B');
+      g.addColorStop(1, '#0A2A2C');
+      this.ground = g;
+    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = this.ground;
+    ctx.fillRect(0, 0, w, h);
+    for (const p of this.pieces) {
+      const face = Math.cos(p.flip);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.angle);
+      ctx.globalAlpha = face < 0 ? 0.75 : 1;
+      ctx.fillStyle = p.color;
+      ctx.strokeStyle = p.color;
+      if (p.shape === 0) {
+        ctx.scale(1, Math.max(0.1, Math.abs(face)));
+        ctx.fillRect(-p.size / 2, -p.size / 4, p.size, p.size / 2);
+      } else if (p.shape === 1) {
+        ctx.scale(Math.max(0.2, Math.abs(face)), 1);
+        ctx.beginPath();
+        ctx.arc(0, 0, p.size * 0.32, 0, 6.2832);
+        ctx.fill();
+      } else {
+        ctx.lineWidth = p.size * 0.22;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        for (let j = 0; j <= 6; j++) {
+          const t = j / 6;
+          const px = (t - 0.5) * p.size * 1.6;
+          const py = Math.sin(t * 6.2832 + p.flip) * p.size * 0.2;
+          if (j) ctx.lineTo(px, py);
+          else ctx.moveTo(px, py);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+  }
+}
+</script>
+</body>
+</html>
