@@ -29,6 +29,7 @@ use crate::storage::{self, PHOTO_QUALITY};
 
 mod booth_screen;
 mod event_screen;
+mod widgets;
 use booth_screen::{booth_accepts_press, sound_for, trigger_allowed};
 use event_screen::EventScreen;
 
@@ -455,7 +456,7 @@ impl PhotoboothApp {
             toast: None,
         };
         cc.egui_ctx.set_fonts(fonts());
-        cc.egui_ctx.all_styles_mut(event_screen::style);
+        cc.egui_ctx.all_styles_mut(widgets::style);
         app.start_camera(&cc.egui_ctx);
         app
     }

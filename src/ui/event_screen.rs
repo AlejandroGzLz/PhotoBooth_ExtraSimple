@@ -7,14 +7,17 @@ use std::time::Instant;
 
 use chrono::Local;
 use eframe::egui::{
-    self, Align2, Color32, ColorImage, ComboBox, CornerRadius, FocusDirection, Id, Key, Margin,
-    Modifiers, Painter, Pos2, Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind,
-    TextEdit, Ui, UiBuilder, Vec2, ViewportCommand,
+    self, Align2, Color32, ColorImage, CornerRadius, Margin, Painter, Pos2, Rect, ScrollArea,
+    Sense, Stroke, TextEdit, Ui, UiBuilder, Vec2, ViewportCommand,
     epaint::{RectShape, Shadow},
     pos2, vec2,
 };
 
 use super::booth_screen::crop_uv;
+use super::widgets::{
+    FIELD_BORDER, FIELD_FILL, GROUND, IVORY, ROW_HEIGHT, choice_row, drop_down, focus_outline,
+    form_row, message, outline_button, text_width,
+};
 use super::{
     ERROR_RED, EventSetup, PhotoboothApp, Picture, QuitGuard, Report, Screen, compose_print,
     cover_crop, fit_rect, font, label, shown_status, texture_image, upload,
@@ -29,19 +32,13 @@ use crate::print::printer::open_folder;
 use crate::print::text::{MIN_READABLE_SIZE, fit_lines, missing_chars};
 use crate::session::Booth;
 
-// The look of `Evento.dc.html`. Sizes are points; the window always measures
-// at least 1280 x 720 points (see `ui_scale`).
-const GROUND: Color32 = Color32::from_rgb(0x1D, 0x13, 0x16);
-const IVORY: Color32 = Color32::from_rgb(0xF7, 0xEE, 0xDC);
-const FIELD_FILL: Color32 = Color32::from_rgb(0x2B, 0x1E, 0x22);
-const FIELD_HOVER: Color32 = Color32::from_rgb(0x3A, 0x29, 0x2E);
-const FIELD_BORDER: Color32 = Color32::from_rgb(0x6E, 0x5A, 0x3A);
-const BUTTON_BORDER: Color32 = Color32::from_rgb(0x8C, 0x74, 0x48);
+// The look of `Evento.dc.html`, besides its widgets' (in `widgets`). Sizes
+// are points; the window always measures at least 1280 x 720 points (see
+// `ui_scale`).
 const GOLD: Color32 = Color32::from_rgb(0xC7, 0xA3, 0x4F);
 const NOTE: Color32 = Color32::from_rgb(0xCB, 0xBD, 0xA9);
 const WARNING: Color32 = Color32::from_rgb(0xE8, 0xCD, 0x86);
 const ERROR: Color32 = Color32::from_rgb(0xFF, 0x8A, 0x80);
-const FOCUS: Color32 = Color32::from_rgb(0xE8, 0xCD, 0x86);
 const CAMERA_READY: Color32 = Color32::from_rgb(0x5B, 0xBF, 0x7A);
 
 const MARGIN_Y: f32 = 40.0;
@@ -50,9 +47,6 @@ const COLUMN_GAP: f32 = 48.0;
 const ASIDE_WIDTH: f32 = 300.0;
 const PREVIEW_SIZE: Vec2 = vec2(280.0, 420.0);
 const CAMERA_SIDE: f32 = 120.0;
-const LABEL_WIDTH: f32 = 190.0;
-const LABEL_GAP: f32 = 20.0;
-const ROW_HEIGHT: f32 = 44.0;
 const ROW_GAP: f32 = 12.0;
 const START_HEIGHT: f32 = 64.0;
 /// Focus outlines reach this far outside their widget: 2 away, 3 wide.
@@ -127,14 +121,6 @@ impl Refresh {
     }
 }
 
-/// `current` moved `step` places within `0..len`, stopping at the ends.
-pub fn next_index(current: usize, len: usize, step: i32) -> usize {
-    if len == 0 {
-        return 0;
-    }
-    (current as i64 + i64::from(step)).clamp(0, len as i64 - 1) as usize
-}
-
 /// The chosen template, while it loads and after.
 enum TemplateLoad {
     Loading,
@@ -165,7 +151,6 @@ pub(super) struct EventScreen {
     preview: Option<Picture>,
     /// The pixels per point the preview is made for.
     preview_ppp: f32,
-    list_open: bool,
     /// Put the cursor in the first line on the next frame.
     focus_first_line: bool,
 }
@@ -194,7 +179,6 @@ impl EventScreen {
             refresh,
             preview: None,
             preview_ppp: 0.0,
-            list_open: false,
             focus_first_line: true,
         }
     }
@@ -234,13 +218,13 @@ impl EventScreen {
             }
         }
     }
+}
 
-    /// The list's entries: the included template, then the files.
-    fn entries(&self) -> Vec<Option<String>> {
-        std::iter::once(None)
-            .chain(self.templates.iter().cloned().map(Some))
-            .collect()
-    }
+/// The template list's entries: the included template, then the files.
+fn template_entries(templates: &[String]) -> Vec<Option<String>> {
+    std::iter::once(None)
+        .chain(templates.iter().cloned().map(Some))
+        .collect()
 }
 
 fn entry_label(entry: Option<&str>) -> String {
@@ -415,67 +399,23 @@ impl PhotoboothApp {
         }
     }
 
-    /// The template drop-down. ArrowUp and ArrowDown on the closed list pick
-    /// the previous or next entry.
+    /// The template drop-down; the folder is read again each time it opens.
     fn template_list(&mut self, ui: &mut Ui) {
-        let ctx = ui.ctx().clone();
         let event = &mut self.event;
-        let mut picked: Option<(Option<String>, bool)> = None;
-        let output = ComboBox::from_id_salt("template")
-            .width(300.0)
-            .height(6.0 * ROW_HEIGHT)
-            .selected_text(
-                RichText::new(entry_label(event.template.as_deref()))
-                    .size(20.0)
-                    .color(IVORY),
-            )
-            .show_ui(ui, |ui| {
-                if !event.list_open {
-                    event.list_open = true;
+        let picked = drop_down(
+            ui,
+            "template",
+            &event.template,
+            |entry| entry_label(entry.as_deref()),
+            |opened| {
+                if opened {
                     event.templates = template_files(&event.templates_dir);
                 }
-                for entry in event.entries() {
-                    let text = RichText::new(entry_label(entry.as_deref())).size(20.0);
-                    let item = ui.selectable_label(entry == event.template, text);
-                    if item.clicked() {
-                        picked = Some((entry, item.has_focus()));
-                        ui.close();
-                    }
-                }
-            });
-        if output.inner.is_none() {
-            event.list_open = false;
-        }
-        let button = output.response;
-        // Esc closes the list, and egui drops the keyboard focus with it. Keep
-        // the focus on the list, as browsers do, so the arrows still pick.
-        if output.inner.is_some()
-            && !ComboBox::is_open(&ctx, button.id)
-            && ctx.input(|i| i.key_pressed(Key::Escape))
-        {
-            button.request_focus();
-        }
-        focus_outline(ui.painter(), &button, 8.0);
-        if picked.is_none()
-            && button.has_focus()
-            && !ComboBox::is_open(&ctx, button.id)
-            && let Some(step) = arrow_step(&ctx, Key::ArrowUp, Key::ArrowDown)
-        {
-            let entries = event.entries();
-            let current = entries
-                .iter()
-                .position(|entry| *entry == event.template)
-                .unwrap_or(0);
-            picked = Some((
-                entries[next_index(current, entries.len(), step)].clone(),
-                true,
-            ));
-        }
-        if let Some((choice, by_keyboard)) = picked {
-            if by_keyboard {
-                button.request_focus();
-            }
-            self.choose_template(&ctx, choice);
+                template_entries(&event.templates)
+            },
+        );
+        if let Some(choice) = picked {
+            self.choose_template(ui.ctx(), choice);
         }
     }
 
@@ -810,203 +750,6 @@ impl PhotoboothApp {
     }
 }
 
-/// The look of egui's own widgets on the event screen: the text fields, the
-/// template list and its menu.
-pub(super) fn style(style: &mut egui::Style) {
-    let visuals = &mut style.visuals;
-    visuals.dark_mode = true;
-    visuals.panel_fill = GROUND;
-    visuals.window_fill = FIELD_FILL;
-    visuals.window_stroke = Stroke::new(1.0, FIELD_BORDER);
-    visuals.window_corner_radius = CornerRadius::same(8);
-    visuals.menu_corner_radius = CornerRadius::same(8);
-    visuals.extreme_bg_color = FIELD_FILL;
-    visuals.selection.bg_fill = FIELD_BORDER;
-    visuals.selection.stroke = Stroke::new(1.0, IVORY);
-    visuals.text_cursor.stroke = Stroke::new(2.0, IVORY);
-    let widgets = &mut visuals.widgets;
-    for (state, fill, border) in [
-        (&mut widgets.inactive, FIELD_FILL, FIELD_BORDER),
-        (&mut widgets.hovered, FIELD_HOVER, BUTTON_BORDER),
-        (&mut widgets.active, FIELD_HOVER, BUTTON_BORDER),
-        (&mut widgets.open, FIELD_FILL, BUTTON_BORDER),
-    ] {
-        state.bg_fill = fill;
-        state.weak_bg_fill = fill;
-        state.bg_stroke = Stroke::new(1.0, border);
-        state.corner_radius = CornerRadius::same(8);
-        state.fg_stroke = Stroke::new(1.5, IVORY);
-        state.expansion = 0.0;
-    }
-    widgets.noninteractive.fg_stroke = Stroke::new(1.0, IVORY);
-    style.spacing.interact_size.y = ROW_HEIGHT;
-    style.spacing.button_padding = vec2(12.0, 0.0);
-}
-
-/// One row of the form: its label in the label column, then its field.
-fn form_row<R>(ui: &mut Ui, name: &str, field: impl FnOnce(&mut Ui) -> R) -> R {
-    ui.horizontal(|ui| {
-        let (_, rect) = ui.allocate_space(vec2(LABEL_WIDTH, ROW_HEIGHT));
-        ui.painter().text(
-            rect.left_center(),
-            Align2::LEFT_CENTER,
-            name,
-            font(21.0),
-            IVORY,
-        );
-        ui.add_space(LABEL_GAP);
-        field(ui)
-    })
-    .inner
-}
-
-/// A note, warning or error under a row, lined up with the fields.
-fn message(ui: &mut Ui, text: &str, color: Color32) {
-    let indent = LABEL_WIDTH + LABEL_GAP;
-    let width = (ui.available_width() - indent).clamp(120.0, 520.0);
-    let galley = ui
-        .painter()
-        .layout(text.to_string(), font(16.0), color, width);
-    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), galley.size().y + 6.0));
-    ui.painter()
-        .galley(pos2(rect.left() + indent, rect.top() + 6.0), galley, color);
-}
-
-fn text_width(ui: &Ui, text: &str, size: f32) -> f32 {
-    ui.painter()
-        .layout_no_wrap(text.to_string(), font(size), IVORY)
-        .size()
-        .x
-}
-
-/// A button with a thin bronze border and no fill.
-fn outline_button(ui: &Ui, rect: Rect, id: Id, text: &str, size: f32, corner: f32) -> Response {
-    let response = ui.interact(rect, id, Sense::click());
-    let fill = if response.hovered() {
-        FIELD_HOVER
-    } else {
-        Color32::TRANSPARENT
-    };
-    let painter = ui.painter();
-    painter.rect(
-        rect,
-        corner,
-        fill,
-        Stroke::new(1.0, BUTTON_BORDER),
-        StrokeKind::Inside,
-    );
-    painter.text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        text,
-        font(size),
-        IVORY,
-    );
-    focus_outline(painter, &response, corner);
-    response
-}
-
-/// A row of round buttons, the chosen one ringed in ivory. Returns the item
-/// clicked, or the one ArrowLeft or ArrowRight moved to from a focused button.
-fn choice_row<T: Copy + PartialEq>(
-    ui: &mut Ui,
-    name: &str,
-    items: &[T],
-    chosen: T,
-    look: impl Fn(T) -> (&'static str, Color32, Option<Color32>),
-) -> Option<T> {
-    let mut picked = None;
-    for (index, &item) in items.iter().enumerate() {
-        if index > 0 {
-            ui.add_space(12.0);
-        }
-        let (text, dot, ring) = look(item);
-        let id = ui.make_persistent_id((name, index));
-        let response = round_button(ui, id, text, dot, ring, item == chosen);
-        if response.clicked() {
-            picked = Some(item);
-        }
-        if response.has_focus()
-            && let Some(step) = arrow_step(ui.ctx(), Key::ArrowLeft, Key::ArrowRight)
-        {
-            let next = next_index(index, items.len(), step);
-            let next_id = ui.make_persistent_id((name, next));
-            ui.memory_mut(|memory| memory.request_focus(next_id));
-            picked = Some(items[next]);
-        }
-    }
-    picked
-}
-
-/// A pill 44 high with a dot of the item's color and its name.
-fn round_button(
-    ui: &mut Ui,
-    id: Id,
-    text: &str,
-    dot: Color32,
-    ring: Option<Color32>,
-    chosen: bool,
-) -> Response {
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_string(), font(20.0), IVORY);
-    // Border and padding come to 11 before the dot and 17 after the text,
-    // whichever border the button has.
-    let size = vec2(11.0 + 24.0 + 10.0 + galley.size().x + 17.0, ROW_HEIGHT);
-    let (_, rect) = ui.allocate_space(size);
-    let response = ui.interact(rect, id, Sense::click());
-    let painter = ui.painter();
-    if response.hovered() {
-        painter.rect_filled(rect, 22.0, FIELD_HOVER);
-    }
-    let border = if chosen {
-        Stroke::new(3.0, IVORY)
-    } else {
-        Stroke::new(1.0, FIELD_BORDER)
-    };
-    painter.rect_stroke(rect, 22.0, border, StrokeKind::Inside);
-    let center = pos2(rect.left() + 11.0 + 12.0, rect.center().y);
-    painter.circle_filled(center, 12.0, dot);
-    if let Some(ring) = ring {
-        painter.circle_stroke(center, 11.5, Stroke::new(1.0, ring));
-    }
-    let text_pos = pos2(
-        center.x + 12.0 + 10.0,
-        rect.center().y - galley.size().y / 2.0,
-    );
-    painter.galley(text_pos, galley, IVORY);
-    focus_outline(painter, &response, 22.0);
-    response
-}
-
-/// The keyboard focus: a gold outline 3 wide, 2 outside the widget.
-fn focus_outline(painter: &Painter, response: &Response, corner: f32) {
-    if response.has_focus() {
-        painter.rect_stroke(
-            response.rect.expand(2.0),
-            corner + 2.0,
-            Stroke::new(3.0, FOCUS),
-            StrokeKind::Outside,
-        );
-    }
-}
-
-/// -1 for `back`, 1 for `forward`, if one was pressed without modifiers. The
-/// key is used up, and egui does not move the focus with it.
-fn arrow_step(ctx: &egui::Context, back: Key, forward: Key) -> Option<i32> {
-    let step = ctx.input_mut(|input| {
-        if input.consume_key(Modifiers::NONE, back) {
-            Some(-1)
-        } else if input.consume_key(Modifiers::NONE, forward) {
-            Some(1)
-        } else {
-            None
-        }
-    })?;
-    ctx.memory_mut(|memory| memory.move_focus(FocusDirection::None));
-    Some(step)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1041,18 +784,5 @@ mod tests {
         assert!(refresh.start()); // the newest inputs get their own preview
         refresh.finished();
         assert!(!refresh.start());
-    }
-
-    #[test]
-    fn arrows_move_within_the_list() {
-        assert_eq!(
-            (
-                next_index(0, 3, -1),
-                next_index(0, 3, 1),
-                next_index(2, 3, 1),
-                next_index(0, 0, 1)
-            ),
-            (0, 1, 2, 0)
-        );
     }
 }
