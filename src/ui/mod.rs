@@ -31,6 +31,7 @@ mod backdrop;
 mod booth_screen;
 mod event_screen;
 mod keyboard;
+mod maintenance;
 mod widgets;
 use booth_screen::{
     Answer, CornerHold, Hold, Scenery, answer_question, booth_accepts_press, corner_spot,
