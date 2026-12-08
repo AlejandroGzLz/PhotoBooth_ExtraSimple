@@ -48,6 +48,7 @@ use event_screen::EventScreen;
 use maintenance::{
     LEFTOVER_GAP, MaintenancePanel, PanelAction, ProgramJob, RepairEvent, check_failure, show_panel,
 };
+use touch::{Presses, Touches};
 pub use window::viewport;
 use window::{fullscreen_commands, loosen_taps, window_line};
 
@@ -406,6 +407,9 @@ struct Input {
     pointer: Option<Pos2>,
     /// Whether the primary button is down.
     down: bool,
+    /// The presses for the on-screen keyboard: every finger's, and the
+    /// mouse's (see [`Touches`]).
+    presses: Presses,
 }
 
 /// What the presses and the guest button asked for on the booth screen this
@@ -480,6 +484,8 @@ pub struct PhotoboothApp {
     panel: MaintenancePanel,
     /// Where the program and its backup are, or why that is not known.
     program: Result<ProgramFiles, String>,
+    /// The fingers on the screen, to tell which presses count.
+    touches: Touches,
 }
 
 impl PhotoboothApp {
@@ -554,6 +560,7 @@ impl PhotoboothApp {
             scenery: Scenery::new(),
             panel: MaintenancePanel::new(version),
             program,
+            touches: Touches::default(),
         };
         cc.egui_ctx.set_fonts(fonts());
         cc.egui_ctx.all_styles_mut(widgets::style);
@@ -1197,7 +1204,7 @@ impl eframe::App for PhotoboothApp {
         // booth screen, see `booth_input`.
         let popup_open = egui::Popup::is_any_open(&ctx);
         let keyboard_free = !ctx.egui_wants_keyboard_input();
-        let input = read_input(&ctx);
+        let input = read_input(&ctx, &mut self.touches, now);
         let failed = matches!(status, CameraStatus::Failed { .. });
         let retry = input.retry && !matches!(status, CameraStatus::Starting);
         // The panel's Esc closes the panel (see `show_panel`), and while it is
@@ -1288,7 +1295,7 @@ impl eframe::App for PhotoboothApp {
 
         // 5 and 6. The preview was uploaded by `observe_camera`; paint.
         match self.screen {
-            Screen::Event => self.show_event_screen(ui, &status, now),
+            Screen::Event => self.show_event_screen(ui, &status, &input.presses, now),
             Screen::Booth => {
                 let screen = ui.max_rect();
                 self.update_scenery(&ctx, screen, now);
@@ -1317,11 +1324,13 @@ impl eframe::App for PhotoboothApp {
     }
 }
 
-fn read_input(ctx: &egui::Context) -> Input {
+/// What this frame's events asked for; `touches` follows the fingers.
+fn read_input(ctx: &egui::Context, touches: &mut Touches, now: Instant) -> Input {
     ctx.input(|i| {
         let mut input = Input {
             pointer: i.pointer.interact_pos(),
             down: i.pointer.primary_down(),
+            presses: touches.read(&i.events, now),
             ..Input::default()
         };
         for event in &i.events {

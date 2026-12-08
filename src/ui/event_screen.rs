@@ -15,7 +15,8 @@ use eframe::egui::{
 };
 
 use super::booth_screen::crop_uv;
-use super::keyboard::{Keyboard, Shown, draw_field, wants_keyboard};
+use super::keyboard::{Keyboard, Shown, draw_field, keep_covering, wants_keyboard};
+use super::touch::Presses;
 use super::widgets::{
     FIELD_BORDER, FIELD_FILL, GROUND, IVORY, ROW_HEIGHT, choice_row, drop_down, focus_outline,
     form_row, gold_button, message, outline_button, side_button, text_width,
@@ -352,6 +353,9 @@ pub(super) struct EventScreen {
     focus_first_line: bool,
     /// The on-screen keyboard while it shows, and the line it types into.
     keyboard: Option<(usize, Keyboard)>,
+    /// The keyboard closed while a finger may still press its place, which
+    /// stays covered (see [`keep_covering`]).
+    keyboard_shield: bool,
     /// Each line's text field and where it can be tapped, as last drawn.
     line_fields: [Option<(Id, Rect)>; 2],
 }
@@ -390,6 +394,7 @@ impl EventScreen {
             preview_ppp: 0.0,
             focus_first_line: true,
             keyboard: None,
+            keyboard_shield: false,
             line_fields: [None; 2],
         }
     }
@@ -471,26 +476,41 @@ impl EventScreen {
     }
 
     /// The on-screen keyboard while it is open (see [`Keyboard::show`]), after
-    /// the fields are drawn.
-    fn on_screen_keyboard(&mut self, ctx: &egui::Context, screen: Rect, now: Instant) {
-        let Some((field, mut keyboard)) = self.keyboard.take() else {
-            return;
-        };
-        let Some((id, _)) = self.line_fields[field] else {
-            return;
-        };
-        let fields = self
-            .line_fields
-            .map(|drawn| drawn.map_or(Rect::NOTHING, |(_, rect)| rect));
-        match keyboard.show(ctx, screen, id, self.line(field), &fields, now) {
-            Shown::Open => {}
-            Shown::Typed(line) => {
-                *self.line_mut(field) = line;
-                self.text_changed();
+    /// the fields are drawn, with this frame's `presses`. After it closes, its
+    /// place stays covered while a finger may still press there (see
+    /// [`keep_covering`]).
+    fn on_screen_keyboard(
+        &mut self,
+        ctx: &egui::Context,
+        screen: Rect,
+        presses: &Presses,
+        now: Instant,
+    ) {
+        if let Some((field, mut keyboard)) = self.keyboard.take()
+            && let Some((id, _)) = self.line_fields[field]
+        {
+            let fields = self
+                .line_fields
+                .map(|drawn| drawn.map_or(Rect::NOTHING, |(_, rect)| rect));
+            match keyboard.show(ctx, screen, id, self.line(field), &fields, presses, now) {
+                Shown::Open => self.keyboard = Some((field, keyboard)),
+                Shown::Typed(line) => {
+                    *self.line_mut(field) = line;
+                    self.text_changed();
+                    self.keyboard = Some((field, keyboard));
+                }
+                Shown::Closed(typed) => {
+                    if let Some(line) = typed {
+                        *self.line_mut(field) = line;
+                        self.text_changed();
+                    }
+                    self.keyboard_shield = true;
+                }
             }
-            Shown::Closed => return,
         }
-        self.keyboard = Some((field, keyboard));
+        if self.keyboard.is_none() && self.keyboard_shield {
+            self.keyboard_shield = keep_covering(ctx, screen, presses);
+        }
     }
 }
 
@@ -532,8 +552,15 @@ fn printer_label(entry: Option<&str>) -> &str {
 }
 
 impl PhotoboothApp {
-    /// Lays out the event screen and does what the operator asks on it.
-    pub(super) fn show_event_screen(&mut self, ui: &mut Ui, status: &CameraStatus, now: Instant) {
+    /// Lays out the event screen and does what the operator asks on it;
+    /// `presses` are this frame's presses for the on-screen keyboard.
+    pub(super) fn show_event_screen(
+        &mut self,
+        ui: &mut Ui,
+        status: &CameraStatus,
+        presses: &Presses,
+        now: Instant,
+    ) {
         let ctx = ui.ctx().clone();
         let screen = ui.max_rect();
         ui.painter().rect_filled(screen, 0.0, GROUND);
@@ -607,7 +634,7 @@ impl PhotoboothApp {
                 .galley(rect.center() - galley.size() / 2.0, galley, color);
         }
         // Over the start row while it shows; "Listo" closes it.
-        self.event.on_screen_keyboard(&ctx, screen, now);
+        self.event.on_screen_keyboard(&ctx, screen, presses, now);
         self.show_maintenance(&ctx, screen);
         self.refresh_preview(&ctx);
     }

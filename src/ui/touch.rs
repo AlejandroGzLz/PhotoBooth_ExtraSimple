@@ -13,15 +13,12 @@ use eframe::egui::{Event, PointerButton, Pos2, TouchDeviceId, TouchId, TouchPhas
 
 /// How long the mouse stays ignored after a finger lifted: Windows' own press
 /// for a touch can arrive that late.
-#[allow(dead_code)] // used from Task 3
 pub const TOUCH_ECHO: Duration = Duration::from_millis(500);
 
 /// A finger with no news for this long counts as lifted (a lost End event).
-#[allow(dead_code)] // used from Task 3
 pub const LOST_TOUCH: Duration = Duration::from_secs(5);
 
 /// The presses of one frame.
-#[allow(dead_code)] // used from Task 3
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Presses {
     /// Where each press landed, in the order their events came.
@@ -31,7 +28,6 @@ pub struct Presses {
 }
 
 /// The fingers that are down, and when the last one lifted.
-#[allow(dead_code)] // used from Task 3
 #[derive(Debug, Default)]
 pub struct Touches {
     /// Each finger down and when it was last heard from.
@@ -41,7 +37,6 @@ pub struct Touches {
 
 impl Touches {
     /// Reads one frame's events and says which presses count.
-    #[allow(dead_code)] // used from Task 3
     pub fn read(&mut self, events: &[Event], now: Instant) -> Presses {
         // A finger without news for too long counts as lifted when it was
         // last heard from.
