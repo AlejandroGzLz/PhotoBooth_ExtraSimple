@@ -148,17 +148,19 @@ impl PhotoboothApp {
         let (h, s) = (screen.height(), design_scale(screen));
         let layout = booth_layout(screen, self.setup.layout.photo_shape());
         let banners = self.layout_banners(painter, screen);
-        let (live, mirror) = (self.preview.as_ref(), self.config.mirror_preview);
+        let live = self.preview.as_ref();
+        let mirror = self.config.mirror_preview;
+        let live_mirror = mirrored(OnScreen::Live, mirror);
         let camera_button = self.booth_camera_button(screen, status);
         match (self.booth.phase(), self.camera_message(status)) {
             (_, Some(shown)) => paint_camera_status(painter, screen, &shown),
             (Phase::Idle, None) => {
-                self.paint_frame(painter, layout.frame, live, mirror, s);
+                self.paint_frame(painter, layout.frame, live, live_mirror, s);
                 let prompt = idle_prompt(self.booth.shots());
                 paint_caption(painter, layout.caption, 0.0, prompt, 34.0 * s, s);
             }
             (Phase::Countdown { shot, .. }, None) => {
-                self.paint_frame(painter, layout.frame, live, mirror, s);
+                self.paint_frame(painter, layout.frame, live, live_mirror, s);
                 let number = self.booth.countdown_number(now);
                 if let (Some(number), Some(left)) = (number, self.booth.countdown_left(now)) {
                     paint_dial(painter, layout.dial, number, ring_left(left), s);
@@ -166,7 +168,14 @@ impl PhotoboothApp {
                 self.paint_shot_number(painter, layout.caption, shot, s);
             }
             (Phase::Captured { shot, .. }, None) => {
-                self.paint_frame(painter, layout.frame, self.captured.as_ref(), false, s);
+                let frozen = self.captured.as_ref();
+                self.paint_frame(
+                    painter,
+                    layout.frame,
+                    frozen,
+                    mirrored(OnScreen::Frozen, mirror),
+                    s,
+                );
                 let alpha = (self.booth.flash_alpha(now) * 255.0).round() as u8;
                 if alpha > 0 {
                     painter.rect_filled(screen, 0.0, Color32::from_white_alpha(alpha));
@@ -362,7 +371,7 @@ impl PhotoboothApp {
             print_shape,
             self.shot_pictures.len().max(self.booth.shots() as usize),
         );
-        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        let mirror = self.config.mirror_preview;
         let black = Color32::from_black_alpha(153);
         let text = |rect: Rect, text: &str, size: f32, color: Color32| {
             let galley = painter.layout_no_wrap(text.to_owned(), super::font(size), color);
@@ -378,7 +387,13 @@ impl PhotoboothApp {
                 color: black,
             };
             painter.add(shadow.as_shape(*rect, 0.0));
-            painter.image(picture.texture.id(), *rect, uv, Color32::WHITE);
+            let photo_uv = crop_uv(
+                (0, 0, picture.width, picture.height),
+                picture.width,
+                picture.height,
+                mirrored(OnScreen::Photo, mirror),
+            );
+            painter.image(picture.texture.id(), *rect, photo_uv, Color32::WHITE);
             painter.rect_stroke(*rect, 0.0, Stroke::new(2.0 * s, GOLD), StrokeKind::Inside);
         }
         match &self.print {
@@ -390,7 +405,13 @@ impl PhotoboothApp {
                     color: black,
                 };
                 painter.add(shadow.as_shape(layout.print, 0.0));
-                painter.image(print.texture.id(), layout.print, uv, Color32::WHITE);
+                let print_uv = crop_uv(
+                    (0, 0, print.width, print.height),
+                    print.width,
+                    print.height,
+                    mirrored(OnScreen::Print, mirror),
+                );
+                painter.image(print.texture.id(), layout.print, print_uv, Color32::WHITE);
             }
             None => text(layout.print, "Preparando tu impresión…", 22.0 * s, IVORY),
         }
@@ -777,6 +798,33 @@ pub fn crop_uv(
     Rect::from_min_max(pos2(left, top), pos2(right, bottom))
 }
 
+/// What the screen paints from the camera or from its pictures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnScreen {
+    /// The live view.
+    Live,
+    /// The frozen picture right after a shot.
+    Frozen,
+    /// One of the session's photos on "Procesando…".
+    Photo,
+    /// The print on "Procesando…": never mirrored.
+    Print,
+}
+
+/// Whether `what` is painted flipped left to right: the camera's picture
+/// is, with `mirror_preview`, wherever the screen shows it; the print never.
+pub fn mirrored(what: OnScreen, mirror_preview: bool) -> bool {
+    mirror_preview && what != OnScreen::Print
+}
+
+/// The question's title.
+pub const QUESTION_TITLE: &str = "¿Volver al menú?";
+/// The question's button that goes back.
+pub const BACK_TO_MENU: &str = "Volver al menú";
+/// The last line of the camera message.
+pub const RETRY_NOW: &str =
+    "Se vuelve a intentar cada pocos segundos. Toca la pantalla para intentarlo ahora.";
+
 /// The invitation shown while the booth waits.
 pub fn idle_prompt(shots: u32) -> String {
     let what = if shots == 1 {
@@ -784,7 +832,7 @@ pub fn idle_prompt(shots: u32) -> String {
     } else {
         format!("{shots} fotos")
     };
-    format!("Presiona el botón o toca la pantalla para tomar {what}")
+    format!("Toca la pantalla para tomar {what}")
 }
 
 fn paint_camera_status(painter: &Painter, screen: Rect, status: &CameraStatus) {
@@ -807,12 +855,7 @@ fn paint_camera_status(painter: &Painter, screen: Rect, status: &CameraStatus) {
                 0.03 * h,
                 IVORY,
             );
-            paint(
-                0.65,
-                "Se vuelve a intentar cada pocos segundos. Toca la pantalla o presiona el botón de las fotos para intentarlo ahora.",
-                0.03 * h,
-                IVORY,
-            );
+            paint(0.65, RETRY_NOW, 0.03 * h, IVORY);
         }
         _ => paint(0.5, "Iniciando la cámara…", 0.05 * h, IVORY),
     }
@@ -915,9 +958,9 @@ impl CornerHold {
 pub struct QuestionLayout {
     /// The panel, over the dimmed screen.
     pub panel: Rect,
-    /// "¿Volver a la configuración?"
+    /// "¿Volver al menú?"
     pub title: Rect,
-    /// "Volver a la configuración".
+    /// "Volver al menú".
     pub back: Rect,
     /// "Seguir con el evento".
     pub stay: Rect,
@@ -950,8 +993,8 @@ pub enum Answer {
 }
 
 /// The answer to the question that opened at `opened`, from this frame's
-/// `press` and the guest button, in this order: a press on "Volver a la
-/// configuración" goes back; a press on "Seguir con el evento" or outside
+/// `press` and the guest button, in this order: a press on "Volver al
+/// menú" goes back; a press on "Seguir con el evento" or outside
 /// the panel, the guest button, or [`QUESTION_TIMEOUT`] without an answer
 /// closes it. A press on the title or the panel's margins does nothing.
 pub fn answer_question(
@@ -1010,7 +1053,7 @@ fn paint_hold(painter: &Painter, spot: Rect, share: f32, s: f32) {
 }
 
 /// The question, over everything (`Volver.dc.html`): the screen dimmed, and
-/// a panel asking "¿Volver a la configuración?" with its two buttons.
+/// a panel asking "¿Volver al menú?" with its two buttons.
 fn paint_question(painter: &Painter, screen: Rect) {
     let (l, s) = (question_layout(screen), design_scale(screen));
     painter.rect_filled(screen, 0.0, DIM);
@@ -1033,7 +1076,7 @@ fn paint_question(painter: &Painter, screen: Rect) {
         let font = super::font(size * s);
         painter.text(rect.center(), Align2::CENTER_CENTER, text, font, color);
     };
-    text(l.title, "¿Volver a la configuración?", 40.0, IVORY);
+    text(l.title, QUESTION_TITLE, 40.0, IVORY);
     let border = Stroke::new(1.0 * s, BUTTON_BORDER);
     painter.rect(
         l.back,
@@ -1042,7 +1085,7 @@ fn paint_question(painter: &Painter, screen: Rect) {
         border,
         StrokeKind::Inside,
     );
-    text(l.back, "Volver a la configuración", 24.0, IVORY);
+    text(l.back, BACK_TO_MENU, 24.0, IVORY);
     painter.rect_filled(l.stay, 10.0 * s, GOLD);
     text(l.stay, "Seguir con el evento", 26.0, PANEL);
 }
@@ -1283,15 +1326,38 @@ mod tests {
     }
 
     #[test]
+    fn the_picture_is_mirrored_wherever_the_camera_shows() {
+        use OnScreen::*;
+        for what in [Live, Frozen, Photo] {
+            assert!(mirrored(what, true), "{what:?}");
+        }
+        assert!(!mirrored(Print, true));
+        for what in [Live, Frozen, Photo, Print] {
+            assert!(!mirrored(what, false), "{what:?}");
+        }
+        // A whole photo, flipped.
+        assert_eq!(
+            crop_uv((0, 0, 1080, 1080), 1080, 1080, true),
+            Rect::from_min_max(pos2(1.0, 0.0), pos2(0.0, 1.0))
+        );
+    }
+
+    #[test]
+    fn the_way_back_is_called_the_menu() {
+        assert_eq!(
+            (QUESTION_TITLE, BACK_TO_MENU),
+            ("¿Volver al menú?", "Volver al menú")
+        );
+        assert_eq!(
+            RETRY_NOW,
+            "Se vuelve a intentar cada pocos segundos. Toca la pantalla para intentarlo ahora."
+        );
+    }
+
+    #[test]
     fn idle_prompt_counts_the_photos() {
-        assert_eq!(
-            idle_prompt(3),
-            "Presiona el botón o toca la pantalla para tomar 3 fotos"
-        );
-        assert_eq!(
-            idle_prompt(1),
-            "Presiona el botón o toca la pantalla para tomar una foto"
-        );
+        assert_eq!(idle_prompt(3), "Toca la pantalla para tomar 3 fotos");
+        assert_eq!(idle_prompt(1), "Toca la pantalla para tomar una foto");
     }
 
     #[test]

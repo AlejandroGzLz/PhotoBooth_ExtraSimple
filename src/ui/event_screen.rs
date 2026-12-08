@@ -14,7 +14,7 @@ use eframe::egui::{
     pos2, vec2,
 };
 
-use super::booth_screen::crop_uv;
+use super::booth_screen::{OnScreen, crop_uv, mirrored};
 use super::keyboard::{Keyboard, Shown, draw_field, keep_covering, wants_keyboard};
 use super::touch::Presses;
 use super::widgets::{
@@ -1260,7 +1260,7 @@ impl PhotoboothApp {
                     crop,
                     picture.width,
                     picture.height,
-                    self.config.mirror_preview,
+                    mirrored(OnScreen::Live, self.config.mirror_preview),
                 );
                 painter.add(
                     RectShape::filled(camera, CornerRadius::same(6), Color32::WHITE)

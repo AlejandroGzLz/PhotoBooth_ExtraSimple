@@ -89,6 +89,8 @@ const CAMERA_RELEASE_WAIT: Duration = Duration::from_secs(1);
 
 /// How long messages stay at the bottom of the screen.
 const INFO_TOAST: Duration = Duration::from_secs(3);
+/// The booth screen's toast for the first Esc.
+const ESC_TO_MENU: &str = "Presiona Esc otra vez para volver al menú";
 const LONG_TOAST: Duration = Duration::from_secs(8);
 /// The screen is redrawn at least this often, for timers and messages.
 const MIN_REPAINT: Duration = Duration::from_millis(250);
@@ -456,7 +458,7 @@ pub struct PhotoboothApp {
     entered_booth_at: Instant,
     /// The operator's hold on the booth screen's top-right corner.
     corner: CornerHold,
-    /// When the question "¿Volver a la configuración?" opened, while it is
+    /// When the question "¿Volver al menú?" opened, while it is
     /// open.
     question: Option<Instant>,
     /// The wall-clock time of the last start of the event or of a session.
@@ -973,8 +975,8 @@ impl PhotoboothApp {
     }
 
     /// The presses and the guest button on the booth screen (spec decision
-    /// 16). While the question is open they only answer it: "Volver a la
-    /// configuración" leaves the booth, and the other answers close it.
+    /// 16). While the question is open they only answer it: "Volver al
+    /// menú" leaves the booth, and the other answers close it.
     /// Otherwise the hold on the corner goes on and may open the question; a
     /// press on "Probar otra cámara" asks for the next camera; and a press
     /// elsewhere, a short tap in the corner or a trigger key asks for photos.
@@ -999,7 +1001,7 @@ impl PhotoboothApp {
             let layout = question_layout(screen);
             match answer_question(&layout, input.press, input.trigger_key, opened, now) {
                 Answer::Back => {
-                    log::info!("Volver a la configuración was pressed");
+                    log::info!("Volver al menú was pressed");
                     self.leave_booth(ctx);
                 }
                 Answer::Stay => {
@@ -1239,12 +1241,7 @@ impl eframe::App for PhotoboothApp {
                     if self.quit_guard.press(now) {
                         self.leave_booth(&ctx);
                     } else {
-                        self.show_toast(
-                            "Presiona Esc otra vez para volver a la configuración",
-                            false,
-                            INFO_TOAST,
-                            now,
-                        );
+                        self.show_toast(ESC_TO_MENU, false, INFO_TOAST, now);
                     }
                 }
                 if input.toggle_fullscreen {
@@ -1441,6 +1438,11 @@ mod tests {
     use crate::event::Background;
     use chrono::NaiveDate;
     use egui::{pos2, vec2};
+
+    #[test]
+    fn the_esc_toast_names_the_menu() {
+        assert_eq!(ESC_TO_MENU, "Presiona Esc otra vez para volver al menú");
+    }
 
     #[test]
     fn print_progress_ignores_other_sessions() {

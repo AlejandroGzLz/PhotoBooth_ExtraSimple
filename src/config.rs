@@ -57,7 +57,7 @@ impl Default for Config {
             camera_index: 0,
             camera_width: 1920,
             camera_height: 1080,
-            countdown_seconds: 5,
+            countdown_seconds: 7,
             processing_seconds: 20,
             output_dir: PathBuf::from("fotos"),
             templates_dir: PathBuf::from("plantillas"),
@@ -235,7 +235,7 @@ mod tests {
             (c.camera_index, c.camera_width, c.camera_height),
             (0, 1920, 1080)
         );
-        assert_eq!((c.countdown_seconds, c.processing_seconds), (5, 20));
+        assert_eq!((c.countdown_seconds, c.processing_seconds), (7, 20));
         assert_eq!(
             (c.output_dir, c.templates_dir),
             (PathBuf::from("fotos"), PathBuf::from("plantillas"))
@@ -255,11 +255,11 @@ mod tests {
     #[test]
     fn given_keys_override_the_defaults() {
         let (c, problems) = Config::from_toml_str(
-            "countdown_seconds = 7\nsound = false\nprint_command = [\"lp\", \"{file}\"]",
+            "countdown_seconds = 5\nsound = false\nprint_command = [\"lp\", \"{file}\"]",
         )
         .unwrap();
         let expected = Config {
-            countdown_seconds: 7,
+            countdown_seconds: 5,
             sound: false,
             print_command: vec!["lp".into(), "{file}".into()],
             ..Config::default()
@@ -357,7 +357,7 @@ mod tests {
         let c = Config::default();
         assert_eq!(
             (c.countdown(), c.processing()),
-            (Duration::from_secs(5), Duration::from_secs(20))
+            (Duration::from_secs(7), Duration::from_secs(20))
         );
     }
 
