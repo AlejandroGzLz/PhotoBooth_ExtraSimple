@@ -215,6 +215,14 @@ impl PhotoboothApp {
             );
             paint_shadowed(painter, pos, galley, color, s);
         }
+        if let Some(elapsed) = self
+            .hint
+            .since()
+            .map(|since| now.saturating_duration_since(since).as_secs_f32())
+            && let Some(fade) = hint_fade(elapsed)
+        {
+            paint_hint(painter, screen, fade, elapsed);
+        }
         if let Hold::Ring(share) = hold {
             paint_hold(painter, corner_spot(screen), share, s);
         }
@@ -1052,6 +1060,185 @@ fn paint_hold(painter: &Painter, spot: Rect, share: f32, s: f32) {
     paint_ring(painter, center, 40.0 * s, 6.0 * s, share);
 }
 
+/// The hint's text, under its arrow toward the corner.
+pub const HINT_TEXT: &str = "Mantén presionada esta esquina para regresar al menú";
+
+/// How long the hint takes to fade in.
+const HINT_FADE_IN: f32 = 0.4;
+/// When the hint starts to fade out, and when it is gone, in seconds after
+/// "Comenzar evento".
+const HINT_FADE_OUT: f32 = 5.0;
+const HINT_END: f32 = 5.6;
+/// The pulsing ring's period, in seconds.
+const HINT_PULSE: f32 = 1.4;
+
+/// The hint's opacity `elapsed` seconds after "Comenzar evento": in over
+/// 0.4 s, full until 5.0 s, out by 5.6 s, then `None`.
+pub fn hint_fade(elapsed: f32) -> Option<f32> {
+    if elapsed >= HINT_END {
+        None
+    } else if elapsed < HINT_FADE_IN {
+        Some((elapsed / HINT_FADE_IN).max(0.0))
+    } else if elapsed <= HINT_FADE_OUT {
+        Some(1.0)
+    } else {
+        Some((HINT_END - elapsed) / (HINT_END - HINT_FADE_OUT))
+    }
+}
+
+/// The hint on the booth screen: since when it shows, until it ends.
+#[derive(Debug, Default)]
+pub struct CornerHint {
+    since: Option<Instant>,
+}
+
+impl CornerHint {
+    /// "Comenzar evento" opened the booth screen at `now`.
+    pub fn start(&mut self, now: Instant) {
+        self.since = Some(now);
+    }
+
+    /// The booth screen was left.
+    pub fn end(&mut self) {
+        self.since = None;
+    }
+
+    /// When the hint began, while it shows.
+    pub fn since(&self) -> Option<Instant> {
+        self.since
+    }
+
+    /// One frame: a press in the corner, a session that started or the
+    /// question end the hint at once, and so does the end of its fade;
+    /// otherwise its opacity.
+    pub fn update(
+        &mut self,
+        now: Instant,
+        corner_pressed: bool,
+        session_started: bool,
+        question_open: bool,
+    ) -> Option<f32> {
+        let since = self.since?;
+        if corner_pressed || session_started || question_open {
+            self.since = None;
+            return None;
+        }
+        let fade = hint_fade(now.saturating_duration_since(since).as_secs_f32());
+        if fade.is_none() {
+            self.since = None;
+        }
+        fade
+    }
+}
+
+/// The pulsing ring `elapsed` seconds in: its radius in design points and
+/// its stroke's opacity. It grows and fades every 1.4 s, fast at first.
+pub fn hint_pulse(elapsed: f32) -> (f32, f32) {
+    let t = (elapsed % HINT_PULSE) / HINT_PULSE;
+    let e = 1.0 - (1.0 - t) * (1.0 - t);
+    (48.0 * (0.85 + 0.45 * e), 0.9 * (1.0 - e))
+}
+
+/// Where the hint's parts go, in screen points.
+pub struct HintLayout {
+    pub scale: f32,
+    pub ring_center: Pos2,
+    pub ring_radius: f32,
+    /// The arrow's cubic curve: start, two controls, end.
+    pub arrow: [Pos2; 4],
+    /// The arrow's head: two lines meeting at the second point.
+    pub head: [Pos2; 3],
+    /// The label's box, `text_height` being its text's height.
+    pub label: Rect,
+}
+
+/// The hint's parts, placed from the screen's own top-right corner like the
+/// corner spot, in the design's units times its scale.
+pub fn hint_layout(screen: Rect, text_height: f32) -> HintLayout {
+    let (tr, s) = (screen.right_top(), design_scale(screen));
+    let at = |x: f32, y: f32| tr + vec2(x, y) * s;
+    HintLayout {
+        scale: s,
+        ring_center: at(-60.0, 60.0),
+        ring_radius: 38.0 * s,
+        arrow: [
+            at(-220.0, 196.0),
+            at(-200.0, 140.0),
+            at(-152.0, 108.0),
+            at(-96.0, 96.0),
+        ],
+        head: [at(-117.0, 89.0), at(-96.0, 96.0), at(-112.0, 111.0)],
+        label: Rect::from_min_size(
+            at(-387.0, 200.0),
+            vec2(360.0 * s, (16.0 + 18.0) * s + text_height),
+        ),
+    }
+}
+
+/// The hint at the top-right corner: a ring that pulses, an arrow from the
+/// label toward it, and the label. All of it at `fade` opacity.
+fn paint_hint(painter: &Painter, screen: Rect, fade: f32, elapsed: f32) {
+    let s = design_scale(screen);
+    let faded = |color: Color32, opacity: f32| color.gamma_multiply(fade * opacity);
+    let mut job = LayoutJob::simple(
+        HINT_TEXT.to_owned(),
+        super::font(30.0 * s),
+        faded(IVORY, 1.0),
+        316.0 * s,
+    );
+    job.halign = Align::Center;
+    let galley = painter.layout_job(job);
+    let l = hint_layout(screen, galley.size().y);
+    let s = l.scale;
+
+    let light = Color32::from_rgb(0xE8, 0xCD, 0x86);
+    let (radius, opacity) = hint_pulse(elapsed);
+    painter.circle(
+        l.ring_center,
+        l.ring_radius,
+        faded(GOLD, 0.18),
+        Stroke::new(4.0 * s, faded(GOLD, 1.0)),
+    );
+    painter.circle_stroke(
+        l.ring_center,
+        radius * s,
+        Stroke::new(4.0 * s, faded(light, opacity)),
+    );
+
+    let stroke = Stroke::new(5.0 * s, faded(light, 1.0));
+    painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
+        l.arrow,
+        false,
+        Color32::TRANSPARENT,
+        stroke,
+    ));
+    painter.add(Shape::line(l.head.to_vec(), stroke));
+    for end in [l.arrow[0], l.head[0], l.head[2]] {
+        painter.circle_filled(end, 2.5 * s, stroke.color);
+    }
+
+    let corner = CornerRadius::from(14.0 * s);
+    let shadow = Shadow {
+        offset: [0, (12.0 * s) as i8],
+        blur: (34.0 * s) as u8,
+        spread: 0,
+        color: faded(Color32::BLACK, 0.6),
+    };
+    painter.add(shadow.as_shape(l.label, corner));
+    painter.rect(
+        l.label,
+        corner,
+        faded(PANEL, 0.94),
+        Stroke::new(2.0 * s, faded(GOLD, 1.0)),
+        StrokeKind::Inside,
+    );
+    painter.galley(
+        pos2(l.label.center().x, l.label.top() + 16.0 * s),
+        galley,
+        IVORY,
+    );
+}
+
 /// The question, over everything (`Volver.dc.html`): the screen dimmed, and
 /// a panel asking "¿Volver al menú?" with its two buttons.
 fn paint_question(painter: &Painter, screen: Rect) {
@@ -1104,6 +1291,95 @@ mod tests {
         assert!(
             (a.min - b.min).length() < 0.01 && (a.max - b.max).length() < 0.01,
             "{a:?} != {b:?}"
+        );
+    }
+
+    #[test]
+    fn the_hint_fades_in_stays_and_fades_out() {
+        let fade = |t: f32| hint_fade(t).map(|a| (a * 1000.0).round() / 1000.0);
+        assert_eq!(
+            [0.0, 0.2, 0.4, 5.0, 5.3].map(fade),
+            [Some(0.0), Some(0.5), Some(1.0), Some(1.0), Some(0.5)]
+        );
+        assert_eq!((fade(5.6), fade(9.0)), (None, None));
+    }
+
+    #[test]
+    fn the_hint_ends_at_once() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        for (corner, session, question) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ] {
+            let mut hint = CornerHint::default();
+            hint.start(t0);
+            assert_eq!(hint.update(at(1000), false, false, false), Some(1.0));
+            assert_eq!(hint.update(at(1100), corner, session, question), None);
+            assert_eq!(hint.update(at(1200), false, false, false), None);
+        }
+        let mut hint = CornerHint::default();
+        hint.start(t0);
+        assert_eq!(hint.update(at(5600), false, false, false), None);
+        assert_eq!(hint.since(), None);
+        // The next "Comenzar evento" shows it again; leaving the booth screen ends it.
+        hint.start(at(9000));
+        assert!(hint.update(at(9200), false, false, false).is_some());
+        hint.end();
+        assert_eq!(hint.since(), None);
+    }
+
+    #[test]
+    fn a_tap_the_entry_guard_ignores_keeps_the_hint() {
+        let t0 = Instant::now();
+        let mut hint = CornerHint::default();
+        hint.start(t0);
+        let half = t0 + Duration::from_millis(500);
+        assert!(!booth_accepts_press(t0, half));
+        assert_eq!(hint.update(half, false, false, false), Some(1.0));
+    }
+
+    #[test]
+    fn the_ring_pulses_every_1_4_seconds() {
+        let close = |(r, a): (f32, f32), (er, ea): (f32, f32)| {
+            (r - er).abs() < 1e-3 && (a - ea).abs() < 1e-3
+        };
+        assert!(close(hint_pulse(0.0), (40.8, 0.9)));
+        assert!(close(hint_pulse(0.7), (57.0, 0.225)));
+        assert!(close(hint_pulse(1.4), (40.8, 0.9)));
+        assert!(close(hint_pulse(2.1), (57.0, 0.225)));
+    }
+
+    #[test]
+    fn the_hint_sits_at_the_top_right_corner() {
+        let l = hint_layout(rect(0.0, 0.0, 1280.0, 720.0), 99.0);
+        assert_eq!((l.ring_center, l.ring_radius), (pos2(1220.0, 60.0), 38.0));
+        assert_eq!(
+            l.arrow,
+            [
+                pos2(1060.0, 196.0),
+                pos2(1080.0, 140.0),
+                pos2(1128.0, 108.0),
+                pos2(1184.0, 96.0)
+            ]
+        );
+        assert_eq!(
+            l.head,
+            [pos2(1163.0, 89.0), pos2(1184.0, 96.0), pos2(1168.0, 111.0)]
+        );
+        assert_eq!(l.label, rect(893.0, 200.0, 360.0, 133.0));
+        let l = hint_layout(rect(0.0, 0.0, 1920.0, 1080.0), 148.5);
+        assert_eq!((l.ring_center, l.ring_radius), (pos2(1830.0, 90.0), 57.0));
+        assert_eq!(l.label, rect(1339.5, 300.0, 540.0, 199.5));
+        // Screens of other shapes: the hint follows the real corner.
+        assert_eq!(
+            hint_layout(rect(0.0, 0.0, 1280.0, 1024.0), 99.0).ring_center,
+            pos2(1220.0, 60.0)
+        );
+        assert_eq!(
+            hint_layout(rect(0.0, 0.0, 1600.0, 720.0), 99.0).ring_center,
+            pos2(1540.0, 60.0)
         );
     }
 

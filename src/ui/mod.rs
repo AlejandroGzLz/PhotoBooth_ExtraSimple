@@ -41,8 +41,8 @@ mod touch;
 mod widgets;
 mod window;
 use booth_screen::{
-    Answer, CornerHold, Hold, Scenery, answer_question, booth_accepts_press, corner_spot,
-    question_layout, sound_for, trigger_allowed,
+    Answer, CornerHint, CornerHold, Hold, Scenery, answer_question, booth_accepts_press,
+    corner_spot, question_layout, sound_for, trigger_allowed,
 };
 use event_screen::EventScreen;
 use maintenance::{
@@ -458,6 +458,8 @@ pub struct PhotoboothApp {
     entered_booth_at: Instant,
     /// The operator's hold on the booth screen's top-right corner.
     corner: CornerHold,
+    /// The hint about the corner, for a few seconds after "Comenzar evento".
+    hint: CornerHint,
     /// When the question "¿Volver al menú?" opened, while it is
     /// open.
     question: Option<Instant>,
@@ -543,6 +545,7 @@ impl PhotoboothApp {
             event,
             entered_booth_at: now,
             corner: CornerHold::default(),
+            hint: CornerHint::default(),
             question: None,
             last_activity: wall_clock,
             quit_guard: QuitGuard::default(),
@@ -969,6 +972,7 @@ impl PhotoboothApp {
         self.quit_guard = QuitGuard::default();
         self.question = None;
         self.corner = CornerHold::default();
+        self.hint.end();
         self.clear_info_toast();
         self.event.reopen();
         ctx.request_repaint();
@@ -1251,13 +1255,20 @@ impl eframe::App for PhotoboothApp {
                 }
                 let asked = self.booth_input(&ctx, ui.max_rect(), &input, &status, now);
                 let trigger = asked.photos && booth_accepts_press(self.entered_booth_at, now);
+                let mut started = false;
                 if input.next_camera || asked.next_camera {
                     self.switch_to_next_camera(&ctx, now);
                 } else if retry || (trigger && failed) {
                     self.restart_camera(&ctx, &status);
                 } else if trigger && trigger_allowed(&status, has_frame) && self.booth.press(now) {
+                    started = true;
                     self.last_activity = Local::now().naive_local();
                 }
+                let in_corner = input
+                    .press
+                    .is_some_and(|press| corner_spot(ui.max_rect()).contains(press));
+                self.hint
+                    .update(now, in_corner, started, self.question.is_some());
                 asked.hold
             }
         };
@@ -1306,7 +1317,11 @@ impl eframe::App for PhotoboothApp {
         }
         // A session, the corner's ring and the question's time limit go on
         // without other input.
-        if self.booth.phase() != Phase::Idle || self.corner.running() || self.question.is_some() {
+        if self.booth.phase() != Phase::Idle
+            || self.corner.running()
+            || self.question.is_some()
+            || self.hint.since().is_some()
+        {
             ctx.request_repaint();
         }
         ctx.request_repaint_after(MIN_REPAINT);

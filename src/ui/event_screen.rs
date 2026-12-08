@@ -1131,6 +1131,7 @@ impl PhotoboothApp {
         self.event.notes.clear();
         self.screen = Screen::Booth;
         self.entered_booth_at = now;
+        self.hint.start(now);
         self.last_activity = wall_clock;
         self.quit_guard = QuitGuard::default();
         self.clear_info_toast();
