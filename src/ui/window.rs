@@ -1,6 +1,8 @@
 //! The window: how it opens, what leaving fullscreen asks for, the log line
 //! that says what it is, and the tap rules.
 
+use std::sync::Arc;
+
 use eframe::egui::{self, Vec2, vec2};
 
 /// The size of the window when it is not fullscreen, in pixels.
@@ -12,11 +14,24 @@ pub const MAX_CLICK_DIST: f32 = 14.0;
 /// A tap that lasts this many seconds still counts as a click (egui's own is 0.8).
 pub const MAX_CLICK_DURATION: f64 = 3.0;
 
+/// The window's icon: the camera on the red square, 256 pixels. If the file
+/// inside the program cannot be read, egui's own default shows instead.
+pub fn window_icon() -> Arc<egui::IconData> {
+    match eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon.png")) {
+        Ok(icon) => Arc::new(icon),
+        Err(err) => {
+            log::warn!("The window icon could not be read: {err}");
+            Arc::new(egui::IconData::default())
+        }
+    }
+}
+
 /// The window's first settings. A fullscreen window gets no inner size: on
 /// Windows the size shrinks it.
 pub fn viewport(fullscreen: bool) -> egui::ViewportBuilder {
     let builder = egui::ViewportBuilder::default()
         .with_title("PhotoBooth")
+        .with_icon(window_icon())
         .with_fullscreen(fullscreen);
     if fullscreen {
         builder
@@ -72,6 +87,40 @@ mod tests {
             (windowed.fullscreen, windowed.inner_size),
             (Some(false), Some(vec2(1280.0, 720.0)))
         );
+    }
+
+    #[test]
+    fn the_icon_file_holds_eight_sizes() {
+        let ico: &[u8] = include_bytes!("../../assets/icon.ico");
+        assert_eq!(&ico[..4], &[0, 0, 1, 0]);
+        let count = usize::from(u16::from_le_bytes([ico[4], ico[5]]));
+        let mut sizes = vec![];
+        for entry in ico[6..6 + 16 * count].chunks(16) {
+            let size = if entry[0] == 0 {
+                256
+            } else {
+                u32::from(entry[0])
+            };
+            let length = u32::from_le_bytes(entry[8..12].try_into().unwrap()) as usize;
+            let offset = u32::from_le_bytes(entry[12..16].try_into().unwrap()) as usize;
+            let image = image::load_from_memory(&ico[offset..offset + length]).unwrap();
+            assert_eq!((image.width(), image.height()), (size, size));
+            sizes.push(size);
+        }
+        assert_eq!(sizes, [16, 20, 24, 32, 40, 48, 64, 256]);
+    }
+
+    #[test]
+    fn the_window_icon_is_256_pixels() {
+        let icon = window_icon();
+        assert_eq!(
+            (icon.width, icon.height, icon.rgba.len()),
+            (256, 256, 256 * 256 * 4)
+        );
+        // Transparent outside the rounded square, solid in the middle.
+        assert_eq!(icon.rgba[3], 0);
+        assert_eq!(icon.rgba[(128 * 256 + 128) * 4 + 3], 255);
+        assert!(viewport(true).icon.is_some());
     }
 
     #[test]
