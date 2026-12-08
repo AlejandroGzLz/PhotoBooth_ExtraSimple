@@ -38,6 +38,7 @@ mod event_screen;
 mod keyboard;
 mod maintenance;
 mod widgets;
+mod window;
 use booth_screen::{
     Answer, CornerHold, Hold, Scenery, answer_question, booth_accepts_press, corner_spot,
     question_layout, sound_for, trigger_allowed,
@@ -46,6 +47,8 @@ use event_screen::EventScreen;
 use maintenance::{
     LEFTOVER_GAP, MaintenancePanel, PanelAction, ProgramJob, RepairEvent, check_failure, show_panel,
 };
+pub use window::viewport;
+use window::{fullscreen_commands, loosen_taps, window_line};
 
 /// Keys that work like the big button. USB arcade buttons usually send Space
 /// or Enter; presentation clickers send PageDown, PageUp or the arrows.
@@ -437,6 +440,8 @@ pub struct PhotoboothApp {
     last_camera_activity: Instant,
     seen_running: bool,
     logged_status: Option<CameraStatus>,
+    /// The last fullscreen state written to the log (see `log_window`).
+    logged_fullscreen: Option<bool>,
     /// Why the camera failed, while it is being tried again.
     previous_failure: Option<String>,
     booth: Booth,
@@ -523,6 +528,7 @@ impl PhotoboothApp {
             last_camera_activity: now,
             seen_running: false,
             logged_status: None,
+            logged_fullscreen: None,
             previous_failure: None,
             screen: Screen::Event,
             event,
@@ -550,10 +556,24 @@ impl PhotoboothApp {
         };
         cc.egui_ctx.set_fonts(fonts());
         cc.egui_ctx.all_styles_mut(widgets::style);
+        loosen_taps(&cc.egui_ctx);
         app.start_camera(&cc.egui_ctx);
         app.restore_last_event(&cc.egui_ctx);
         app.start_program_startup(&cc.egui_ctx);
         app
+    }
+
+    /// Logs what the window is each time its fullscreen state is known to
+    /// change, so a log shows the real size.
+    fn log_window(&mut self, ctx: &egui::Context) {
+        let Some(full) = ctx.input(|i| i.viewport().fullscreen) else {
+            return;
+        };
+        if self.logged_fullscreen != Some(full) {
+            let size_px = ctx.content_rect().size() * ctx.pixels_per_point();
+            log::info!("{}", window_line(size_px, full));
+            self.logged_fullscreen = Some(full);
+        }
     }
 
     fn start_camera(&mut self, ctx: &egui::Context) {
@@ -1164,6 +1184,7 @@ impl eframe::App for PhotoboothApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         fit_zoom(&ctx);
+        self.log_window(&ctx);
         let now = Instant::now();
         let (status, has_frame) = self.observe_camera(&ctx, now);
         let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
@@ -1193,7 +1214,9 @@ impl eframe::App for PhotoboothApp {
                 }
                 if keyboard_free && !panel_open {
                     if input.toggle_fullscreen {
-                        ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!fullscreen));
+                        for command in fullscreen_commands(fullscreen, ctx.zoom_factor()) {
+                            ctx.send_viewport_cmd(command);
+                        }
                     }
                     if input.next_camera {
                         self.switch_to_next_camera(&ctx, now);
@@ -1217,7 +1240,9 @@ impl eframe::App for PhotoboothApp {
                     }
                 }
                 if input.toggle_fullscreen {
-                    ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!fullscreen));
+                    for command in fullscreen_commands(fullscreen, ctx.zoom_factor()) {
+                        ctx.send_viewport_cmd(command);
+                    }
                 }
                 let asked = self.booth_input(&ctx, ui.max_rect(), &input, &status, now);
                 let trigger = asked.photos && booth_accepts_press(self.entered_booth_at, now);

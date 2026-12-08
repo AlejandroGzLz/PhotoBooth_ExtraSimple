@@ -14,7 +14,6 @@ use std::path;
 use std::process::ExitCode;
 
 use clap::Parser;
-use eframe::egui;
 
 use crate::camera::CameraChoice;
 use crate::cli::Args;
@@ -83,10 +82,7 @@ fn main() -> ExitCode {
 
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Glow,
-        viewport: egui::ViewportBuilder::default()
-            .with_title("PhotoBooth")
-            .with_inner_size([1280.0, 720.0])
-            .with_fullscreen(config.fullscreen),
+        viewport: ui::viewport(config.fullscreen),
         ..Default::default()
     };
     let result = eframe::run_native(
