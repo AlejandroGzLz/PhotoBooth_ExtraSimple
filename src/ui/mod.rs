@@ -487,6 +487,9 @@ pub struct PhotoboothApp {
     scenery: Scenery,
     /// The margin of each chosen printer, from `impresoras.toml`.
     margins: Margins,
+    /// The last change of a margin could not be saved: the margin applies
+    /// until the program closes, and the panel says so until a change saves.
+    margin_unsaved: bool,
     /// The "Mantenimiento" panel on the event screen.
     panel: MaintenancePanel,
     /// Where the program and its backup are, or why that is not known.
@@ -571,6 +574,7 @@ impl PhotoboothApp {
             toast: None,
             scenery: Scenery::new(),
             margins,
+            margin_unsaved: false,
             panel: MaintenancePanel::new(version),
             program,
             touches: Touches::default(),
@@ -803,7 +807,10 @@ impl PhotoboothApp {
             return;
         }
         let view = self.panel.view(cfg!(windows));
-        match show_panel(ctx, screen, &view) {
+        match show_panel(ctx, screen, &view, &self.printer_view()) {
+            Some(PanelAction::MarginDown) => self.step_margin(-1),
+            Some(PanelAction::MarginUp) => self.step_margin(1),
+            Some(PanelAction::PrinterMaintenance) => self.open_printer_maintenance(ctx),
             Some(PanelAction::Check) => self.check_program(ctx),
             Some(PanelAction::Reinstall) => self.reinstall_program(ctx),
             Some(PanelAction::Repair) => self.panel.repair_pressed(),

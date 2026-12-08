@@ -8,7 +8,6 @@ use anyhow::Context;
 /// The file, beside the program, that remembers the margins.
 pub const MARGINS_FILE: &str = "impresoras.toml";
 /// The largest margin, in millimeters.
-#[allow(dead_code)] // used from Task 9
 pub const MAX_MARGIN_MM: f32 = 5.0;
 /// How much one touch of the margin buttons moves it, in millimeters.
 pub const MARGIN_STEP_MM: f32 = 0.5;
@@ -37,7 +36,6 @@ impl Margins {
     }
 
     /// Moves the margin by `steps` half millimeters, keeps it and returns it.
-    #[allow(dead_code)] // used from Task 9
     pub fn step(&mut self, printer: &str, steps: i32) -> f32 {
         let moved = f64::from(self.get(printer)) + f64::from(steps) * f64::from(MARGIN_STEP_MM);
         let margin = tidy_margin(moved).unwrap_or(0.0);
@@ -110,7 +108,6 @@ impl Margins {
 
     /// Writes a temporary file next to `path` and renames it over the old one,
     /// so a crash never leaves half a file.
-    #[allow(dead_code)] // used from Task 9
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
         let mut temporary = path.as_os_str().to_owned();
         temporary.push(".tmp");

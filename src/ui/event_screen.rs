@@ -16,6 +16,7 @@ use eframe::egui::{
 
 use super::booth_screen::{OnScreen, crop_uv, mirrored};
 use super::keyboard::{Keyboard, Shown, draw_field, keep_covering, wants_keyboard};
+use super::maintenance::{PrinterView, QUICK_CLEANING_TIP, margin_view};
 use super::touch::Presses;
 use super::widgets::{
     FIELD_BORDER, FIELD_FILL, GROUND, IVORY, ROW_HEIGHT, choice_row, drop_down, focus_outline,
@@ -34,7 +35,10 @@ use crate::print::compose::EventText;
 use crate::print::layout::{
     Layout, Slot, TEXT_BOXES, decoration_color, template_files, template_label,
 };
-use crate::print::printer::{default_printer, installed_printers, open_folder, open_maintenance};
+use crate::print::margins::MARGINS_FILE;
+use crate::print::printer::{
+    PrintTarget, default_printer, installed_printers, open_folder, open_maintenance, print_target,
+};
 use crate::print::text::{MIN_READABLE_SIZE, fit_lines, missing_chars};
 use crate::session::Booth;
 use crate::storage::{self, CleanupReport, clean_old_days};
@@ -74,7 +78,6 @@ const INCLUDED_TEMPLATE: &str = "Plantilla sin logos (incluida)";
 const NO_PRINTER: &str = "No imprimir";
 const NEW_DAY_NOTE: &str = "Empezó un nuevo día: escribe el texto del nuevo evento.";
 const RESTORED_TEXT_NOTE: &str = "Texto recuperado del evento de hoy. Cámbialo si es otro evento.";
-const QUICK_CLEANING_TIP: &str = "Limpieza rápida sin computadora: mantén presionado el botón REANUDAR/CANCELAR de la impresora y suéltalo cuando la luz de alarma parpadee 1 vez.";
 
 /// What the event screen starts with: the last event's choices, as far as
 /// they still apply.
@@ -977,8 +980,40 @@ impl PhotoboothApp {
         self.event.folder_error = Some(message);
     }
 
+    /// What the panel's «Impresora» shows: the margin of the printer chosen
+    /// here (the print command wins over it), and the printer's maintenance
+    /// on Windows.
+    pub(super) fn printer_view(&self) -> PrinterView {
+        let target = print_target(&self.config.print_command, self.event.printer.as_deref());
+        PrinterView {
+            margin: margin_view(&target, &self.margins, self.margin_unsaved),
+            maintenance: cfg!(windows),
+            maintenance_error: self.event.maintenance_error.clone(),
+        }
+    }
+
+    /// Moves the chosen printer's margin by `steps` half millimeters and
+    /// saves every margin. Does nothing unless prints go to a chosen printer.
+    pub(super) fn step_margin(&mut self, steps: i32) {
+        let target = print_target(&self.config.print_command, self.event.printer.as_deref());
+        let PrintTarget::Printer(name) = target else {
+            return;
+        };
+        let mm = self.margins.step(&name, steps);
+        match self.margins.save(Path::new(MARGINS_FILE)) {
+            Ok(()) => {
+                self.margin_unsaved = false;
+                log::info!("Printer {name:?}: margin {mm:.1} mm, saved in {MARGINS_FILE}");
+            }
+            Err(e) => {
+                self.margin_unsaved = true;
+                log::error!("Printer {name:?}: margin {mm:.1} mm, not saved: {e:#}");
+            }
+        }
+    }
+
     /// Opens the printer's maintenance tool for the chosen printer (Windows).
-    fn open_printer_maintenance(&mut self, ctx: &egui::Context) {
+    pub(super) fn open_printer_maintenance(&mut self, ctx: &egui::Context) {
         self.event.maintenance_error = None;
         let printer = self.event.printer.clone();
         log::info!(
