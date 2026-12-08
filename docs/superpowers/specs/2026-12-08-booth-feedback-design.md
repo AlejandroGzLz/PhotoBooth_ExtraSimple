@@ -199,6 +199,17 @@ messages) that column is about 850 points tall and cannot fit a 720-point
 screen. So in «Programa» each button keeps its text *beside* it, as in
 today's panel, and the canvas mockup was updated to show it (decision 6).
 
+The builder check then measured every text with egui 0.38's own layout and
+Crimson Pro (at 1.0 and 1.5 pixels per point). The panel leaves 516 points
+for the columns at 720. With the mockup's 340 points, «Impresora» with the
+maintenance error is 531 tall. So it becomes **360** wide and «Programa»
+**760** (*my call*): the tip drops to 4 rows and the column to 509. The
+printer's name stays on one row, and a failed margin save takes the note's
+place. In «Programa», the note that the program cannot be checked, with the
+backup's version and a long date, takes 5 rows at any text width the panel
+can give it (4 rows would need 520 points), so the check's text may take 5
+rows. The column is then about 479 tall (decision 6).
+
 ### The fullscreen fix (one sensible way)
 
 Stop asking for an inner size when the window opens fullscreen. Asking for
@@ -229,11 +240,20 @@ and toggling it off and on flickers.
 - **Every finger counts.** Touch starts are read from the frame's events, not
   from egui's pointer, so a finger that touches while others are down types
   too. Several keys in one frame type in the order their events came.
-- **One touch types once.** egui-winit also turns the first finger into a
-  pointer press (the same frame, the same position, right after the
-  `Touch` event); that press must not type a second time. *(The exact rule is
-  the builder's, for example: skip primary presses in a frame that has a
-  touch start at the same position; it gets its own test.)*
+- **One touch types once.** A touch brings two mouse presses besides its
+  `Touch` event, and neither may type:
+  - egui-winit turns the first finger into a pointer press, in the same
+    frame, right after the `Touch` event;
+  - Windows makes a mouse press of its own from the touch. winit registers
+    the window for touch (`RegisterTouchWindow`). It passes `WM_LBUTTONDOWN`
+    on without asking Windows whether it came from a touch: winit 0.30.13
+    never calls `GetMessageExtraInfo`. That press can come a frame or more
+    later, possibly when the finger lifts.
+
+  **The rule** *(my call)*: the keyboard ignores mouse presses while a
+  finger is down and for **0.5 s after the last finger lifts**. Mouse
+  presses at any other time type, so the mouse, and `xdotool` under Xvfb,
+  still work.
 - **What lies between keys belongs to the nearest key.** A touch inside the
   keys' area (the smallest rectangle around all key rectangles, grown by half
   a gap, 5 points, on each side) types the key whose rectangle is nearest to
@@ -248,7 +268,10 @@ and toggling it off and on flickers.
 - **Closing** follows the same presses: a touch start or a mouse press outside
   the panel and the fields closes the keyboard, and a key or text from the
   real keyboard does, as today. A finger lifted after «Listo» closed the
-  keyboard does nothing to what was under it.
+  keyboard does nothing to what was under it, and neither does the mouse
+  press and release Windows makes from that touch. *(My call)*: after the
+  keyboard closes, its panel keeps blocking its area, unseen, until every
+  finger is up and 0.5 s have passed.
 - **The panel still covers what is under it:** a touch on the panel never
   reaches the event screen.
 
@@ -319,14 +342,17 @@ tall as it needs, centered. Title «Configuración» (40 pt). Two columns, 40
 apart, under the title; «Cerrar» at the bottom right. Column headings
 «Impresora» and «Programa» are 28 pt in `#E8CD86`.
 
-- **«Impresora»** (left, **340** wide), top to bottom, 14 apart:
+- **«Impresora»** (left, **360** wide; the mockup's 340 did not fit, see
+  "The «Configuración» panel's layout"), top to bottom, 14 apart:
   - When a printer is chosen on the event screen and no print command is set:
-    - its name, 22 pt (it may wrap);
+    - its name, 22 pt, on one row (a longer name ends in «…») *(my call)*;
     - the margin row: «Margen» (22 pt), a 64 × 64 button «−», the value
       (26 pt, one decimal: «0.0 mm» … «5.0 mm»), a 64 × 64 button «+». «−» is
       disabled at 0.0 and «+» at 5.0;
     - the note «Si la impresora corta las orillas de la foto, súbelo de medio
-      en medio milímetro.» (20 pt, `#CBBDA9`).
+      en medio milímetro.» (20 pt, `#CBBDA9`), or, in its place while the
+      last save failed, «No se pudo guardar el margen; se usará hasta cerrar
+      el programa.» in the problem color (decision 7) *(my call)*.
   - When «No imprimir» is chosen, instead of the name and the margin: «No hay
     una impresora elegida. Elige una en la pantalla del evento para ajustar su
     margen.»
@@ -335,24 +361,39 @@ apart, under the title; «Cerrar» at the bottom right. Column headings
     photobooth.toml, así que el margen no aplica.»
   - On Windows, always: the button «Mantenimiento de la impresora» (64 tall,
     the column's width), under it the error when it cannot open (the same
-    message as today, in the problem color), then the quick-cleaning tip
+    message as today, 20 pt in the problem color, at most **5 rows** and then
+    «…»; it ends with Windows' own text, which has no length limit, and the
+    log keeps it whole) *(my call)*, then the quick-cleaning tip
     (unchanged: «Limpieza rápida sin computadora: mantén presionado el botón
     REANUDAR/CANCELAR de la impresora y suéltalo cuando la luz de alarma
     parpadee 1 vez.»).
-- **«Programa»** (right, **780** wide): the version line under the heading,
-  then today's rows, each a **260-wide button with its text beside it (500
-  wide)**: «Revisar el programa», «Reinstalar el programa» when offered,
+- **«Programa»** (right, **760** wide): the version line under the heading,
+  then today's rows, each a **260-wide button with its text beside it (480
+  wide, 20 after the button)**: «Revisar el programa», «Reinstalar el
+  programa» when offered,
   «Reparar Windows» (Windows only), and «Empezar la reparación» and
   «Cancelar» while the repair asks. Every text, state and rule stays as the
   maintenance design says (its decisions 1, 5 and 6), including «Cerrar»
   being refused while reinstalling.
-- **It must fit.** The fullest state (the reinstall offered, the repair's
-  confirmation, the longest real messages) fits the 1280 × 720 design box
-  with nothing overlapping, as `the_fullest_panel_fits_and_nothing_overlaps`
-  checks today; buttons are at least 64 tall and texts at least 20 pt. **No
-  real message is cut**: the longest one today (221 characters, the backup
-  being another version) fits in the text's 4 rows. The builder may move up
-  to 40 points between the two columns if a fit test needs it.
+- **Rows of text** *(my call)*: the check's text («Revisar el programa»'s
+  row) may take **5 rows**, then «…»; the other texts in «Programa» keep
+  today's 4.
+- **It must fit.** The fullest state fits the 1280 × 720 design box with
+  nothing overlapping, as `the_fullest_panel_fits_and_nothing_overlaps`
+  checks today; buttons are at least 64 tall and texts at least 20 pt. The
+  fullest state is:
+  - «Impresora»: a printer chosen, the margin's save failure, the
+    maintenance error at its 5 rows and the tip;
+  - «Programa»: the version line, the check's text at its 5 rows, the
+    reinstall offered and the repair's confirmation, their texts at 4 rows.
+- **No real message is cut.** Every result «Revisar el programa» can give,
+  with the longest date («del 30 de septiembre de 2026»), shows whole. The
+  one that needs the most rows is the note that the program cannot be
+  checked plus the backup's version: 5 rows at 480 points. The longest by
+  characters is the backup being another version, 217 characters in 4 rows.
+  Only Windows' own text in an error may end in «…».
+- If a fit test needs it, the builder may move up to 20 more points from
+  «Programa»'s text to «Impresora» (380 and 460).
 - Everything else about the panel stays: Esc closes it, it takes the
   keyboard from the form, the program's jobs report into it.
 
@@ -396,7 +437,10 @@ apart, under the title; «Cerrar» at the bottom right. Column headings
     names are kept exactly as Windows lists them.
   - **If saving fails,** the new margin still applies until the program
     closes, and the panel says, in the problem color: «No se pudo guardar el
-    margen; se usará hasta cerrar el programa.»
+    margen; se usará hasta cerrar el programa.» It shows in the note's place
+    *(my call)*, also after closing and opening the panel, until a later
+    change saves. Each save writes every margin, so that save keeps the
+    unsaved one too.
 
 ### 8. «¿Volver al menú?»
 
@@ -539,7 +583,7 @@ choice, the templates, the text on the print, the saving and the folders.
 
 The pure parts carry the tests, as everywhere in the program: the placement
 with a margin, the margins file, the key under a touch, which presses type
-(touch starts, mouse presses, the duplicate), the hint's fade, the mirrored
+(touch starts, mouse presses, the two duplicates), the hint's fade, the mirrored
 UV, the confetti's numbers, the panel's layout.
 
 ## Error handling
@@ -549,7 +593,10 @@ UV, the confetti's numbers, the panel's layout.
 - **The icon PNG** that cannot be read: a warning, no window icon.
 - **A margin too large for the page:** ignored, with a warning.
 - **«Mantenimiento de la impresora»** that cannot open: today's message, now
-  in the panel's «Impresora» column.
+  in the panel's «Impresora» column, at most 5 rows on screen and whole in
+  the log, as today.
+- **Windows' mouse press made from a touch:** never types and never presses
+  what the keyboard uncovered when it closed (decision 2).
 - **The window** that does not come up fullscreen: the log line of decision 1
   shows its size, to tell on the booth.
 
@@ -562,6 +609,12 @@ Unit tests (new behavior starts with a failing test):
 - **Keyboard:**
   - a touch start on a key types it once, with egui-winit's pointer press in
     the same frame;
+  - a mouse press while a finger is down, or 0.3 s after it lifted, in a
+    later frame, types nothing; a mouse press 0.6 s after the last lift, or
+    with no touch at all, types;
+  - after «Listo» closes the keyboard at a touch start, a mouse press and
+    release at the same place 0.1 s after the lift reach nothing under the
+    panel;
   - a press held 2 s, or slid 20 points, types once, at the press;
   - two touch starts with different ids in one frame type two keys in order;
   - a second finger's touch start while the first is down (no pointer press)
@@ -578,10 +631,14 @@ Unit tests (new behavior starts with a failing test):
   `mirror_preview`, not without; the print never.
 - **Countdown:** the default is (7, 20). The test that reads a non-default
   `countdown_seconds` from a file uses a value other than 7.
-- **Configuración:** the fullest panel fits at 1280 × 720 and 1280 × 960 with
-  nothing overlapping; the longest real message is not cut; the three
-  «Impresora» states (a printer, «No imprimir», a print command); «−» and «+»
-  disabled at the ends; the notes' new text.
+- **Configuración:** the fullest panel (decision 6) fits at 1280 × 720 and
+  1280 × 960 with nothing overlapping; every result of «Revisar el programa»
+  with the longest date shows whole (the note that the program cannot be
+  checked, with the backup's version, in 5 rows); the maintenance error
+  stops at 5 rows; a long printer name stays on one row; the save failure
+  takes the note's place; the three «Impresora» states (a printer, «No
+  imprimir», a print command); «−» and «+» disabled at the ends; the notes'
+  new text.
 - **Margin:** the placement with 0 equals today's; 1 mm at 300 and 600 dpi
   shrinks and centers; a margin that leaves less than half is ignored; the
   file round-trips; missing, invalid, out-of-range, between-steps and
@@ -606,7 +663,8 @@ The Windows CI jobs build the icon resource.
    says `Window: 1920 x 1080 pixels, fullscreen`. F11 twice comes back
    fullscreen.
 2. The keyboard by touch: fast with two fingers, slow, sliding, holding,
-   between keys, on every row. The flash shows on each key.
+   between keys, on every row. The flash shows on each key. No letter comes
+   out twice, and «Listo» never presses what was under it.
 3. The other buttons with sloppy taps: the colors, «Comenzar evento», the
    panel's «−» and «+», the question.
 4. The margin: a print with 0.0 mm and one with 1.0 mm on the Canon G1010;
@@ -623,11 +681,13 @@ The Windows CI jobs build the icon resource.
 
 ## Left to the builder
 
-- The rule that keeps egui-winit's pointer press from typing a second time
-  (decision 2), with its test.
+- How the keyboard tells egui-winit's press and Windows' press apart from a
+  real mouse, within the rule of decision 2 (fingers down, then 0.5 s), and
+  how its panel keeps blocking after it closes.
 - Names and module placement (where the margins and the panel live).
 - If `winresource` cannot find the resource compiler on CI, `embed-resource`
   does the same job; say which in CLAUDE.md.
-- Moving up to 40 points between the panel's columns if a fit test needs it.
+- Moving up to 20 more points from «Programa»'s text to «Impresora» if a fit
+  test needs it (decision 6).
 - How the icon's PNGs are made from the SVG (for example Chromium through
   Playwright, which the container has), as long as CLAUDE.md says how.
