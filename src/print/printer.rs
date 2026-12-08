@@ -88,6 +88,41 @@ pub fn place_on_page(image: (u32, u32), area: (i32, i32)) -> Placement {
     }
 }
 
+/// A margin in millimeters as pixels at `dpi` dots per inch, rounded to the
+/// nearest pixel. 0 when the resolution is not known (`dpi` of 0 or less).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn margin_pixels(mm: f32, dpi: i32) -> i32 {
+    if dpi <= 0 {
+        return 0;
+    }
+    (f64::from(mm) * f64::from(dpi) / 25.4).round() as i32
+}
+
+/// [`place_on_page`] on the area less `margin.0` pixels on the left and on
+/// the right and `margin.1` on the top and on the bottom, its offsets moved
+/// by the margin. `None` when that leaves less than half of the area's width
+/// or of its height.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn place_with_margin(
+    image: (u32, u32),
+    area: (i32, i32),
+    margin: (i32, i32),
+) -> Option<Placement> {
+    let (margin_x, margin_y) = (i64::from(margin.0.max(0)), i64::from(margin.1.max(0)));
+    let inner_w = i64::from(area.0) - 2 * margin_x;
+    let inner_h = i64::from(area.1) - 2 * margin_y;
+    if inner_w * 2 < i64::from(area.0) || inner_h * 2 < i64::from(area.1) {
+        return None;
+    }
+    // Both are at most the area's sides, so they fit in an i32.
+    let placement = place_on_page(image, (inner_w as i32, inner_h as i32));
+    Some(Placement {
+        x: placement.x + margin_x as i32,
+        y: placement.y + margin_y as i32,
+        ..placement
+    })
+}
+
 /// Width, height and top-down rows of BGR bytes (each row padded with zeros
 /// to a multiple of 4 bytes), the way a Windows bitmap wants them. The image
 /// is turned clockwise first when `rotate` is set.
@@ -193,24 +228,34 @@ pub fn send_to_printer(command: &[String], file: &Path) -> anyhow::Result<()> {
 
 /// Sends a saved print to `target`: the print command gets the saved
 /// `file`, a chosen printer gets `image` (the same print) through Windows,
-/// and `Nowhere` does nothing.
-pub fn send_print(target: &PrintTarget, file: &Path, image: &RgbImage) -> anyhow::Result<()> {
+/// inside a margin of `margin_mm` on every side, and `Nowhere` does nothing.
+pub fn send_print(
+    target: &PrintTarget,
+    file: &Path,
+    image: &RgbImage,
+    margin_mm: f32,
+) -> anyhow::Result<()> {
     match target {
         PrintTarget::Command(command) => send_to_printer(command, file),
-        PrintTarget::Printer(name) => print_directly(name, file, image),
+        PrintTarget::Printer(name) => print_directly(name, file, image, margin_mm),
         PrintTarget::Nowhere => Ok(()),
     }
 }
 
 /// Prints `image` on the printer called `name`, listed in Windows' print
-/// queue under the saved file's name.
+/// queue under the saved file's name, inside a margin of `margin_mm`.
 #[cfg(windows)]
-fn print_directly(name: &str, file: &Path, image: &RgbImage) -> anyhow::Result<()> {
-    super::windows::print_image(name, &document_name(file), image)
+fn print_directly(name: &str, file: &Path, image: &RgbImage, margin_mm: f32) -> anyhow::Result<()> {
+    super::windows::print_image(name, &document_name(file), image, margin_mm)
 }
 
 #[cfg(not(windows))]
-fn print_directly(_name: &str, _file: &Path, _image: &RgbImage) -> anyhow::Result<()> {
+fn print_directly(
+    _name: &str,
+    _file: &Path,
+    _image: &RgbImage,
+    _margin_mm: f32,
+) -> anyhow::Result<()> {
     bail!("imprimir directo solo funciona en Windows")
 }
 
@@ -550,6 +595,7 @@ mod tests {
             &PrintTarget::Printer("Canon".into()),
             &dir.path().join("p.jpg"),
             &RgbImage::new(4, 6),
+            1.0,
         )
         .unwrap_err();
         assert!(format!("{error:#}").contains("Windows"));
@@ -564,7 +610,8 @@ mod tests {
             send_print(
                 &PrintTarget::Nowhere,
                 &dir.path().join("p.jpg"),
-                &RgbImage::new(4, 6)
+                &RgbImage::new(4, 6),
+                0.0
             )
             .is_ok()
         );
@@ -591,5 +638,61 @@ mod tests {
             "PhotoBooth photobooth_20261204_210000_print.jpg"
         );
         assert_eq!(document_name(Path::new("..")), "PhotoBooth ..");
+    }
+
+    #[test]
+    fn no_margin_places_as_before() {
+        for (image, area) in [
+            ((1200, 1800), (1200, 1800)),
+            ((1200, 1800), (4760, 7200)),
+            ((1800, 1200), (1200, 1800)),
+            ((1200, 1800), (7200, 4760)),
+        ] {
+            assert_eq!(
+                place_with_margin(image, area, (0, 0)),
+                Some(place_on_page(image, area))
+            );
+        }
+    }
+
+    #[test]
+    fn a_margin_shrinks_and_centers() {
+        let placed = |x, y, width, height| {
+            Some(Placement {
+                rotate: false,
+                x,
+                y,
+                width,
+                height,
+            })
+        };
+        // 1 mm at 300 dpi.
+        assert_eq!(margin_pixels(1.0, 300), 12);
+        assert_eq!(
+            place_with_margin((1200, 1800), (1200, 1800), (12, 12)),
+            placed(12, 18, 1176, 1764)
+        );
+        // 1 mm at 600 dpi.
+        assert_eq!(margin_pixels(1.0, 600), 24);
+        assert_eq!(
+            place_with_margin((1200, 1800), (2400, 3600), (24, 24)),
+            placed(24, 36, 2352, 3528)
+        );
+    }
+
+    #[test]
+    fn a_margin_that_leaves_less_than_half_is_ignored() {
+        assert_eq!(place_with_margin((1200, 1800), (100, 150), (26, 0)), None);
+        assert!(place_with_margin((1200, 1800), (100, 150), (25, 0)).is_some());
+        assert_eq!(place_with_margin((1200, 1800), (100, 150), (0, 38)), None);
+    }
+
+    #[test]
+    fn margin_pixels_handle_odd_resolutions() {
+        assert_eq!(
+            [(1.0, 0), (1.0, -5), (0.0, 600), (5.0, 300), (1.0, 360)]
+                .map(|(mm, dpi)| margin_pixels(mm, dpi)),
+            [0, 0, 0, 59, 14]
+        );
     }
 }

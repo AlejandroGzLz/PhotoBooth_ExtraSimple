@@ -1,7 +1,7 @@
 //! The photobooth's screens: the event screen, where the operator sets up the
 //! event, and the booth screen, where guests take their photos.
 
-use std::path::{self, PathBuf};
+use std::path::{self, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
@@ -21,6 +21,7 @@ use crate::config::{self, Config};
 use crate::event::{Background, back_to_event_screen, event_day};
 use crate::print::compose::{EventText, compose_print, cover_crop};
 use crate::print::layout::Layout;
+use crate::print::margins::{MARGINS_FILE, Margins};
 use crate::print::printer::{PrintTarget, print_error_message, print_target, send_print};
 use crate::print::text::FONT;
 use crate::program::{
@@ -484,6 +485,8 @@ pub struct PhotoboothApp {
     /// The booth screen's background: the curtain's textures, the confetti
     /// and the fireworks.
     scenery: Scenery,
+    /// The margin of each chosen printer, from `impresoras.toml`.
+    margins: Margins,
     /// The "Mantenimiento" panel on the event screen.
     panel: MaintenancePanel,
     /// Where the program and its backup are, or why that is not known.
@@ -522,6 +525,10 @@ impl PhotoboothApp {
                 None
             }
         };
+        let (margins, margin_warnings) = Margins::load(Path::new(MARGINS_FILE));
+        for warning in &margin_warnings {
+            log::warn!("{warning}");
+        }
         let mut app = PhotoboothApp {
             booth: Booth::new(
                 setup.layout.shots(),
@@ -563,6 +570,7 @@ impl PhotoboothApp {
             save_problem: None,
             toast: None,
             scenery: Scenery::new(),
+            margins,
             panel: MaintenancePanel::new(version),
             program,
             touches: Touches::default(),

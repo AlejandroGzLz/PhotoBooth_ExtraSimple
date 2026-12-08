@@ -96,6 +96,10 @@ impl PhotoboothApp {
             let setup = self.setup.clone();
             let prints_dir = storage::prints_dir(&self.output_dir, setup.event_day);
             let target = print_target(&self.config.print_command, setup.printer.as_deref());
+            let margin_mm = match &target {
+                PrintTarget::Printer(name) => self.margins.get(name),
+                _ => 0.0,
+            };
             let spawned = self.spawn_job(ctx, "print", move |report| {
                 let photos: Vec<RgbImage> =
                     shots.iter().map(|shot| RgbImage::clone(shot)).collect();
@@ -119,7 +123,7 @@ impl PhotoboothApp {
                     sending,
                 });
                 if let (true, Ok(path)) = (sending, &saved) {
-                    let result = send_print(&target, path, &print).map_err(|e| {
+                    let result = send_print(&target, path, &print, margin_mm).map_err(|e| {
                         let message = print_error_message(&target, &format!("{e:#}"), path);
                         log::error!("{message}");
                         message

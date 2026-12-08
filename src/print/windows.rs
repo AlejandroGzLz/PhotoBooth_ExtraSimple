@@ -28,7 +28,7 @@ use windows_sys::Win32::Storage::Xps::{AbortDoc, DOCINFOW, EndDoc, EndPage, Star
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-use super::printer::{bgr_rows, place_on_page, wide};
+use super::printer::{bgr_rows, margin_pixels, place_on_page, place_with_margin, wide};
 
 /// How deep under the Start menu's program folders shortcuts are looked for
 /// (1 would be only the files directly in them).
@@ -126,14 +126,20 @@ pub fn default_printer() -> Option<String> {
 
 /// Prints `image` on one page of `printer`, with the printer's own default
 /// settings (paper, paper type, borderless), as `document` in Windows' print
-/// queue. Done when the job is in the queue. On a failure the document is
-/// aborted; the printer's device context is always deleted.
-pub fn print_image(printer: &str, document: &str, image: &RgbImage) -> anyhow::Result<()> {
+/// queue, inside a margin of `margin_mm` on every side. Done when the job is
+/// in the queue. On a failure the document is aborted; the printer's device
+/// context is always deleted.
+pub fn print_image(
+    printer: &str,
+    document: &str,
+    image: &RgbImage,
+    margin_mm: f32,
+) -> anyhow::Result<()> {
     // Dropped in reverse order: the document is aborted (unless it ended)
     // before the device context is deleted.
     let dc = PrinterDc::open(printer)?;
     let job = Document::start(&dc, document)?;
-    job.print_page(printer, image)?;
+    job.print_page(printer, image, margin_mm)?;
     job.end()
 }
 
@@ -260,10 +266,10 @@ impl<'a> Document<'a> {
         Ok(Document { dc, ended: false })
     }
 
-    /// Draws `image` on a new page, as large as the printable area allows
-    /// without cropping, centered (turned when the page is landscape), and
-    /// ends the page.
-    fn print_page(&self, printer: &str, image: &RgbImage) -> anyhow::Result<()> {
+    /// Draws `image` on a new page, as large as the printable area less
+    /// `margin_mm` on every side allows without cropping, centered (turned
+    /// when the page is landscape), and ends the page.
+    fn print_page(&self, printer: &str, image: &RgbImage, margin_mm: f32) -> anyhow::Result<()> {
         let hdc = self.dc.0;
         // SAFETY: `hdc` is a printer DC with a document started.
         let (started, error) = with_last_error(|| unsafe { StartPage(hdc) });
@@ -273,17 +279,31 @@ impl<'a> Document<'a> {
         // SAFETY: GetDeviceCaps only reads a setting of a live DC.
         let caps = |index: u32| unsafe { GetDeviceCaps(hdc, index as i32) };
         let (width, height) = (caps(HORZRES), caps(VERTRES));
+        let margin = (
+            margin_pixels(margin_mm, caps(LOGPIXELSX)),
+            margin_pixels(margin_mm, caps(LOGPIXELSY)),
+        );
         log::info!(
             "Printer {printer:?}: printable area {width} x {height} px, paper {} x {} px, \
-             printable area offset ({}, {}) px, {} x {} dpi",
+             printable area offset ({}, {}) px, {} x {} dpi, margin {margin_mm} mm \
+             ({} x {} px)",
             caps(PHYSICALWIDTH),
             caps(PHYSICALHEIGHT),
             caps(PHYSICALOFFSETX),
             caps(PHYSICALOFFSETY),
             caps(LOGPIXELSX),
             caps(LOGPIXELSY),
+            margin.0,
+            margin.1,
         );
-        let placement = place_on_page(image.dimensions(), (width, height));
+        let placement = place_with_margin(image.dimensions(), (width, height), margin)
+            .unwrap_or_else(|| {
+                log::warn!(
+                    "A margin of {margin_mm} mm leaves too little of the page; printing \
+                     without it"
+                );
+                place_on_page(image.dimensions(), (width, height))
+            });
         if placement.width == 0 || placement.height == 0 {
             bail!("Windows no informó el tamaño de la hoja (GetDeviceCaps: {width} × {height})");
         }

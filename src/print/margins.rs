@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 
 /// The file, beside the program, that remembers the margins.
-#[allow(dead_code)] // used from Task 8
 pub const MARGINS_FILE: &str = "impresoras.toml";
 /// The largest margin, in millimeters.
 #[allow(dead_code)] // used from Task 9
@@ -33,7 +32,6 @@ pub struct Margins {
 
 impl Margins {
     /// The margin in millimeters; 0 for a printer never adjusted.
-    #[allow(dead_code)] // used from Task 8
     pub fn get(&self, printer: &str) -> f32 {
         self.mm.get(printer).copied().unwrap_or(0.0)
     }
@@ -93,7 +91,6 @@ impl Margins {
 
     /// The margins in `path`. A missing file is no margins and no warning; a
     /// file that cannot be read or is not TOML is no margins and a warning.
-    #[allow(dead_code)] // used from Task 8
     pub fn load(path: &Path) -> (Margins, Vec<String>) {
         let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
