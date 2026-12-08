@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Telón rojo: aviso de la esquina</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Crimson+Pro:wght@400&amp;display=swap">
+<style>
+body{margin:0}
+@keyframes aviso-vida{0%{opacity:0}5%{opacity:1}62%{opacity:1}70%{opacity:0}100%{opacity:0}}
+@keyframes aviso-pulso{0%{transform:scale(0.85);opacity:0.9}100%{transform:scale(1.3);opacity:0}}
+.aviso{animation:aviso-vida 8s linear infinite}
+.aviso-pulso{animation:aviso-pulso 1.4s ease-out infinite}
+@media (prefers-reduced-motion: reduce){.aviso,.aviso-pulso{animation:none}}
+</style>
+</helmet>
+<main style="position: relative; width: 1280px; height: 720px; overflow: hidden; background: #2A0509; font-family: 'Crimson Pro', Georgia, serif; color: #F7EEDC">
+<div style="position: absolute; inset: 0">
+<dc-import name="FondoTelon" abierto="{{ abierto }}" hint-size="1280px,720px"></dc-import>
+</div>
+<div style="position: absolute; left: 405px; top: 128px; width: 470px; height: 470px; box-sizing: border-box; border: 3px solid #C7A34F; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.65); overflow: hidden; background: #CFC4B8">
+<dc-import name="Camara" pose="{{ pose }}" hint-size="464px,464px"></dc-import>
+</div>
+<p style="position: absolute; left: 330px; top: 612px; width: 620px; margin: 0; text-align: center; font-size: 34px; line-height: 1.15; text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85)">Presiona el botón o toca la pantalla para tomar 3 fotos</p>
+<div class="aviso" style="position: absolute; inset: 0; pointer-events: none">
+<div class="aviso-pulso" aria-hidden="true" style="position: absolute; left: 1172px; top: 12px; width: 96px; height: 96px; box-sizing: border-box; border: 4px solid #E8CD86; border-radius: 50%"></div>
+<div aria-hidden="true" style="position: absolute; left: 1182px; top: 22px; width: 76px; height: 76px; box-sizing: border-box; border: 4px solid #C7A34F; border-radius: 50%; background: rgba(199, 163, 79, 0.18)"></div>
+<svg width="1280" height="720" viewBox="0 0 1280 720" aria-hidden="true" style="position: absolute; left: 0; top: 0">
+<path d="M1060 196 C1080 140 1128 108 1184 96" style="fill: none; stroke: #E8CD86; stroke-width: 5; stroke-linecap: round"></path>
+<path d="M1163 89 L1184 96 L1168 111" style="fill: none; stroke: #E8CD86; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round"></path>
+</svg>
+<p style="position: absolute; left: 893px; top: 200px; width: 360px; margin: 0; box-sizing: border-box; padding: 16px 22px 18px; background: rgba(29, 19, 22, 0.94); border: 2px solid #C7A34F; border-radius: 14px; box-shadow: 0 12px 34px rgba(0, 0, 0, 0.6); font-size: 30px; line-height: 1.2; text-align: center">Mantén presionada esta esquina para regresar al menú</p>
+</div>
+</main>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":720}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { abierto: 0, pose: 1 };
+  }
+}
+</script>
+</body>
+</html>
