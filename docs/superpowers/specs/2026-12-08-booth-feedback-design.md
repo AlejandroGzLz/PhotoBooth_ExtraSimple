@@ -1,7 +1,8 @@
 # Changes after the first booth test: design
 
 - **Date:** 2026-12-08
-- **Status:** draft, waiting for the owner's approval.
+- **Status:** approved by the owner on 2026-12-08, with one change
+  (decision 14).
 - **Builds on:** the [photobooth design](2026-12-04-photobooth-design.md), the
   [event setup design](2026-12-04-event-setup-design.md) and the
   [maintenance design](2026-12-05-maintenance-design.md) (all merged; the
@@ -40,7 +41,9 @@ photo paper without borders. They came back with these notes (quoted):
 And in the conversation: *"se sintio que la espera es corta, tal vez aumentar
 la cuenta regresiva de 5 segundos a 7"*, and for the margin: *"si puedes mejor
 agrega un boton que se llame configuracion, y adentro pon el mantenimiento y
-el margen de la impresora"*.
+el margen de la impresora"*. Approving this design, they added: *"El la
+pantalla principal del evento dice click a un boton, pero no hay un boton
+marcado. Puedes quitar esto y solo decir click a la pantalla"*.
 
 The principle of the whole program still rules: the owner never has to
 troubleshoot, and a touchscreen alone is enough to run an event. Most of
@@ -110,6 +113,8 @@ knows about, a print that loses its edges.
 10. **More confetti:** three times as many pieces, more colors, livelier.
 11. **A program icon** (design A, "la cámara"): on the file, its shortcut,
     the taskbar, Alt+Tab and the window.
+12. **The start screen asks only for a tap:** the booth has no marked
+    button.
 
 ## Non-goals
 
@@ -532,13 +537,15 @@ circles (`#6A0B1A`, then `#1D1316`), an ivory `#F7EEDC` highlight and a
 
 ### 12. What stays as it is
 
-The guests' tap (on press, anywhere), the corner spot and its timings (1 s,
-5 s, 15 s), the camera button, the processing time (20 s), the backgrounds'
-choice, the templates, the text on the print, the saving and the folders.
+The guests' tap (on press, anywhere), the keys that work like the photo
+button (`TRIGGER_KEYS`), the corner spot and its timings (1 s, 5 s, 15 s), the
+camera button, the processing time (20 s), the backgrounds' choice, the
+templates, the text on the print, the saving and the folders.
 
 ### 13. Documentation and mockups
 
-- **README:** the countdown (7 s, 25.5 s to «Procesando…»); «Configuración»
+- **README:** the start prompt and "taps the screen" in the guests' steps
+  (decision 14); the countdown (7 s, 25.5 s to «Procesando…»); «Configuración»
   and what is in it (the margin, where «Mantenimiento de la impresora» went);
   «¿Volver al menú?» and the Esc notice; the hint; the icon; the mirrored
   frozen frame and photos; `impresoras.toml` among the files the program
@@ -550,19 +557,36 @@ choice, the templates, the text on the print, the saving and the folders.
   `booth.png`); how to make the icon files again; `build.rs` and
   `winresource` under Gotchas.
 - **`photobooth.example.toml`:** `# countdown_seconds = 7`.
-- **Mockups:** copy `Icono.dc.html`, `Aviso-Esquina.dc.html`,
-  `Confeti-Mas.dc.html`, `FondoConfetiMas.dc.html`, `Configuracion.dc.html`
-  and the updated `Volver.dc.html` into
-  [2026-12-04-backgrounds/](2026-12-04-backgrounds/) and list them in its
-  README.
+- **Mockups:** already done with this design. `Icono.dc.html`,
+  `Aviso-Esquina.dc.html`, `Confeti-Mas.dc.html`, `FondoConfetiMas.dc.html`,
+  `Configuracion.dc.html` and the updated `Volver.dc.html` are in
+  [2026-12-04-backgrounds/](2026-12-04-backgrounds/) and its README. The
+  start screens there carry decision 14's text.
 - **Older specs:** a line under the header of each says which of its parts
   this document replaces:
   - photobooth design: the mirror rule (its decision on the preview);
   - event setup design: the countdown default (5 → 7), «Procesando…»'s photos
     not mirrored, «Mantenimiento de la impresora» and the tip on the printer
-    row, the keyboard typing on click (decision 16), the question's text;
+    row, the keyboard typing on click (decision 16), the question's text, the
+    start prompt and the camera message's last line (decision 14);
   - maintenance design: the «Mantenimiento» button and panel (now
     «Configuración»), the notes' text.
+
+### 14. The start screen asks for a tap only
+
+The owner, approving this design: the start screen asks guests to press a
+button, but the booth has no marked button; it should only ask for a tap.
+
+- **The start prompt** (`idle_prompt`): **«Toca la pantalla para tomar 3
+  fotos»**, and **«Toca la pantalla para tomar una foto»** with one shot.
+  Same place, size and shadow, on one row as today.
+- **The camera message's last line** *(my call, for the same reason)*: **«Se
+  vuelve a intentar cada pocos segundos. Toca la pantalla para intentarlo
+  ahora.»**
+- **The keys keep working:** `TRIGGER_KEYS` (Space, Enter, PageDown, PageUp
+  and the arrows) still take the photos, for an arcade button or a clicker
+  plugged in later and for the walk under Xvfb. Only the screen stops naming
+  a button.
 
 ## Architecture
 
@@ -574,7 +598,7 @@ choice, the templates, the text on the print, the saving and the folders.
 | `src/config.rs` | `countdown_seconds` default 7 |
 | `src/ui/keyboard.rs` | Typing on touch-down, every finger, the nearest key, the flash |
 | `src/ui/mod.rs` | The input options at start; F11's windowed size; the window log; the Esc notice; the margins in the app's state and in print jobs |
-| `src/ui/booth_screen.rs` | The mirror in `Captured` and «Procesando…»; the question's texts; the hint |
+| `src/ui/booth_screen.rs` | The mirror in `Captured` and «Procesando…»; the question's texts; the hint; the start prompt and the camera line (decision 14) |
 | `src/ui/event_screen.rs` | «Configuración» in the bottom row; the printer row without the maintenance button and tip |
 | `src/ui/maintenance.rs` | The panel becomes «Configuración» with its two columns (it may move to a module with a better name; the module map says where) |
 | `src/print/` | The margins file (load, save, clamp) and the placement with a margin, both pure and tested; `windows.rs` applies the margin |
@@ -643,6 +667,8 @@ Unit tests (new behavior starts with a failing test):
   shrinks and centers; a margin that leaves less than half is ignored; the
   file round-trips; missing, invalid, out-of-range, between-steps and
   non-number values; a save that fails keeps the value.
+- **Start screen:** `idle_prompt(3)` and `idle_prompt(1)` give decision 14's
+  texts.
 - **Question:** the texts «¿Volver al menú?» and «Volver al menú»; the Esc
   notice.
 - **Hint:** the fade at 0, 0.2, 0.4, 5.0, 5.3 and 5.6 s; it ends when a
@@ -678,6 +704,7 @@ The Windows CI jobs build the icon resource.
    «Procesando…».
 8. The frozen frame and the three photos stay mirrored; the print does not.
 9. The countdown: 7 to 1 with a beep each.
+10. The start screen says «Toca la pantalla para tomar 3 fotos».
 
 ## Left to the builder
 
