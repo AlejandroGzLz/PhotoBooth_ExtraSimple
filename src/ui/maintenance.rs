@@ -1254,6 +1254,22 @@ mod tests {
         Painter::new(ctx, LayerId::background(), screen)
     }
 
+    /// A painter that lays text out at `pixels_per_point`: 1.5 is the booth,
+    /// whose 1920 × 1080 screen is zoomed to 1280 × 720 points. A new scale
+    /// takes hold at the start of a pass, so one pass runs first, and a
+    /// galley shows it was laid out at that scale.
+    fn painter_at(screen: Rect, pixels_per_point: f32) -> Painter {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(super::super::fonts());
+        ctx.set_pixels_per_point(pixels_per_point);
+        ctx.run_ui(egui::RawInput::default(), |_| {})
+            .drop_without_applying_deltas();
+        let painter = Painter::new(ctx, LayerId::background(), screen);
+        let galley = text_galley(&painter, &text(CHECKING, Tone::Note), TEXT_WIDTH, 1);
+        assert_eq!(galley.pixels_per_point, pixels_per_point);
+        painter
+    }
+
     /// The panel at its fullest (spec decision 6), with the texts measured.
     fn fullest(painter: &Painter) -> PanelParts {
         let long = [("palabra ".repeat(200), Tone::Problem)];
@@ -1302,12 +1318,18 @@ mod tests {
 
     #[test]
     fn the_fullest_panel_fits_and_nothing_overlaps() {
-        for size in [vec2(1280.0, 720.0), vec2(1280.0, 960.0)] {
+        // At 1 pixel per point and at the booth's 1.5.
+        for (size, pixels_per_point) in [
+            (vec2(1280.0, 720.0), 1.0),
+            (vec2(1280.0, 960.0), 1.0),
+            (vec2(1280.0, 720.0), 1.5),
+            (vec2(1280.0, 960.0), 1.5),
+        ] {
             let screen = Rect::from_min_size(Pos2::ZERO, size);
-            let l = panel_layout(screen, &fullest(&painter(screen)));
+            let l = panel_layout(screen, &fullest(&painter_at(screen, pixels_per_point)));
             assert!(
                 screen.contains_rect(l.panel) && l.panel.width() == PANEL_WIDTH,
-                "{size:?}: {:?}",
+                "{size:?} at {pixels_per_point}: {:?}",
                 l.panel
             );
             assert!((l.panel.center() - screen.center()).length() < 1.0);
@@ -1362,9 +1384,9 @@ mod tests {
                 .chain(program)
                 .collect();
             for (i, a) in all.iter().enumerate() {
-                assert!(l.panel.contains_rect(*a), "{a:?}");
+                assert!(l.panel.contains_rect(*a), "{a:?} at {pixels_per_point}");
                 for b in &all[i + 1..] {
-                    assert!(!a.intersects(*b), "{a:?} and {b:?}");
+                    assert!(!a.intersects(*b), "{a:?} and {b:?} at {pixels_per_point}");
                 }
             }
         }
@@ -1411,7 +1433,6 @@ mod tests {
 
     #[test]
     fn every_check_result_shows_whole_with_the_longest_date() {
-        let p = painter(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0)));
         let reason = "Acceso denegado. (os error 5)";
         let states = || {
             [
@@ -1424,7 +1445,7 @@ mod tests {
                 FileState::Unreadable(reason.into()),
             ]
         };
-        let mut count = 0;
+        let mut results = Vec::new();
         for running in states() {
             for other in states() {
                 for same_build in [false, true] {
@@ -1438,18 +1459,57 @@ mod tests {
                                 same_build,
                                 backup_made: backup_made.clone(),
                             };
-                            let lines = check_message(&checked, as_backup, windows).lines;
-                            assert!(
-                                !text_galley(&p, &lines, TEXT_WIDTH, CHECK_ROWS).elided,
-                                "{lines:?}"
-                            );
-                            count += 1;
+                            results.push(check_message(&checked, as_backup, windows).lines);
                         }
                     }
                 }
             }
         }
-        assert_eq!(count, 600);
+        assert_eq!(results.len(), 600);
+        // At 1 pixel per point and at the booth's 1.5.
+        for pixels_per_point in [1.0, 1.5] {
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+            let p = painter_at(screen, pixels_per_point);
+            for lines in &results {
+                assert!(
+                    !text_galley(&p, lines, TEXT_WIDTH, CHECK_ROWS).elided,
+                    "at {pixels_per_point}: {lines:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_fixed_texts_show_whole_at_the_booths_scale_too() {
+        let printer = [
+            QUICK_CLEANING_TIP,
+            MARGIN_NOTE,
+            MARGIN_UNSAVED,
+            NO_PRINTER_MARGIN,
+            COMMAND_MARGIN,
+        ];
+        let program = [
+            CHECK_PROMPT,
+            CHECKING,
+            REINSTALL_TEXT,
+            REINSTALLING,
+            NOT_REOPENED,
+            REPAIR_TEXT,
+            REPAIR_CONFIRM,
+            REPAIR_RUNNING,
+            REPAIR_ENDED,
+            REPAIR_REFUSED,
+        ];
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+        for pixels_per_point in [1.0, 1.5] {
+            let p = painter_at(screen, pixels_per_point);
+            for (width, texts) in [(PRINTER_WIDTH, &printer[..]), (TEXT_WIDTH, &program[..])] {
+                for line in texts {
+                    let galley = text_galley(&p, &text(line, Tone::Note), width, TEXT_ROWS);
+                    assert!(!galley.elided, "at {pixels_per_point}: {line}");
+                }
+            }
+        }
     }
 
     #[test]
