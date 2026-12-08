@@ -470,7 +470,8 @@ These depend on the booth's hardware and can only be checked there:
 
 1. A print fills the 4x6 paper edge to edge when the printer is set to
    borderless photo paper. If not, the log has the page geometry Windows
-   reported.
+   reported. If the print's edges are cut, raise the printer's margin in
+   "Configuración".
 2. The beeps are audible. Sound goes to Windows' default output device, and
    a monitor without speakers may be the default.
 3. Canon's maintenance tool opens in front of the fullscreen program.
@@ -529,6 +530,28 @@ These depend on the booth's hardware and can only be checked there:
       `photobooth-viejo.exe` is gone within a minute.
 16. The version in the panel matches the date the program was built (the date
     of the GitHub run the download comes from).
+17. **Fullscreen:** the program opens fullscreen on the 1920 × 1080 monitor,
+    and the log says "Window: 1920 x 1080 pixels, fullscreen". F11 twice
+    comes back fullscreen.
+18. **The keyboard by touch:** fast with two fingers, slow, sliding, holding,
+    between keys, on every row. The flash shows on each key, no letter comes
+    out twice, and "Listo" never presses what was under it.
+19. **Sloppy taps:** the other buttons also take them: the colors,
+    "Comenzar evento", the panel's "−" and "+", and the question.
+20. **The margin:** print once with 0.0 mm and once with 1.0 mm on the Canon
+    G1010. With the right margin the whole print shows. The margin is still
+    there after closing and opening the program.
+21. **The icon:** on the desktop (the file and its shortcut), in the taskbar,
+    in Alt+Tab and in the title bar.
+22. **The hint:** "Mantén presionada esta esquina para regresar al menú"
+    shows for about 5 seconds after "Comenzar evento", and a tap during it
+    starts the photos.
+23. **The confetti** stays smooth on the booth's computer, also with the
+    cannons in "Procesando…".
+24. **The mirror:** the frozen frame and the three photos stay mirrored; the
+    print does not.
+25. **The countdown** goes from 7 to 1, with a beep each.
+26. **The start screen** says "Toca la pantalla para tomar 3 fotos".
 
 ## Development
 

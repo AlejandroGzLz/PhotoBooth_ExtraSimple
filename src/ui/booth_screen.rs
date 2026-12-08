@@ -607,9 +607,23 @@ fn paint_dial(painter: &Painter, dial: Rect, number: u64, ring: f32, s: f32) {
 
 /// The countdown's ring around `center`, also the corner hold's: its track,
 /// and from the top and clockwise the `share` of it in gold, with round
-/// ends.
+/// ends. The track and the arc occupy the same band, `radius` plus or minus
+/// half of `width`.
 fn paint_ring(painter: &Painter, center: Pos2, radius: f32, width: f32, share: f32) {
-    painter.circle_stroke(center, radius, Stroke::new(width, RING_TRACK));
+    for shape in ring_shapes(center, radius, width, share) {
+        painter.add(shape);
+    }
+}
+
+/// The shapes of `paint_ring`. epaint paints a circle's stroke outside its
+/// radius, but a line's stroke centered on it, so the track's circle is
+/// drawn half a width inside to share the arc's band.
+fn ring_shapes(center: Pos2, radius: f32, width: f32, share: f32) -> Vec<Shape> {
+    let mut shapes = vec![Shape::circle_stroke(
+        center,
+        radius - width / 2.0,
+        Stroke::new(width, RING_TRACK),
+    )];
     if share > 0.0 {
         // A point every 3 degrees at most.
         let steps = (share * 120.0).ceil() as usize;
@@ -620,10 +634,11 @@ fn paint_ring(painter: &Painter, center: Pos2, radius: f32, width: f32, share: f
             })
             .collect();
         for end in [arc[0], arc[steps]] {
-            painter.circle_filled(end, width / 2.0, RING);
+            shapes.push(Shape::circle_filled(end, width / 2.0, RING));
         }
-        painter.add(Shape::line(arc, Stroke::new(width, RING)));
+        shapes.push(Shape::line(arc, Stroke::new(width, RING)));
     }
+    shapes
 }
 
 /// Paints `text` in ivory with the booth's text shadow, its lines wrapped
@@ -1179,6 +1194,32 @@ pub fn hint_layout(screen: Rect, text_height: f32) -> HintLayout {
     }
 }
 
+/// The hint's two rings, as the mockup's `border-box` circles with a 4
+/// point border: the still one, whose outer radius is `ring_radius`, and the
+/// pulse, whose outer radius is `pulse` design points and whose border
+/// scales with it (4 times `pulse / 48`). `colors` are the still ring's
+/// fill, its stroke and the pulse's stroke. epaint paints a circle's stroke
+/// outside its radius, so each circle is drawn one border inside its outer
+/// edge.
+fn hint_rings(l: &HintLayout, pulse: f32, colors: [Color32; 3]) -> [Shape; 2] {
+    let s = l.scale;
+    let [fill, still, pulsing] = colors;
+    let border = 4.0 * pulse / 48.0 * s;
+    [
+        Shape::Circle(egui::epaint::CircleShape {
+            center: l.ring_center,
+            radius: l.ring_radius - 4.0 * s,
+            fill,
+            stroke: Stroke::new(4.0 * s, still),
+        }),
+        Shape::circle_stroke(
+            l.ring_center,
+            pulse * s - border,
+            Stroke::new(border, pulsing),
+        ),
+    ]
+}
+
 /// The hint at the top-right corner: a ring that pulses, an arrow from the
 /// label toward it, and the label. All of it at `fade` opacity.
 fn paint_hint(painter: &Painter, screen: Rect, fade: f32, elapsed: f32) {
@@ -1197,17 +1238,13 @@ fn paint_hint(painter: &Painter, screen: Rect, fade: f32, elapsed: f32) {
 
     let light = Color32::from_rgb(0xE8, 0xCD, 0x86);
     let (radius, opacity) = hint_pulse(elapsed);
-    painter.circle(
-        l.ring_center,
-        l.ring_radius,
-        faded(GOLD, 0.18),
-        Stroke::new(4.0 * s, faded(GOLD, 1.0)),
-    );
-    painter.circle_stroke(
-        l.ring_center,
-        radius * s,
-        Stroke::new(4.0 * s, faded(light, opacity)),
-    );
+    for shape in hint_rings(
+        &l,
+        radius,
+        [faded(GOLD, 0.18), faded(GOLD, 1.0), faded(light, opacity)],
+    ) {
+        painter.add(shape);
+    }
 
     let stroke = Stroke::new(5.0 * s, faded(light, 1.0));
     painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
@@ -1342,6 +1379,60 @@ mod tests {
         let half = t0 + Duration::from_millis(500);
         assert!(!booth_accepts_press(t0, half));
         assert_eq!(hint.update(half, false, false, false), Some(1.0));
+    }
+
+    /// The smallest and largest distance from `center` of the vertices
+    /// epaint makes of `shape`, without feathering.
+    fn painted_band(shape: &Shape, center: Pos2) -> (f32, f32) {
+        use eframe::egui::epaint::{Mesh, TessellationOptions, Tessellator};
+        let options = TessellationOptions {
+            feathering: false,
+            ..Default::default()
+        };
+        let mut tessellator = Tessellator::new(1.0, options, [1, 1], Vec::new());
+        let mut mesh = Mesh::default();
+        tessellator.tessellate_shape(shape.clone(), &mut mesh);
+        assert!(!mesh.vertices.is_empty());
+        mesh.vertices
+            .iter()
+            .map(|v| (v.pos - center).length())
+            .fold((f32::MAX, 0.0), |(lo, hi), d| (lo.min(d), hi.max(d)))
+    }
+
+    fn assert_band(shape: &Shape, center: Pos2, inner: f32, outer: f32) {
+        let (lo, hi) = painted_band(shape, center);
+        assert!(
+            (lo - inner).abs() < 0.05 && (hi - outer).abs() < 0.05,
+            "band {lo}..{hi}, expected {inner}..{outer}"
+        );
+    }
+
+    #[test]
+    fn the_hint_rings_are_the_mockups_bands() {
+        let c = Color32::WHITE;
+        for (screen, s) in [
+            (rect(0.0, 0.0, 1280.0, 720.0), 1.0),
+            (rect(0.0, 0.0, 1920.0, 1080.0), 1.5),
+        ] {
+            let l = hint_layout(screen, 99.0);
+            // The still ring: 76 wide, a 4 border, from radius 34 to 38.
+            let rings = hint_rings(&l, 48.0, [c; 3]);
+            assert_band(&rings[0], l.ring_center, 34.0 * s, 38.0 * s);
+            // The pulse at scale k: from 44k to 48k.
+            for k in [0.85, 1.0, 1.3] {
+                let rings = hint_rings(&l, 48.0 * k, [c; 3]);
+                assert_band(&rings[1], l.ring_center, 44.0 * k * s, 48.0 * k * s);
+            }
+        }
+    }
+
+    #[test]
+    fn the_countdown_track_and_arc_share_one_band() {
+        let center = pos2(100.0, 100.0);
+        let shapes = ring_shapes(center, 60.0, 6.0, 0.5);
+        assert_band(&shapes[0], center, 57.0, 63.0);
+        // The arc is the last shape: a line centered on the radius.
+        assert_band(shapes.last().unwrap(), center, 57.0, 63.0);
     }
 
     #[test]

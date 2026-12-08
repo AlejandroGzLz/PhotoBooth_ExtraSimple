@@ -15,7 +15,8 @@ pub const MAX_CLICK_DIST: f32 = 14.0;
 pub const MAX_CLICK_DURATION: f64 = 3.0;
 
 /// The window's icon: the camera on the red square, 256 pixels. If the file
-/// inside the program cannot be read, egui's own default shows instead.
+/// inside the program cannot be read, the window gets no icon of its own
+/// (never egui's).
 pub fn window_icon() -> Arc<egui::IconData> {
     match eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon.png")) {
         Ok(icon) => Arc::new(icon),
