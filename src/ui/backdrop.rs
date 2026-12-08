@@ -31,14 +31,29 @@ const SCRIPT_ANGLES: f32 = 6.28;
 /// The size of the ground images, stretched over the screen.
 const GROUND_SIZE: [usize; 2] = [160, 90];
 
-/// The confetti's colors: orange, gold, cream, pink and pale gold.
-const CONFETTI_COLORS: [Color32; 5] = [
+/// The confetti's colors, `FondoConfetiMas.dc.html`: orange, gold, cream, pink
+/// and pale gold, then red, yellow, lilac and sky blue.
+const CONFETTI_COLORS: [Color32; 9] = [
     Color32::from_rgb(0xD5, 0x7C, 0x2F),
     Color32::from_rgb(0xC7, 0xA3, 0x4F),
     Color32::from_rgb(0xF3, 0xE9, 0xD2),
     Color32::from_rgb(0xE4, 0x6F, 0x84),
     Color32::from_rgb(0xE8, 0xCD, 0x86),
+    Color32::from_rgb(0xEF, 0x5A, 0x5A),
+    Color32::from_rgb(0xF4, 0xD0, 0x3F),
+    Color32::from_rgb(0xB3, 0x9D, 0xF0),
+    Color32::from_rgb(0x8F, 0xD3, 0xF5),
 ];
+
+/// How many pieces fall on a 1280 × 720 screen, `FondoConfetiMas.dc.html` at
+/// its defaults.
+const CONFETTI_PIECES: f32 = 210.0;
+/// How much faster the falling, swaying, spinning and flipping go than the
+/// script's base motion, `FondoConfetiMas.dc.html` at its defaults.
+const CONFETTI_SPEED: f32 = 1.4;
+/// Pieces each cannon fires per burst, `FondoConfetiMas.dc.html` at its
+/// defaults.
+const CANNON_PIECES: usize = 90;
 
 /// The fireworks' colors: gold, orange, cream and pink. Some sparks of each
 /// burst are white instead.
@@ -385,7 +400,7 @@ impl SplitMix64 {
 // Confeti
 // ---------------------------------------------------------------------------
 
-/// Confetti, `FondoConfeti.dc.html`: pieces fall slowly all the time, and
+/// Confetti, `FondoConfetiMas.dc.html`: pieces fall slowly all the time, and
 /// with `festejo` (the "Procesando…" screen) two cannons in the bottom
 /// corners fire a burst every few seconds. Simulated in screen points.
 pub struct Confetti {
@@ -464,7 +479,7 @@ impl Confetti {
         if w < 2.0 || h < 2.0 {
             return;
         }
-        self.clock += dt;
+        self.clock += dt * CONFETTI_SPEED;
         let clock = self.clock;
         let gravity = 1.1 * h;
         for p in &mut self.pieces {
@@ -478,14 +493,14 @@ impl Confetti {
                     p.burst = false;
                 }
             } else {
-                p.y += p.fall * dt;
-                p.x += (p.phase + clock * p.sway_speed).cos() * p.sway * dt;
+                p.y += p.fall * CONFETTI_SPEED * dt;
+                p.x += (p.phase + clock * p.sway_speed).cos() * p.sway * CONFETTI_SPEED * dt;
             }
-            p.angle += p.spin * dt;
-            p.flip += p.flip_speed * dt;
+            p.angle += p.spin * CONFETTI_SPEED * dt;
+            p.flip += p.flip_speed * CONFETTI_SPEED * dt;
         }
         self.pieces.retain(|p| p.y < h + 30.0);
-        let target = (70.0 * w * h / 921_600.0).round() as usize;
+        let target = (CONFETTI_PIECES * w * h / 921_600.0).round() as usize;
         let falling = self.pieces.iter().filter(|p| !p.burst).count();
         let start = if self.pieces.is_empty() {
             Start::Anywhere
@@ -500,7 +515,7 @@ impl Confetti {
             self.next_burst -= dt;
             if self.next_burst <= 0.0 {
                 self.next_burst = BURST_EVERY;
-                for _ in 0..45 {
+                for _ in 0..CANNON_PIECES {
                     let left = self.piece(w, h, Start::LeftCannon);
                     let right = self.piece(w, h, Start::RightCannon);
                     self.pieces.extend([left, right]);
@@ -1023,14 +1038,51 @@ mod tests {
         let mut confetti = Confetti::new(7);
         for _ in 0..600 {
             confetti.step(1.0 / 60.0, small, false);
-            assert_eq!(confetti.falling(), 70);
+            assert_eq!(confetti.falling(), 210);
         }
         confetti.step(1.0 / 60.0, big, false);
-        assert_eq!(confetti.falling(), 158);
+        assert_eq!(confetti.falling(), 473);
         for _ in 0..1800 {
             confetti.step(1.0 / 60.0, small, false);
         }
-        assert_eq!(confetti.falling(), 70); // the extra pieces fell off the smaller screen
+        assert_eq!(confetti.falling(), 210); // the extra pieces fell off the smaller screen
+    }
+
+    #[test]
+    fn confetti_comes_in_nine_colors() {
+        let mut confetti = Confetti::new(7);
+        confetti.step(0.0, vec2(1920.0, 1080.0), false);
+        for color in CONFETTI_COLORS {
+            assert!(
+                confetti.pieces.iter().any(|p| p.color == color),
+                "{color:?}"
+            );
+        }
+        for hex in [
+            [0xEF, 0x5A, 0x5A],
+            [0xF4, 0xD0, 0x3F],
+            [0xB3, 0x9D, 0xF0],
+            [0x8F, 0xD3, 0xF5],
+        ] {
+            assert!(CONFETTI_COLORS.contains(&Color32::from_rgb(hex[0], hex[1], hex[2])));
+        }
+    }
+
+    #[test]
+    fn falling_pieces_move_at_the_mockups_speed() {
+        let (mut confetti, size) = (Confetti::new(7), vec2(1280.0, 720.0));
+        confetti.step(0.0, size, false);
+        let before: Vec<_> = confetti
+            .pieces
+            .iter()
+            .map(|p| (p.y, p.fall, p.angle, p.spin, p.flip, p.flip_speed))
+            .collect();
+        confetti.step(0.1, size, false);
+        for (p, &(y, fall, angle, spin, flip, flip_speed)) in confetti.pieces.iter().zip(&before) {
+            assert!((p.y - (y + fall * 1.4 * 0.1)).abs() < 1e-3);
+            assert!((p.angle - (angle + spin * 1.4 * 0.1)).abs() < 1e-3);
+            assert!((p.flip - (flip + flip_speed * 1.4 * 0.1)).abs() < 1e-3);
+        }
     }
 
     #[test]
@@ -1045,7 +1097,7 @@ mod tests {
         }
         assert_eq!(confetti.bursting(), 0);
         confetti.step(0.1, size, true);
-        assert_eq!(confetti.bursting(), 90);
+        assert_eq!(confetti.bursting(), 180);
     }
 
     #[test]
@@ -1055,7 +1107,7 @@ mod tests {
         for _ in 0..3 {
             confetti.step(0.15, size, true);
         }
-        assert_eq!(confetti.bursting(), 90);
+        assert_eq!(confetti.bursting(), 180);
         for _ in 0..120 {
             confetti.step(1.0 / 60.0, size, false); // the burst settles
         }
@@ -1065,7 +1117,7 @@ mod tests {
         }
         assert_eq!(confetti.bursting(), 0);
         confetti.step(0.1, size, true);
-        assert_eq!(confetti.bursting(), 90);
+        assert_eq!(confetti.bursting(), 180);
     }
 
     #[test]
