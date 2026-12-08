@@ -37,6 +37,7 @@ mod booth_screen;
 mod event_screen;
 mod keyboard;
 mod maintenance;
+mod touch;
 mod widgets;
 mod window;
 use booth_screen::{
