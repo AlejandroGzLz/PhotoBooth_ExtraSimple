@@ -1,5 +1,7 @@
 # Maintenance on the event screen: design
 
+> **Changed on 2026-12-08:** [the booth-feedback design](2026-12-08-booth-feedback-design.md) replaces the «Mantenimiento» button and panel (now «Configuración», with the printer's column beside the program's) and the text of the notes on the event screen.
+
 - **Date:** 2026-12-05
 - **Status:** approved by the owner on 2026-12-05. Plan:
   [2026-12-05-maintenance.md](../plans/2026-12-05-maintenance.md).
