@@ -2,6 +2,7 @@
 
 pub mod compose;
 pub mod layout;
+pub mod margins;
 pub mod printer;
 pub mod text;
 #[cfg(windows)]
