@@ -16,7 +16,7 @@ use eframe::egui::{
 
 use super::booth_screen::{OnScreen, crop_uv, mirrored};
 use super::keyboard::{Keyboard, Shown, draw_field, keep_covering, wants_keyboard};
-use super::maintenance::{PrinterView, QUICK_CLEANING_TIP, margin_view};
+use super::maintenance::{PrinterView, margin_view};
 use super::touch::Presses;
 use super::widgets::{
     FIELD_BORDER, FIELD_FILL, GROUND, IVORY, ROW_HEIGHT, choice_row, drop_down, focus_outline,
@@ -539,15 +539,15 @@ fn printer_entries(printers: &[String]) -> Vec<Option<String>> {
 }
 
 /// The start row's three buttons, placed from the right, 16 apart: "Comenzar
-/// evento" takes what is left, then "Mantenimiento" and "Salir".
-pub(super) fn start_row(row: Rect, maintenance_width: f32, quit_width: f32) -> [Rect; 3] {
+/// evento" takes what is left, then "Configuración" and "Salir".
+pub(super) fn start_row(row: Rect, configuration_width: f32, quit_width: f32) -> [Rect; 3] {
     let quit = Rect::from_min_max(pos2(row.right() - quit_width, row.top()), row.max);
-    let maintenance = Rect::from_min_max(
-        pos2(quit.left() - 16.0 - maintenance_width, row.top()),
+    let configuration = Rect::from_min_max(
+        pos2(quit.left() - 16.0 - configuration_width, row.top()),
         pos2(quit.left() - 16.0, row.bottom()),
     );
-    let start = Rect::from_min_max(row.min, pos2(maintenance.left() - 16.0, row.bottom()));
-    [start, maintenance, quit]
+    let start = Rect::from_min_max(row.min, pos2(configuration.left() - 16.0, row.bottom()));
+    [start, configuration, quit]
 }
 
 fn printer_label(entry: Option<&str>) -> &str {
@@ -754,25 +754,12 @@ impl PhotoboothApp {
         ui.add_space(ROW_GAP);
         form_row(ui, "Impresora:", |ui| {
             self.printer_list(ui);
-            if cfg!(windows) {
-                ui.add_space(12.0);
-                let text = "Mantenimiento de la impresora";
-                if side_button(ui, "printer maintenance", text).clicked() {
-                    self.open_printer_maintenance(ui.ctx());
-                }
-            }
         });
         let command = &self.config.print_command;
         if let Some(notice) = printer_notice(&self.event.printers, command, cfg!(windows)) {
             // Without a command, the notice is that nothing will print.
             let color = if command.is_empty() { WARNING } else { NOTE };
             message(ui, notice, color);
-        }
-        if let Some(error) = &self.event.maintenance_error {
-            message(ui, error, ERROR);
-        }
-        if cfg!(windows) {
-            message(ui, QUICK_CLEANING_TIP, NOTE);
         }
     }
 
@@ -1092,20 +1079,20 @@ impl PhotoboothApp {
         }
     }
 
-    /// "Comenzar evento", "Mantenimiento" and "Salir", in the order Tab
+    /// "Comenzar evento", "Configuración" and "Salir", in the order Tab
     /// reaches them.
     fn show_start_row(&mut self, ui: &mut Ui, row: Rect, now: Instant) {
-        let maintenance_width = text_width(ui, "Mantenimiento", 22.0) + 56.0;
+        let configuration_width = text_width(ui, "Configuración", 22.0) + 56.0;
         let quit_width = text_width(ui, "Salir", 22.0) + 56.0;
-        let [start, maintenance, quit] = start_row(row, maintenance_width, quit_width);
+        let [start, configuration, quit] = start_row(row, configuration_width, quit_width);
         let ready = matches!(self.event.load, TemplateLoad::Ready(_));
         let id = ui.make_persistent_id("start event");
         if gold_button(ui, start, id, "Comenzar evento", 30.0, ready).clicked() {
             self.start_event(ui.ctx(), now);
         }
-        let id = ui.make_persistent_id("maintenance");
-        if outline_button(ui, maintenance, id, "Mantenimiento", 22.0, 10.0).clicked() {
-            log::info!("Mantenimiento was pressed");
+        let id = ui.make_persistent_id("configuration");
+        if outline_button(ui, configuration, id, "Configuración", 22.0, 10.0).clicked() {
+            log::info!("Configuración was pressed");
             self.open_maintenance(ui.ctx());
         }
         let id = ui.make_persistent_id("quit");
@@ -1365,7 +1352,7 @@ mod tests {
     }
 
     #[test]
-    fn the_start_row_puts_maintenance_between_start_and_quit() {
+    fn the_start_row_puts_configuration_between_start_and_quit() {
         let row = Rect::from_min_max(pos2(48.0, 616.0), pos2(884.0, 680.0));
         assert_eq!(
             start_row(row, 196.0, 101.0),

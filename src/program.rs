@@ -197,10 +197,10 @@ pub fn version_text(version: &str) -> String {
 }
 
 /// The event screen's note when the program is damaged.
-pub const DAMAGED_NOTE: &str = "El programa está dañado. Toca «Mantenimiento» para revisarlo.";
+pub const DAMAGED_NOTE: &str = "El programa está dañado. Toca «Configuración» para revisarlo.";
 
 /// The event screen's note when the backup is the program that runs.
-pub const BACKUP_NOTE: &str = "Estás usando el respaldo del programa. Toca «Mantenimiento» para revisar el programa principal.";
+pub const BACKUP_NOTE: &str = "Estás usando el respaldo del programa. Toca «Configuración» para revisar el programa principal.";
 
 /// What the startup job found and did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -880,6 +880,18 @@ mod tests {
             }
         );
         assert_eq!(fs::read(&files.backup).unwrap(), sealed(b"MZ", V1));
+    }
+
+    #[test]
+    fn the_notes_point_to_configuracion() {
+        assert_eq!(
+            DAMAGED_NOTE,
+            "El programa está dañado. Toca «Configuración» para revisarlo."
+        );
+        assert_eq!(
+            BACKUP_NOTE,
+            "Estás usando el respaldo del programa. Toca «Configuración» para revisar el programa principal."
+        );
     }
 
     #[test]

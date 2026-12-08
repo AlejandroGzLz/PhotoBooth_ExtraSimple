@@ -490,7 +490,7 @@ pub struct PhotoboothApp {
     /// The last change of a margin could not be saved: the margin applies
     /// until the program closes, and the panel says so until a change saves.
     margin_unsaved: bool,
-    /// The "Mantenimiento" panel on the event screen.
+    /// The "Configuración" panel on the event screen.
     panel: MaintenancePanel,
     /// Where the program and its backup are, or why that is not known.
     program: Result<ProgramFiles, String>,
@@ -793,7 +793,7 @@ impl PhotoboothApp {
             })
     }
 
-    /// Opens the "Mantenimiento" panel. The form lets go of the keyboard
+    /// Opens the "Configuración" panel. The form lets go of the keyboard
     /// first, so Tab reaches the panel's first button.
     fn open_maintenance(&mut self, ctx: &egui::Context) {
         self.event.close_keyboard();
