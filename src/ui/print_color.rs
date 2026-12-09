@@ -578,6 +578,79 @@ mod tests {
         }
     }
 
+    /// One frame of the program's own order: the page, then the cover. Returns
+    /// what the page returned.
+    fn page_frame(
+        ctx: &egui::Context,
+        screen: Rect,
+        quiet: bool,
+        events: Vec<egui::Event>,
+    ) -> Option<ColorAction> {
+        let presses = Presses { at: vec![], quiet };
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            events,
+            ..Default::default()
+        };
+        let mut action = None;
+        ctx.run_ui(input, |ui| {
+            action = show_color_panel(ui.ctx(), screen, &view(TestPrint::Ready));
+            cover_after_switch(ui.ctx(), screen, &presses);
+        })
+        .drop_without_applying_deltas();
+        action
+    }
+
+    fn pointer_press(at: Pos2, pressed: bool) -> Vec<egui::Event> {
+        let button = egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        if pressed {
+            vec![egui::Event::PointerMoved(at), button]
+        } else {
+            vec![button]
+        }
+    }
+
+    /// A press and a release on `at`, in two frames; what the release frame returned.
+    fn tap(ctx: &egui::Context, screen: Rect, quiet: bool, at: Pos2) -> Option<ColorAction> {
+        let down = page_frame(ctx, screen, quiet, pointer_press(at, true));
+        assert_eq!(down, None);
+        page_frame(ctx, screen, quiet, pointer_press(at, false))
+    }
+
+    #[test]
+    fn a_press_on_regresar_goes_back_only_once_the_cover_is_down() {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+        let regresar = pos2(1160.0, 590.0);
+        // Covered: the press goes nowhere, frame after frame.
+        let ctx = egui::Context::default();
+        for _ in 0..4 {
+            page_frame(&ctx, screen, false, vec![]);
+        }
+        for _ in 0..3 {
+            assert_eq!(tap(&ctx, screen, false, regresar), None);
+        }
+        // Quiet from the start: the same press goes back.
+        let ctx = egui::Context::default();
+        for _ in 0..4 {
+            page_frame(&ctx, screen, true, vec![]);
+        }
+        assert_eq!(tap(&ctx, screen, true, regresar), Some(ColorAction::Back));
+        // In one context: covered, then the presses turn quiet.
+        let ctx = egui::Context::default();
+        for _ in 0..4 {
+            page_frame(&ctx, screen, false, vec![]);
+        }
+        assert_eq!(tap(&ctx, screen, false, regresar), None);
+        // The cover is gone after one quiet frame, so the next press goes back.
+        page_frame(&ctx, screen, true, vec![]);
+        assert_eq!(tap(&ctx, screen, true, regresar), Some(ColorAction::Back));
+    }
+
     /// «Configuración» at its fullest, as `maintenance`'s tests measure it:
     /// taller than the screen under the color page's top, so a panel kept on
     /// the screen by the size of the page before would move the color page.
