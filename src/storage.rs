@@ -136,7 +136,6 @@ fn day_of(name: &str) -> Option<NaiveDate> {
 }
 
 /// The names in `names` that are day folders, newest first.
-#[allow(dead_code)] // used from Task 4
 pub fn days_newest_first(names: &[String]) -> Vec<String> {
     let mut days: Vec<(NaiveDate, &String)> = names
         .iter()
@@ -149,7 +148,6 @@ pub fn days_newest_first(names: &[String]) -> Vec<String> {
 /// The greatest name that looks like a saved print: `photobooth_` first,
 /// `.jpg` last. The names carry their date and time, so the greatest is the
 /// newest.
-#[allow(dead_code)] // used from Task 4
 pub fn newest_print_name(names: &[String]) -> Option<String> {
     names
         .iter()
@@ -187,7 +185,6 @@ fn entry_names(dir: &Path, folders: bool) -> Vec<String> {
 
 /// The newest print saved under `output_dir`: the newest print of the newest
 /// day folder that has one.
-#[allow(dead_code)] // used from Task 4
 pub fn newest_print(output_dir: &Path) -> Option<PathBuf> {
     let days = days_newest_first(&entry_names(output_dir, true));
     days.into_iter().find_map(|day| {

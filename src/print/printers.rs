@@ -88,7 +88,6 @@ impl PrinterSettings {
     }
 
     /// The colors; all 0 for a printer never adjusted.
-    #[allow(dead_code)] // used from Task 4
     pub fn colors(&self, printer: &str) -> PrintColors {
         self.colors.get(printer).copied().unwrap_or_default()
     }
