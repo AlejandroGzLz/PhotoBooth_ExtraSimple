@@ -156,8 +156,8 @@ From top to bottom:
 - **Fondo:** the guests' background: "Telón rojo", "Confeti" or "Fuegos
   artificiales".
 - **Impresora:** the printers installed in Windows, then "No imprimir"
-  (prints are only saved). Its margin and "Mantenimiento de la impresora"
-  are in "Configuración" (see [Configuración](#configuración)).
+  (prints are only saved). Its margin, its print colors and
+  "Mantenimiento de la impresora" are in "Configuración" (see [Configuración](#configuración)).
 - On the right, the print as it will come out, which follows your changes.
   Under it are the live camera with its state ("Cámara lista", "Iniciando la
   cámara…" or why it is not working) and "Probar otra cámara".
@@ -165,8 +165,8 @@ From top to bottom:
   the photos go ("Las fotos se guardan en: C:\PhotoBooth\fotos\2026-12-04").
   Check the date: the photo folders and the yearly cleanup depend on it.
 - **Comenzar evento** starts the event. **Configuración** opens the
-  printer's margin and maintenance and the program's check, backup and
-  repair (see [Configuración](#configuración)). **Salir** closes the
+  printer's margin, print colors and maintenance and the program's check,
+  backup and repair (see [Configuración](#configuración)). **Salir** closes the
   program.
 
 **The on-screen keyboard** has the letters with ñ, "Mayús" (one tap: the
@@ -280,7 +280,10 @@ Esc.
   printer in `impresoras.toml` (see [Getting the program](#getting-the-program)),
   starts at 0 mm and never changes the saved print or its preview. With "No
   imprimir" or a `print_command` there is no margin to set, and the panel
-  says so.
+  says so, and also that the color does not apply ("No hay una impresora
+  elegida. Elige una en la pantalla del evento para ajustar su margen y su
+  color." and "Se imprime con el comando de impresión de photobooth.toml, así
+  que el margen y el color no aplican.").
 - **Color de la impresión** (an outlined button at the panel's bottom left;
   it shows only when the margin shows: a printer is chosen and there is no
   `print_command`) opens a page of the same panel, [described below](#color-de-la-impresión).
@@ -321,6 +324,14 @@ Esc.
   when it is done, and restart the computer. If you answer no, the panel
   says "Windows no dio permiso, así que la reparación no empezó."
 
+**The program does not open.** Double-click `photobooth-respaldo.exe` in the
+same folder: it is the same program, with the same photos, templates and
+settings. Windows' SmartScreen may ask once: click "Más información", then
+"Ejecutar de todas formas". Once it is open, tap "Configuración", "Revisar el
+programa" and, if it offers it, "Reinstalar el programa": `photobooth.exe`
+comes back and opens. If both files are damaged, download the program again
+(see [Getting the program](#getting-the-program)).
+
 ### Color de la impresión
 
 For a printer whose prints come out duller than the screen. The page shows
@@ -353,14 +364,6 @@ the chosen printer's name and four values, each changed with "−" and "+":
 - "Regresar", Esc or a tap outside the panel go back to "Configuración".
 - If Canon's own "Color/Intensidad" in "Preferencias de impresión" was set to
   "Manual", put it back on "Auto", so the two adjustments do not add up.
-
-**The program does not open.** Double-click `photobooth-respaldo.exe` in the
-same folder: it is the same program, with the same photos, templates and
-settings. Windows' SmartScreen may ask once: click "Más información", then
-"Ejecutar de todas formas". Once it is open, tap "Configuración", "Revisar el
-programa" and, if it offers it, "Reinstalar el programa": `photobooth.exe`
-comes back and opens. If both files are damaged, download the program again
-(see [Getting the program](#getting-the-program)).
 
 ## Controls
 
@@ -498,14 +501,21 @@ app you started the program from (for example Terminal). If you denied it
 by mistake, turn it on in System Settings > Privacy & Security > Camera and
 start the program again.
 
+**The prints look duller than the screen (the yellow looks weak).** Tap
+"Configuración", then "Color de la impresión". Raise the dull color 5 at a
+time ("Amarillo" for a weak yellow, "Saturación" for all the colors) and tap
+"Imprimir prueba" after each change to compare it with the earlier print.
+Canon's own "Color/Intensidad" in "Preferencias de impresión" should be on
+"Auto", so the two adjustments do not add up.
+
 **Linux: camera permission denied.** Add yourself to the `video` group
 (`sudo usermod -aG video $USER`), then log out and back in.
 
 ## To check on the real booth
 
 These depend on the booth's hardware and can only be checked there. Checks
-1 to 16 come from earlier versions and still apply: any of them not yet done
-on the booth is worth doing with this version. Checks 17 to 26 are new with
+1 to 26 come from earlier versions and still apply: any of them not yet done
+on the booth is worth doing with this version. Checks 27 to 32 are new with
 this version.
 
 1. A print fills the 4x6 paper edge to edge when the printer is set to

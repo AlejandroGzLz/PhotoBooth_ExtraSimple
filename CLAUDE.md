@@ -66,8 +66,9 @@ how the owner gets the program.
   placing photos), `text.rs` (the event text on the print: shaped with
   harfrust, fitted, drawn in Crimson Pro with skrifa and vello_cpu),
   `printers.rs` (`impresoras.toml`: the margin of each printer, 0 to 5 mm in
-  half millimeters, and its colors; all 0 with a warning when the file is
-  missing or unreadable), `color.rs` (the four values and the adjustment of
+  half millimeters, and its colors; a missing file is all 0 without a
+  warning, an unreadable or invalid file is all 0 with a warning, and a bad
+  value falls back to 0 with a warning), `color.rs` (the four values and the adjustment of
   the image sent to a printer), `printer.rs` (where a print goes:
   `print_command`, a chosen printer or nowhere; also the test print; the
   error messages, the printer list, the maintenance tool and opening
