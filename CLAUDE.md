@@ -50,7 +50,7 @@ how the owner gets the program.
   Processing). Time is passed in.
 - `storage.rs`: JPEG saving with `create_new` (never overwrites), the write
   check, the day folders (`fotos/<event day>/`, `impresiones/`) and the
-  yearly cleanup.
+  yearly cleanup; also the newest print (for the test print).
 - `program.rs`: the program file's integrity: the seal, the check, the
   backup `photobooth-respaldo.exe`, the reinstall and the startup job. Pure
   decisions plus file operations that run in background jobs.
@@ -65,11 +65,13 @@ how the owner gets the program.
   decoration color, the included template), `compose.rs` (cropping and
   placing photos), `text.rs` (the event text on the print: shaped with
   harfrust, fitted, drawn in Crimson Pro with skrifa and vello_cpu),
-  `margins.rs` (`impresoras.toml`: the margin of each printer, 0 to 5 mm in
-  half millimeters; all 0 mm with a warning when the file is missing or
-  unreadable), `printer.rs` (where a print goes: `print_command`, a chosen printer or
-  nowhere; the error messages, the printer list, the maintenance tool and
-  opening folders, for every system), `windows.rs` (Windows only: GDI
+  `printers.rs` (`impresoras.toml`: the margin of each printer, 0 to 5 mm in
+  half millimeters, and its colors; all 0 with a warning when the file is
+  missing or unreadable), `color.rs` (the four values and the adjustment of
+  the image sent to a printer), `printer.rs` (where a print goes:
+  `print_command`, a chosen printer or nowhere; also the test print; the
+  error messages, the printer list, the maintenance tool and opening
+  folders, for every system), `windows.rs` (Windows only: GDI
   printing, the printer list, the default printer, the shell).
 - `ui/`: `mod.rs` (`PhotoboothApp`: the camera, the zoom, which screen shows,
   saving and printing in the background, plus small pure helpers that carry
@@ -80,9 +82,12 @@ how the owner gets the program.
   echo of a touch never types twice), `event_screen.rs` (the event screen), `booth_screen.rs` (the
   guests' screen: start, countdown, "Procesando…", the camera message, the
   corner hold and its question), `maintenance.rs` (the "Configuración"
-  panel: the printer's margin and "Mantenimiento de la impresora" beside the
-  program's check, backup and repair; its state, its messages and its
-  drawing; its internal names keep the old word "maintenance"), `backdrop.rs` (the red curtain, confetti and
+  panel, with two pages: "Configuración" (the printer's margin, "Mantenimiento
+  de la impresora" and the "Color de la impresión" button beside the
+  program's check, backup and repair) and the color page; its state, its
+  messages and its drawing; its internal names keep the old word
+  "maintenance"), `print_color.rs` (the "Color de la impresión" page: its
+  rows, the test print's texts, and the cover after a page switch), `backdrop.rs` (the red curtain, confetti and
   fireworks), `keyboard.rs` (the on-screen keyboard), `widgets.rs` (the event
   screen's widgets).
 
