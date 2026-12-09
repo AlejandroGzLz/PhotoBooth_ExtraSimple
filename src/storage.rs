@@ -128,6 +128,71 @@ pub fn prints_dir(output_dir: &Path, day: NaiveDate) -> PathBuf {
     day_dir(output_dir, day).join(PRINTS_DIR)
 }
 
+/// The date a day folder's name stands for: a real date written exactly as
+/// `AAAA-MM-DD`.
+fn day_of(name: &str) -> Option<NaiveDate> {
+    let date = NaiveDate::parse_from_str(name, DAY_FORMAT).ok()?;
+    (date.format(DAY_FORMAT).to_string() == name).then_some(date)
+}
+
+/// The names in `names` that are day folders, newest first.
+pub fn days_newest_first(names: &[String]) -> Vec<String> {
+    let mut days: Vec<(NaiveDate, &String)> = names
+        .iter()
+        .filter_map(|name| day_of(name).map(|date| (date, name)))
+        .collect();
+    days.sort_by_key(|(date, _)| std::cmp::Reverse(*date));
+    days.into_iter().map(|(_, name)| name.clone()).collect()
+}
+
+/// The greatest name that looks like a saved print: `photobooth_` first,
+/// `.jpg` last. The names carry their date and time, so the greatest is the
+/// newest.
+pub fn newest_print_name(names: &[String]) -> Option<String> {
+    names
+        .iter()
+        .filter(|name| name.starts_with("photobooth_") && name.ends_with(".jpg"))
+        .max()
+        .cloned()
+}
+
+/// Names of the entries directly inside `dir` that are folders (or, with
+/// `folders` false, files). A missing folder is silent; one that cannot be
+/// listed for another reason holds nothing, with a warning.
+fn entry_names(dir: &Path, folders: bool) -> Vec<String> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Vec::new(),
+        Err(e) => {
+            log::warn!("could not list {}: {e}", dir.display());
+            return Vec::new();
+        }
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry.file_type().is_ok_and(|kind| {
+                if folders {
+                    kind.is_dir()
+                } else {
+                    kind.is_file()
+                }
+            })
+        })
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect()
+}
+
+/// The newest print saved under `output_dir`: the newest print of the newest
+/// day folder that has one.
+pub fn newest_print(output_dir: &Path) -> Option<PathBuf> {
+    let days = days_newest_first(&entry_names(output_dir, true));
+    days.into_iter().find_map(|day| {
+        let prints = output_dir.join(day).join(PRINTS_DIR);
+        newest_print_name(&entry_names(&prints, false)).map(|name| prints.join(name))
+    })
+}
+
 /// What the yearly cleanup should do with the folders it found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CleanupPlan {
@@ -148,12 +213,9 @@ pub fn plan_cleanup(names: &[String], today: NaiveDate) -> CleanupPlan {
     let mut old = Vec::new();
     let mut recent = false;
     for name in names {
-        let Ok(date) = NaiveDate::parse_from_str(name, DAY_FORMAT) else {
+        let Some(date) = day_of(name) else {
             continue;
         };
-        if date.format(DAY_FORMAT).to_string() != *name {
-            continue;
-        }
         if date > today {
             return CleanupPlan::FutureFolder;
         }
@@ -482,5 +544,71 @@ mod tests {
             clean_old_days(&dir.path().join("fotos"), day(2026, 12, 4)),
             CleanupReport::default()
         );
+    }
+
+    #[test]
+    fn the_newest_day_folders_come_first() {
+        let list = names(&[
+            "2026-12-08",
+            "fiesta",
+            "2026-12-09",
+            "2025-13-01",
+            "2026-12-9",
+            "2026-02-30",
+            "2026-12-10-copia",
+            "2026-11-30",
+        ]);
+        assert_eq!(
+            days_newest_first(&list),
+            names(&["2026-12-09", "2026-12-08", "2026-11-30"])
+        );
+    }
+
+    #[test]
+    fn the_newest_print_is_the_greatest_name() {
+        let list = names(&[
+            "photobooth_20261209_153000_print.jpg",
+            "photobooth_20261209_153000_print_2.jpg",
+            "photobooth_20261209_120000_print.jpg",
+            "notas.txt",
+            "copia_photobooth_20261209_235959_print.jpg",
+            "photobooth_20261209_235959_print.png",
+        ]);
+        assert_eq!(
+            newest_print_name(&list).as_deref(),
+            Some("photobooth_20261209_153000_print_2.jpg")
+        );
+        assert_eq!(newest_print_name(&names(&["notas.txt"])), None);
+    }
+
+    #[test]
+    fn the_newest_print_comes_from_the_newest_day_that_has_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let put = |day: &str, name: &str| {
+            let prints = dir.path().join(day).join(PRINTS_DIR);
+            std::fs::create_dir_all(&prints).unwrap();
+            std::fs::write(prints.join(name), b"x").unwrap();
+        };
+        put("2026-12-08", "photobooth_20261208_200000_print.jpg");
+        put("2026-12-09", "photobooth_20261209_153000_print.jpg");
+        put("2026-12-09", "photobooth_20261209_153000_print_2.jpg");
+        put("2026-12-10", "notas.txt"); // a newer day without prints
+        put("fiesta", "photobooth_20261231_000000_print.jpg"); // not a day folder
+        std::fs::create_dir_all(dir.path().join("2026-12-11")).unwrap(); // no impresiones
+        // A folder named like a print is no print, and a file is no day folder.
+        let fake = dir
+            .path()
+            .join("2026-12-12")
+            .join(PRINTS_DIR)
+            .join("photobooth_20261212_100000_print.jpg");
+        std::fs::create_dir_all(fake).unwrap();
+        std::fs::write(dir.path().join("2026-12-13"), b"a file").unwrap();
+        let newest = dir
+            .path()
+            .join("2026-12-09")
+            .join(PRINTS_DIR)
+            .join("photobooth_20261209_153000_print_2.jpg");
+        assert_eq!(newest_print(dir.path()), Some(newest));
+        assert_eq!(newest_print(&dir.path().join("no-existe")), None);
     }
 }

@@ -4,6 +4,7 @@
 //! printing fails, the installed printers, the printer's maintenance tool
 //! and opening a folder.
 
+use std::borrow::Cow;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -11,7 +12,8 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, bail};
 use image::{RgbImage, imageops};
 
-use crate::storage::PRINTS_DIR;
+use super::color::{PrintColors, adjust};
+use crate::storage::{PRINTS_DIR, newest_print};
 
 /// Where a print is sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -226,19 +228,102 @@ pub fn send_to_printer(command: &[String], file: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What `target` gets of `image`: a chosen printer gets it adjusted with
+/// `colors` (borrowed when they are all 0); the print command and nowhere
+/// get it as composed.
+pub fn image_for<'a>(
+    target: &PrintTarget,
+    image: &'a RgbImage,
+    colors: &PrintColors,
+) -> Cow<'a, RgbImage> {
+    match target {
+        PrintTarget::Printer(_) => adjust(image, colors),
+        _ => Cow::Borrowed(image),
+    }
+}
+
 /// Sends a saved print to `target`: the print command gets the saved
-/// `file`, a chosen printer gets `image` (the same print) through Windows,
-/// inside a margin of `margin_mm` on every side, and `Nowhere` does nothing.
+/// `file`, a chosen printer gets `image` (the same print) adjusted with
+/// `colors` through Windows, inside a margin of `margin_mm` on every side,
+/// and `Nowhere` does nothing.
 pub fn send_print(
     target: &PrintTarget,
     file: &Path,
     image: &RgbImage,
     margin_mm: f32,
+    colors: &PrintColors,
 ) -> anyhow::Result<()> {
     match target {
         PrintTarget::Command(command) => send_to_printer(command, file),
-        PrintTarget::Printer(name) => print_directly(name, file, image, margin_mm),
+        PrintTarget::Printer(name) => {
+            print_directly(name, file, &image_for(target, image, colors), margin_mm)
+        }
         PrintTarget::Nowhere => Ok(()),
+    }
+}
+
+/// How a test print ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TestPrintEnd {
+    /// It went to the printer.
+    Sent,
+    /// No print has been saved yet.
+    NoPrint,
+    /// The newest print could not be read.
+    Unreadable { file: String, reason: String },
+    /// The printer did not take it.
+    Failed { printer: String, reason: String },
+}
+
+/// Prints the newest saved print again on `printer`, with its margin and
+/// colors, to see them on paper. Nothing is saved.
+pub fn print_test(
+    output_dir: &Path,
+    printer: &str,
+    margin_mm: f32,
+    colors: &PrintColors,
+) -> TestPrintEnd {
+    let Some(path) = newest_print(output_dir) else {
+        log::warn!("Test print: no saved print found");
+        return TestPrintEnd::NoPrint;
+    };
+    let file = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    log::info!(
+        "Test print: {} on {printer:?}, colors {colors}, margin {margin_mm} mm",
+        path.display()
+    );
+    let image = match image::open(&path) {
+        Ok(image) => image.to_rgb8(),
+        Err(e) => {
+            log::error!("Test print: could not read {}: {e}", path.display());
+            return TestPrintEnd::Unreadable {
+                file,
+                reason: e.to_string(),
+            };
+        }
+    };
+    match send_print(
+        &PrintTarget::Printer(printer.to_string()),
+        &path,
+        &image,
+        margin_mm,
+        colors,
+    ) {
+        Ok(()) => {
+            log::info!("Test print: sent {file} to {printer:?}");
+            TestPrintEnd::Sent
+        }
+        Err(e) => {
+            let reason = format!("{e:#}");
+            log::error!("Test print: could not print {file} on {printer:?}: {reason}");
+            TestPrintEnd::Failed {
+                printer: printer.to_string(),
+                reason,
+            }
+        }
     }
 }
 
@@ -366,7 +451,8 @@ pub fn open_folder(dir: &Path) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::RgbImage;
+    use crate::print::color::{Adjustment, PrintColors};
+    use image::{Rgb, RgbImage};
     use std::path::PathBuf;
 
     #[test]
@@ -596,11 +682,105 @@ mod tests {
             &dir.path().join("p.jpg"),
             &RgbImage::new(4, 6),
             1.0,
+            &PrintColors::default(),
         )
         .unwrap_err();
         assert!(format!("{error:#}").contains("Windows"));
         assert!(installed_printers().is_empty() && default_printer().is_none());
         assert!(open_maintenance(Some("Canon")).is_err());
+    }
+
+    #[test]
+    fn only_a_chosen_printer_gets_the_colors() {
+        let print = RgbImage::from_pixel(2, 3, Rgb([128, 128, 128]));
+        let mut yellow = PrintColors::default();
+        yellow.step(Adjustment::Yellow, 10);
+        let canon = PrintTarget::Printer("Canon G1010 series".into());
+        assert_eq!(
+            image_for(&canon, &print, &yellow).get_pixel(1, 2).0,
+            [128, 128, 64]
+        );
+        for other in [
+            PrintTarget::Command(vec!["lp".into()]),
+            PrintTarget::Nowhere,
+        ] {
+            assert!(
+                matches!(image_for(&other, &print, &yellow), Cow::Borrowed(_)),
+                "{other:?}"
+            );
+        }
+        assert!(matches!(
+            image_for(&canon, &print, &PrintColors::default()),
+            Cow::Borrowed(_)
+        ));
+        assert_eq!(
+            print.get_pixel(1, 2).0,
+            [128, 128, 128],
+            "the print itself never changes"
+        );
+    }
+
+    /// `output_dir/2026-12-09/impresiones`, made.
+    fn prints_folder(output_dir: &Path) -> PathBuf {
+        let prints = output_dir.join("2026-12-09").join(PRINTS_DIR);
+        fs::create_dir_all(&prints).unwrap();
+        prints
+    }
+
+    #[test]
+    fn a_test_print_without_prints_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let end = print_test(
+            dir.path(),
+            "Canon G1010 series",
+            1.0,
+            &PrintColors::default(),
+        );
+        assert_eq!(end, TestPrintEnd::NoPrint);
+    }
+
+    #[test]
+    fn a_test_print_that_cannot_be_read_names_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            prints_folder(dir.path()).join("photobooth_20261209_153000_print.jpg"),
+            b"no es un JPEG",
+        )
+        .unwrap();
+        let end = print_test(
+            dir.path(),
+            "Canon G1010 series",
+            1.0,
+            &PrintColors::default(),
+        );
+        let TestPrintEnd::Unreadable { file, reason } = end else {
+            panic!("{end:?}")
+        };
+        assert_eq!(file, "photobooth_20261209_153000_print.jpg");
+        assert!(!reason.is_empty());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_gray_print_reaches_the_printer() {
+        // Saved by another program, in gray: read and converted like any print,
+        // so here it fails only where printing does.
+        let dir = tempfile::tempdir().unwrap();
+        let path = prints_folder(dir.path()).join("photobooth_20261209_153000_print.jpg");
+        image::GrayImage::from_pixel(12, 18, image::Luma([128]))
+            .save(path)
+            .unwrap();
+        let end = print_test(
+            dir.path(),
+            "Canon G1010 series",
+            1.0,
+            &PrintColors::default(),
+        );
+        let TestPrintEnd::Failed { printer, reason } = end else {
+            panic!("{end:?}")
+        };
+        assert_eq!(printer, "Canon G1010 series");
+        assert!(reason.contains("Windows"), "{reason}");
     }
 
     #[test]
@@ -611,7 +791,8 @@ mod tests {
                 &PrintTarget::Nowhere,
                 &dir.path().join("p.jpg"),
                 &RgbImage::new(4, 6),
-                0.0
+                0.0,
+                &PrintColors::default()
             )
             .is_ok()
         );
