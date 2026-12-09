@@ -1,7 +1,8 @@
 # Print color adjustment: design
 
 - **Date:** 2026-12-09
-- **Status:** waiting for the owner's approval.
+- **Status:** approved by the owner on 2026-12-09, with the controls in a
+  panel of their own ("Where the controls go").
 - **Builds on:** the [booth feedback design](2026-12-08-booth-feedback-design.md)
   (merged in [PR #4](https://github.com/AlejandroGzLz/PhotoBooth_ExtraSimple/pull/4),
   merge commit 4c20e26) and the designs it builds on. Everything there still
