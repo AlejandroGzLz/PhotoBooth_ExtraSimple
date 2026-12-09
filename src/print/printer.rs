@@ -264,7 +264,6 @@ pub fn send_print(
 
 /// How a test print ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)] // used from Task 6
 pub enum TestPrintEnd {
     /// It went to the printer.
     Sent,
@@ -278,7 +277,6 @@ pub enum TestPrintEnd {
 
 /// Prints the newest saved print again on `printer`, with its margin and
 /// colors, to see them on paper. Nothing is saved.
-#[allow(dead_code)] // used from Task 6
 pub fn print_test(
     output_dir: &Path,
     printer: &str,

@@ -21,7 +21,9 @@ use crate::config::{self, Config};
 use crate::event::{Background, back_to_event_screen, event_day};
 use crate::print::compose::{EventText, compose_print, cover_crop};
 use crate::print::layout::Layout;
-use crate::print::printer::{PrintTarget, print_error_message, print_target, send_print};
+use crate::print::printer::{
+    PrintTarget, TestPrintEnd, print_error_message, print_target, send_print,
+};
 use crate::print::printers::{PRINTERS_FILE, PrinterSettings, Unsaved};
 use crate::print::text::FONT;
 use crate::program::{
@@ -38,7 +40,6 @@ mod booth_screen;
 mod event_screen;
 mod keyboard;
 mod maintenance;
-#[allow(dead_code)] // used from Task 6
 mod print_color;
 mod touch;
 mod widgets;
@@ -51,6 +52,7 @@ use event_screen::EventScreen;
 use maintenance::{
     LEFTOVER_GAP, MaintenancePanel, PanelAction, ProgramJob, RepairEvent, check_failure, show_panel,
 };
+use print_color::{ColorAction, TestPrint, cover_after_switch, show_color_panel};
 use touch::{Presses, Touches};
 pub use window::viewport;
 use window::{fullscreen_commands, loosen_taps, window_line};
@@ -269,6 +271,8 @@ enum Report {
     /// The printer's maintenance could not be opened; the whole message to
     /// show.
     MaintenanceFailed(String),
+    /// How the test print on «Color de la impresión» ended.
+    TestPrinted(TestPrintEnd),
     /// What "Revisar el programa" found.
     ProgramChecked(CheckMessage),
     /// What the startup job found and did.
@@ -495,6 +499,11 @@ pub struct PhotoboothApp {
     unsaved: Unsaved,
     /// The "Configuración" panel on the event screen.
     panel: MaintenancePanel,
+    /// Where the test print of «Color de la impresión» is.
+    test_print: TestPrint,
+    /// The panel switched pages and a cover takes stray presses until they are
+    /// quiet (see `cover_after_switch`).
+    panel_shield: bool,
     /// Where the program and its backup are, or why that is not known.
     program: Result<ProgramFiles, String>,
     /// The fingers on the screen, to tell which presses count.
@@ -579,6 +588,8 @@ impl PhotoboothApp {
             printers,
             unsaved: Unsaved::default(),
             panel: MaintenancePanel::new(version),
+            test_print: TestPrint::Ready,
+            panel_shield: false,
             program,
             touches: Touches::default(),
         };
@@ -805,12 +816,46 @@ impl PhotoboothApp {
     }
 
     /// Shows the panel while it is open and does what the operator asked.
-    fn show_maintenance(&mut self, ctx: &egui::Context, screen: Rect) {
-        if !self.panel.is_open() {
-            return;
+    fn show_maintenance(&mut self, ctx: &egui::Context, screen: Rect, presses: &Presses) {
+        if self.panel.is_open() {
+            if self.panel.shows_colors() {
+                self.show_color_page(ctx, screen);
+            } else {
+                self.show_configuration(ctx, screen);
+            }
         }
+        if self.panel_shield {
+            self.panel_shield = cover_after_switch(ctx, screen, presses);
+        }
+    }
+
+    /// The color page: one step of a value, the test print, or back.
+    fn show_color_page(&mut self, ctx: &egui::Context, screen: Rect) {
+        let Some(view) = self.color_view() else {
+            self.panel.back();
+            return;
+        };
+        match show_color_panel(ctx, screen, &view) {
+            Some(ColorAction::Down(which)) => self.step_color(which, -1),
+            Some(ColorAction::Up(which)) => self.step_color(which, 1),
+            Some(ColorAction::Test) => self.start_test_print(ctx),
+            Some(ColorAction::Back) => {
+                self.panel.back();
+                self.panel_shield = true;
+            }
+            None => {}
+        }
+    }
+
+    /// «Configuración» itself.
+    fn show_configuration(&mut self, ctx: &egui::Context, screen: Rect) {
         let view = self.panel.view(cfg!(windows));
         match show_panel(ctx, screen, &view, &self.printer_view()) {
+            Some(PanelAction::Colors) => {
+                self.panel.show_colors();
+                self.test_print.reopened();
+                self.panel_shield = true;
+            }
             Some(PanelAction::MarginDown) => self.step_margin(-1),
             Some(PanelAction::MarginUp) => self.step_margin(1),
             Some(PanelAction::PrinterMaintenance) => self.open_printer_maintenance(ctx),
@@ -1116,6 +1161,7 @@ impl PhotoboothApp {
                 }
                 Report::FolderFailed(message) => self.folder_failed(message),
                 Report::MaintenanceFailed(message) => self.maintenance_failed(message),
+                Report::TestPrinted(end) => self.test_print.end(end),
                 Report::ProgramChecked(message) => {
                     for (line, _) in &message.lines {
                         log::info!("Program check: {line}");

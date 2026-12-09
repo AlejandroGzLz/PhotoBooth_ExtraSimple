@@ -39,7 +39,6 @@ fn number(value: &toml::Value) -> Option<f64> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change {
     Margin,
-    #[allow(dead_code)] // used from Task 6
     Colors,
 }
 
@@ -94,7 +93,6 @@ impl PrinterSettings {
 
     /// Moves one color by `steps`, keeps the printer's entry even when it is
     /// back at 0, and returns the new value.
-    #[allow(dead_code)] // used from Task 6
     pub fn step_color(&mut self, printer: &str, which: Adjustment, steps: i32) -> i32 {
         self.colors
             .entry(printer.to_string())

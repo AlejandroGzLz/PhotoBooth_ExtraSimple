@@ -17,6 +17,7 @@ use eframe::egui::{
 use super::booth_screen::{OnScreen, crop_uv, mirrored};
 use super::keyboard::{Keyboard, Shown, draw_field, keep_covering, wants_keyboard};
 use super::maintenance::{PrinterView, margin_view};
+use super::print_color::ColorView;
 use super::touch::Presses;
 use super::widgets::{
     FIELD_BORDER, FIELD_FILL, GROUND, IVORY, ROW_HEIGHT, choice_row, drop_down, focus_outline,
@@ -31,12 +32,14 @@ use crate::event::{
     Background, LAST_EVENT_FILE, LastEvent, MAX_LINE_CHARS, TextColor, event_day, event_lines,
     long_date_es, suggest_color,
 };
+use crate::print::color::Adjustment;
 use crate::print::compose::EventText;
 use crate::print::layout::{
     Layout, Slot, TEXT_BOXES, decoration_color, template_files, template_label,
 };
 use crate::print::printer::{
-    PrintTarget, default_printer, installed_printers, open_folder, open_maintenance, print_target,
+    PrintTarget, TestPrintEnd, default_printer, installed_printers, open_folder, open_maintenance,
+    print_target, print_test,
 };
 use crate::print::printers::{Change, PRINTERS_FILE};
 use crate::print::text::{MIN_READABLE_SIZE, fit_lines, missing_chars};
@@ -638,7 +641,7 @@ impl PhotoboothApp {
         }
         // Over the start row while it shows; "Listo" closes it.
         self.event.on_screen_keyboard(&ctx, screen, presses, now);
-        self.show_maintenance(&ctx, screen);
+        self.show_maintenance(&ctx, screen, presses);
         self.refresh_preview(&ctx);
     }
 
@@ -996,6 +999,71 @@ impl PhotoboothApp {
                 self.unsaved.record(Change::Margin, false);
                 log::error!("Printer {name:?}: margin {mm:.1} mm, not saved: {e:#}");
             }
+        }
+    }
+
+    /// What «Color de la impresión» shows, when prints go to a chosen printer.
+    pub(super) fn color_view(&self) -> Option<ColorView> {
+        let target = print_target(&self.config.print_command, self.event.printer.as_deref());
+        let PrintTarget::Printer(name) = target else {
+            return None;
+        };
+        Some(ColorView {
+            colors: self.printers.colors(&name),
+            name,
+            unsaved: self.unsaved.colors,
+            test: self.test_print.clone(),
+        })
+    }
+
+    /// Moves one of the chosen printer's colors by `steps` and saves every
+    /// setting. Does nothing unless prints go to a chosen printer.
+    pub(super) fn step_color(&mut self, which: Adjustment, steps: i32) {
+        let target = print_target(&self.config.print_command, self.event.printer.as_deref());
+        let PrintTarget::Printer(name) = target else {
+            return;
+        };
+        self.printers.step_color(&name, which, steps);
+        let colors = self.printers.colors(&name);
+        match self.printers.save(Path::new(PRINTERS_FILE)) {
+            Ok(()) => {
+                self.unsaved.record(Change::Colors, true);
+                log::info!("Printer {name:?}: colors {colors}, saved in {PRINTERS_FILE}");
+            }
+            Err(e) => {
+                self.unsaved.record(Change::Colors, false);
+                log::error!("Printer {name:?}: colors {colors}, not saved: {e:#}");
+            }
+        }
+    }
+
+    /// «Imprimir prueba»: prints the newest saved print again on the chosen
+    /// printer, in the background, one test at a time.
+    pub(super) fn start_test_print(&mut self, ctx: &egui::Context) {
+        let target = print_target(&self.config.print_command, self.event.printer.as_deref());
+        let PrintTarget::Printer(name) = target else {
+            return;
+        };
+        if !self.test_print.start() {
+            return;
+        }
+        let output_dir = self.output_dir.clone();
+        let margin = self.printers.margin(&name);
+        let colors = self.printers.colors(&name);
+        let printer = name.clone();
+        let spawned = self.spawn_job(ctx, "test print", move |report| {
+            report(Report::TestPrinted(print_test(
+                &output_dir,
+                &printer,
+                margin,
+                &colors,
+            )));
+        });
+        if let Err(reason) = spawned {
+            self.test_print.end(TestPrintEnd::Failed {
+                printer: name,
+                reason,
+            });
         }
     }
 
