@@ -11,9 +11,9 @@ use eframe::egui::{self, Align2, Id, Order, Rect, pos2, vec2};
 use super::event_screen::NOTE;
 use super::font;
 use super::maintenance::{
-    BUTTON_HEIGHT, BUTTON_WIDTH, CLOSE_WIDTH, COLUMN_GAP, GAP, ITEM_GAP, NAME_HEIGHT, PADDING_X,
-    PADDING_Y, PANEL_WIDTH, PRINTER_WIDTH, PROGRAM_WIDTH, TEXT_GAP, TEXT_ROWS, TEXT_WIDTH,
-    TITLE_HEIGHT, name_galley, row_items, show_framed, text_galley,
+    BUTTON_HEIGHT, COLUMN_GAP, ITEM_GAP, NAME_HEIGHT, PADDING_X, PRINTER_WIDTH, PROGRAM_WIDTH,
+    TEXT_ROWS, TEXT_WIDTH, button_row, name_galley, panel_bottom, panel_top, row_items,
+    show_framed, show_stepper, text_galley,
 };
 use super::touch::Presses;
 use super::widgets::{IVORY, outline_button_enabled};
@@ -152,13 +152,7 @@ pub fn color_layout(screen: Rect, parts: &ColorParts) -> ColorLayout {
     let rect = |x: f32, y: f32, width: f32, height: f32| {
         Rect::from_min_size(pos2(x, y), vec2(width, height))
     };
-    let title = rect(
-        PADDING_X,
-        PADDING_Y,
-        PANEL_WIDTH - 2.0 * PADDING_X,
-        TITLE_HEIGHT,
-    );
-    let top = title.bottom() + GAP;
+    let (title, top) = panel_top();
 
     let name = rect(PADDING_X, top, PRINTER_WIDTH, NAME_HEIGHT);
     let mut y = name.bottom() + ITEM_GAP;
@@ -174,35 +168,14 @@ pub fn color_layout(screen: Rect, parts: &ColorParts) -> ColorLayout {
 
     let x = PADDING_X + PRINTER_WIDTH + COLUMN_GAP;
     let note = rect(x, top, PROGRAM_WIDTH, parts.note);
-    // The test row, as «Programa»'s rows are: the button and its text beside
-    // it, both centered on the row.
     let row_top = note.bottom() + ITEM_GAP;
-    let height = parts.test_text.max(BUTTON_HEIGHT);
-    let test = rect(
-        x,
-        row_top + (height - BUTTON_HEIGHT) / 2.0,
-        BUTTON_WIDTH,
-        BUTTON_HEIGHT,
-    );
-    let test_text = rect(
-        x + BUTTON_WIDTH + TEXT_GAP,
-        row_top + (height - parts.test_text) / 2.0,
-        TEXT_WIDTH,
-        parts.test_text,
-    );
+    let (test, test_text, height) = button_row(x, row_top, parts.test_text);
     let right_bottom = row_top + height;
 
-    let back = rect(
-        PANEL_WIDTH - PADDING_X - CLOSE_WIDTH,
-        left_bottom.max(right_bottom) + GAP,
-        CLOSE_WIDTH,
-        BUTTON_HEIGHT,
-    );
-    let size = vec2(PANEL_WIDTH, back.bottom() + PADDING_Y);
-    let origin = (screen.center() - size / 2.0).to_vec2();
-    let place = |r: Rect| r.translate(origin);
+    let (back, panel) = panel_bottom(screen, left_bottom.max(right_bottom));
+    let place = |r: Rect| r.translate(panel.min.to_vec2());
     ColorLayout {
-        panel: Rect::from_min_size(origin.to_pos2(), size),
+        panel,
         title: place(title),
         name: place(name),
         rows: rows.map(|items| items.map(place)),
@@ -254,7 +227,7 @@ pub(super) fn show_color_panel(
     };
     let layout = color_layout(screen, &parts);
     let id = Id::unique("print color page");
-    let (action, closing) = show_framed(ctx, id, screen, layout.panel, |ui, shift| {
+    let (action, closing) = show_framed(ctx, screen, layout.panel, |ui, shift| {
         let at = |r: Rect| r.translate(shift);
         let painter = ui.painter();
         painter.text(
@@ -269,29 +242,19 @@ pub(super) fn show_color_panel(
         painter.galley(top_left, name, IVORY);
         let mut action = None;
         for (which, items) in Adjustment::ALL.into_iter().zip(layout.rows) {
-            let [label, down, value, up] = items.map(at);
             let amount = view.colors.get(which);
-            let (less, more) = color_buttons(amount);
-            painter.text(
-                label.left_center(),
-                Align2::LEFT_CENTER,
+            let (down, up) = show_stepper(
+                ui,
+                items.map(at),
+                (id.with((which.key(), "down")), id.with((which.key(), "up"))),
                 which.label(),
-                font(22.0),
-                IVORY,
+                &color_text(amount),
+                color_buttons(amount),
             );
-            let id_down = id.with((which.key(), "down"));
-            if outline_button_enabled(ui, down, id_down, "−", 34.0, 10.0, less).clicked() {
+            if down {
                 action = Some(ColorAction::Down(which));
             }
-            painter.text(
-                value.center(),
-                Align2::CENTER_CENTER,
-                color_text(amount),
-                font(26.0),
-                IVORY,
-            );
-            let id_up = id.with((which.key(), "up"));
-            if outline_button_enabled(ui, up, id_up, "+", 34.0, 10.0, more).clicked() {
+            if up {
                 action = Some(ColorAction::Up(which));
             }
         }
@@ -355,8 +318,13 @@ pub(super) fn cover_after_switch(ctx: &egui::Context, screen: Rect, presses: &Pr
 mod tests {
     use super::*;
     use crate::print::color::{Adjustment, PrintColors};
-    use crate::ui::maintenance::painter_at;
-    use eframe::egui::{Order, Painter, Pos2, pos2, vec2};
+    use crate::ui::booth_screen::DIM;
+    use crate::ui::maintenance::{
+        Button, MarginView, PANEL_WIDTH, PanelView, PrinterView, RepairView, painter_at, show_panel,
+    };
+    use crate::ui::widgets::{GOLD, GROUND};
+    use eframe::egui::epaint::RectShape;
+    use eframe::egui::{Color32, CornerRadius, Order, Painter, Pos2, Shape, pos2, vec2};
 
     fn view(test: TestPrint) -> ColorView {
         ColorView {
@@ -608,5 +576,114 @@ mod tests {
                 assert_eq!(covered, !quiet, "{spot:?}");
             }
         }
+    }
+
+    /// «Configuración» at its fullest, as `maintenance`'s tests measure it:
+    /// taller than the screen under the color page's top, so a panel kept on
+    /// the screen by the size of the page before would move the color page.
+    fn fullest_configuracion() -> (PanelView, PrinterView) {
+        let long = || vec![("palabra ".repeat(200), Tone::Problem)];
+        let panel = PanelView {
+            version: Some("Versión del 5 de diciembre de 2026 (5ad7492)".into()),
+            check: Button {
+                enabled: true,
+                lines: long(),
+            },
+            reinstall: Some(Button {
+                enabled: true,
+                lines: long(),
+            }),
+            repair: Some(RepairView {
+                button: Button {
+                    enabled: false,
+                    lines: long(),
+                },
+                confirm: true,
+            }),
+            can_close: true,
+        };
+        let printer = PrinterView {
+            margin: MarginView::Printer {
+                name: "Canon G1010 series".into(),
+                mm: 1.0,
+                unsaved: true,
+            },
+            maintenance: true,
+            maintenance_error: Some("palabra ".repeat(200)),
+        };
+        (panel, printer)
+    }
+
+    /// What one frame painted: the color over the whole screen (the dimmed
+    /// backdrop) and the panel's frame (its 2-point border with corner 14),
+    /// each `None` when it was not painted.
+    fn painted(output: &egui::FullOutput, screen: Rect) -> (Option<Color32>, Option<RectShape>) {
+        let rects: Vec<&RectShape> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                Shape::Rect(rect) => Some(rect),
+                _ => None,
+            })
+            .collect();
+        let backdrop = rects.iter().find(|r| r.rect == screen).map(|r| r.fill);
+        let frame = rects
+            .iter()
+            .find(|r| r.stroke.width == 2.0 && r.corner_radius == CornerRadius::same(14))
+            .map(|r| (*r).clone());
+        (backdrop, frame)
+    }
+
+    #[test]
+    fn switching_pages_neither_fades_nor_moves_the_panel() {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+        let ctx = egui::Context::default();
+        ctx.set_fonts(super::super::fonts());
+        let (configuracion, printer) = fullest_configuracion();
+        let color = view(TestPrint::Ready);
+        // «Configuración» opens from the event screen, then the color page
+        // replaces it, then «Configuración» comes back: half a second each.
+        let pages = [false, true, false].map(|colors| [colors; 30]).concat();
+        let frames: Vec<_> = pages
+            .into_iter()
+            .map(|colors| {
+                let input = egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                };
+                let output = ctx.run_ui(input, |ui| {
+                    if colors {
+                        show_color_panel(ui.ctx(), screen, &color);
+                    } else {
+                        show_panel(ui.ctx(), screen, &configuracion, &printer);
+                    }
+                });
+                let frame = painted(&output, screen);
+                output.drop_without_applying_deltas();
+                frame
+            })
+            .collect();
+        // Opening from the event screen fades in, as it always has.
+        let (opening, _) = &frames[1];
+        assert!(
+            opening.is_some_and(|fill| fill.a() < DIM.a()),
+            "{opening:?}"
+        );
+        // The first frame after a switch shows the next page whole: the screen
+        // fully dimmed, the frame in its colors and where the page stays.
+        for first in [30, 60] {
+            let (backdrop, frame) = &frames[first];
+            assert_eq!(*backdrop, Some(DIM), "frame {first}");
+            let frame = frame.as_ref().expect("the page's frame is painted");
+            assert_eq!(
+                (frame.fill, frame.stroke.color),
+                (GROUND, GOLD),
+                "frame {first}"
+            );
+            let settled = frames[first + 29].1.as_ref().unwrap();
+            assert_eq!(frame.rect, settled.rect, "frame {first}");
+        }
+        let color_page = Rect::from_min_size(pos2(24.0, 90.0), vec2(1232.0, 540.0));
+        assert_eq!(frames[30].1.as_ref().unwrap().rect, color_page);
     }
 }

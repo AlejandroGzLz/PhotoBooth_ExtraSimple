@@ -2,8 +2,9 @@
 //! printer's margin and its maintenance. «Programa»: which buttons are
 //! enabled, which texts show, one program job at a time, the repair's
 //! confirmation and its events, and the leftover retries. Then the panel's
-//! layout and its drawing, whose frame, row items and sizes «Color de la
-//! impresión» (`print_color.rs`) shares.
+//! layout and its drawing, whose pieces (the frame, the title, the rows, the
+//! button at the bottom right and the sizes) «Color de la impresión»
+//! (`print_color.rs`), the panel's other page, shares.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -557,13 +558,7 @@ pub fn panel_layout(screen: Rect, parts: &PanelParts) -> PanelLayout {
     let rect = |x: f32, y: f32, width: f32, height: f32| {
         Rect::from_min_size(pos2(x, y), vec2(width, height))
     };
-    let title = rect(
-        PADDING_X,
-        PADDING_Y,
-        PANEL_WIDTH - 2.0 * PADDING_X,
-        TITLE_HEIGHT,
-    );
-    let top = title.bottom() + GAP;
+    let (title, top) = panel_top();
     let (printer, printer_bottom) = printer_layout(top, &parts.printer);
 
     let x = PADDING_X + PRINTER_WIDTH + COLUMN_GAP;
@@ -574,21 +569,8 @@ pub fn panel_layout(screen: Rect, parts: &PanelParts) -> PanelLayout {
         y = version.bottom() + ITEM_GAP;
         version
     });
-    // A button with its text beside it, both centered on the row.
     let row = |text_height: f32, y: &mut f32| {
-        let height = text_height.max(BUTTON_HEIGHT);
-        let button = rect(
-            x,
-            *y + (height - BUTTON_HEIGHT) / 2.0,
-            BUTTON_WIDTH,
-            BUTTON_HEIGHT,
-        );
-        let text = rect(
-            x + BUTTON_WIDTH + TEXT_GAP,
-            *y + (height - text_height) / 2.0,
-            TEXT_WIDTH,
-            text_height,
-        );
+        let (button, text, height) = button_row(x, *y, text_height);
         *y += height + ROW_GAP;
         (button, text)
     };
@@ -610,17 +592,11 @@ pub fn panel_layout(screen: Rect, parts: &PanelParts) -> PanelLayout {
     };
     let program_bottom = y - ROW_GAP;
 
-    let close = rect(
-        PANEL_WIDTH - PADDING_X - CLOSE_WIDTH,
-        printer_bottom.max(program_bottom) + GAP,
-        CLOSE_WIDTH,
-        BUTTON_HEIGHT,
-    );
-    let size = vec2(PANEL_WIDTH, close.bottom() + PADDING_Y);
-    let origin = (screen.center() - size / 2.0).to_vec2();
+    let (close, panel) = panel_bottom(screen, printer_bottom.max(program_bottom));
+    let origin = panel.min.to_vec2();
     let place = |r: Rect| r.translate(origin);
     PanelLayout {
-        panel: Rect::from_min_size(origin.to_pos2(), size),
+        panel,
         title: place(title),
         printer: printer.translate(origin),
         program_heading: place(program_heading),
@@ -695,6 +671,51 @@ pub fn row_items(row: Rect, widths: [f32; 4]) -> [Rect; 4] {
         x = item.right() + MARGIN_GAP;
         item
     })
+}
+
+/// A button at `x` and its text `TEXT_GAP` beside it, both centered on a row
+/// from `top` as tall as the taller of the two: «Programa»'s rows and
+/// «Imprimir prueba»'s. Returns the button, the text and the row's height.
+pub fn button_row(x: f32, top: f32, text_height: f32) -> (Rect, Rect, f32) {
+    let height = text_height.max(BUTTON_HEIGHT);
+    let button = Rect::from_min_size(
+        pos2(x, top + (height - BUTTON_HEIGHT) / 2.0),
+        vec2(BUTTON_WIDTH, BUTTON_HEIGHT),
+    );
+    let text = Rect::from_min_size(
+        pos2(
+            x + BUTTON_WIDTH + TEXT_GAP,
+            top + (height - text_height) / 2.0,
+        ),
+        vec2(TEXT_WIDTH, text_height),
+    );
+    (button, text, height)
+}
+
+/// A panel's title, relative to the panel's top-left corner, and where its
+/// columns start, `GAP` under it.
+pub fn panel_top() -> (Rect, f32) {
+    let title = Rect::from_min_size(
+        pos2(PADDING_X, PADDING_Y),
+        vec2(PANEL_WIDTH - 2.0 * PADDING_X, TITLE_HEIGHT),
+    );
+    (title, title.bottom() + GAP)
+}
+
+/// A panel's bottom-right button («Cerrar», «Regresar») `GAP` under its
+/// columns, which end at `bottom`, and the panel itself, `PADDING_Y` under
+/// the button and centered on `screen`. The button is relative to the
+/// panel's top-left corner, as `bottom` is; the panel is on the screen.
+pub fn panel_bottom(screen: Rect, bottom: f32) -> (Rect, Rect) {
+    let button = Rect::from_min_size(
+        pos2(PANEL_WIDTH - PADDING_X - CLOSE_WIDTH, bottom + GAP),
+        vec2(CLOSE_WIDTH, BUTTON_HEIGHT),
+    );
+    let size = vec2(PANEL_WIDTH, button.bottom() + PADDING_Y);
+    (
+        button,
+        Rect::from_min_size(screen.center() - size / 2.0, size),
+    )
 }
 
 /// What the operator did in the panel.
@@ -795,8 +816,8 @@ pub(super) fn show_panel(
         printer: printer_texts.parts(),
     };
     let layout = panel_layout(screen, &parts);
-    let id = Id::unique("maintenance panel");
-    let (action, closing) = show_framed(ctx, id, screen, layout.panel, |ui, shift| {
+    let id = panel_id();
+    let (action, closing) = show_framed(ctx, screen, layout.panel, |ui, shift| {
         let at = |r: Rect| r.translate(shift);
         let painter = ui.painter();
         painter.text(
@@ -948,26 +969,18 @@ fn show_printer(
         layout.margin_value,
         layout.margin_up,
     ) {
-        let (less, more) = margin_buttons(*mm);
-        painter.text(
-            label.left_center(),
-            Align2::LEFT_CENTER,
+        let (down_clicked, up_clicked) = show_stepper(
+            ui,
+            [label, down, value, up],
+            (id.with("margin down"), id.with("margin up")),
             "Margen",
-            font(22.0),
-            IVORY,
+            &margin_text(*mm),
+            margin_buttons(*mm),
         );
-        if outline_button_enabled(ui, down, id.with("margin down"), "−", 34.0, 10.0, less).clicked()
-        {
+        if down_clicked {
             action = Some(PanelAction::MarginDown);
         }
-        painter.text(
-            value.center(),
-            Align2::CENTER_CENTER,
-            margin_text(*mm),
-            font(26.0),
-            IVORY,
-        );
-        if outline_button_enabled(ui, up, id.with("margin up"), "+", 34.0, 10.0, more).clicked() {
+        if up_clicked {
             action = Some(PanelAction::MarginUp);
         }
     }
@@ -995,20 +1008,68 @@ fn show_printer(
     action
 }
 
-/// Shows a panel at `panel` over the dimmed `screen`, framed as
+/// Draws a row of [`row_items`]: its label (22 points), «−», its value (26
+/// points, centered) and «+», the buttons enabled as `enabled` says, with the
+/// ids `ids`. Returns whether «−» and «+» were clicked. The margin row and
+/// «Color de la impresión»'s rows are drawn this way.
+pub(super) fn show_stepper(
+    ui: &Ui,
+    items: [Rect; 4],
+    ids: (Id, Id),
+    label: &str,
+    value: &str,
+    enabled: (bool, bool),
+) -> (bool, bool) {
+    let [label_at, down_at, value_at, up_at] = items;
+    let painter = ui.painter();
+    painter.text(
+        label_at.left_center(),
+        Align2::LEFT_CENTER,
+        label,
+        font(22.0),
+        IVORY,
+    );
+    let down = outline_button_enabled(ui, down_at, ids.0, "−", 34.0, 10.0, enabled.0);
+    painter.text(
+        value_at.center(),
+        Align2::CENTER_CENTER,
+        value,
+        font(26.0),
+        IVORY,
+    );
+    let up = outline_button_enabled(ui, up_at, ids.1, "+", 34.0, 10.0, enabled.1);
+    (down.clicked(), up.clicked())
+}
+
+/// The panel's id: its modal area's, whichever page shows, and the root of
+/// «Configuración»'s buttons' ids.
+fn panel_id() -> Id {
+    Id::unique("maintenance panel")
+}
+
+/// Shows a page of the panel at `panel` over the dimmed `screen`, framed as
 /// `Configuracion.dc.html` frames it: its fill, its gold border, its rounded
 /// corners and its shadow. `contents` draws the rest, getting the shift from
 /// `panel` to where egui put the panel. Also returns whether the panel should
-/// close: Esc, or a tap outside it. «Configuración» and «Color de la
-/// impresión» both show this way.
+/// close: Esc, or a tap outside it.
+///
+/// «Configuración» and «Color de la impresión» are one modal area, so a
+/// switch between them shows the next page whole at once: egui fades an area
+/// in when it was not shown the frame before, and lays a new one out unseen on
+/// its first frame. Opening the panel still fades it in. egui does not keep
+/// the area on the screen: it would go by the size of the page shown before
+/// and move the next one for a frame. The layouts keep the panel on the
+/// screen.
 pub(super) fn show_framed<R>(
     ctx: &egui::Context,
-    id: Id,
     screen: Rect,
     panel: Rect,
     contents: impl FnOnce(&Ui, Vec2) -> R,
 ) -> (R, bool) {
-    let area = Modal::default_area(id).anchor(Align2::LEFT_TOP, panel.min - screen.min);
+    let id = panel_id();
+    let area = Modal::default_area(id)
+        .anchor(Align2::LEFT_TOP, panel.min - screen.min)
+        .constrain(false);
     let modal = Modal::new(id)
         .backdrop_color(DIM)
         .frame(Frame::NONE)
