@@ -174,7 +174,8 @@ Saturation mixes each pixel with its own gray, the usual way.
   values of the event's printer; they cannot change during an event.
 - **Logged** at each change, as the margin is: for example `Printer "Canon
   G1010 series": colors saturation +10, cyan 0, magenta 0, yellow +15, saved
-  in impresoras.toml` (or `not saved: <reason>`).
+  in impresoras.toml` (or `not saved: <reason>`). The log writes its signs
+  in plain ASCII (`+10`, `-15`) *(my call)*.
 
 ### 2. What the values do to the image
 
@@ -238,7 +239,9 @@ yellow = 15
 ```
 
 - **One type owns the file:** every save writes the margins and the colors,
-  through a temporary file renamed over the old one, as today.
+  through a temporary file renamed over the old one, as today. The order of
+  the tables in the file does not matter (the `toml` crate sorts them, so
+  `[colors…]` may come first) *(my call)*.
 - **Reading:**
   - a file without `[colors]` (today's) gives 0 everywhere;
   - a value is clamped to −50…50, then rounded to the nearest multiple of 5
@@ -318,6 +321,9 @@ to 630. In points from the panel's top-left corner:
 - **«Regresar»** (outlined, 120 × 64, 22 pt) at the bottom right, 20 under
   the taller column (y 448); 28 of padding under it.
 - **«Regresar», Esc or a tap outside the panel** go back to «Configuración».
+  «Configuración»'s own jobs (the check, the reinstall, the repair) keep
+  reporting into it while this panel is open, and their results show when it
+  comes back *(my call)*.
 - **Tab:** «Saturación»'s «−» and «+», then «Cian»'s, «Magenta»'s and
   «Amarillo»'s, then «Imprimir prueba», then «Regresar».
 - **It must fit:** at 1280 × 720 and 1280 × 960, with the 3-row note, the
@@ -336,7 +342,9 @@ to 630. In points from the panel's top-left corner:
   values (decision 2) and sent to the chosen printer with its margin, as an
   event print is. Nothing is saved.
 - **In the background, one at a time:** the button is disabled while a test
-  is on its way.
+  is on its way, and enabled otherwise. Whether there is a print to test is
+  found out after the press, in the background: «Mandando la prueba a la
+  impresora…» shows until the job says how it went *(my call)*.
 - **The text beside the button:**
 
   | When | Text | Tone |
@@ -350,7 +358,8 @@ to 630. In points from the panel's top-left corner:
 
   The file name is the print's own (for example
   `photobooth_20261209_153000_print.jpg`); a reason is the error's text,
-  as in today's print errors. Only the reasons may end in «…»; the log
+  as in today's print errors. With a printer name of usual length (the
+  tests use «Canon G1010 series»), only the reasons may end in «…»; the log
   keeps them whole.
 - **When the panel opens,** a finished result goes back to "Ready"; a test
   still on its way keeps "On its way" and shows its result when it ends. A
@@ -432,6 +441,10 @@ Unit tests (new behavior starts with a failing test):
 - **What is sent:** for `PrintTarget::Printer` the adjusted image, for the
   others the print as it is; the saved print and the preview are never
   adjusted.
+
+The walk under Xvfb (CLAUDE.md) cannot reach the new button or the panel:
+Linux lists no printers, so none can be chosen. Their layout tests and the
+checks on the real booth cover them, as for the margin.
 
 ## To check on the real booth
 
