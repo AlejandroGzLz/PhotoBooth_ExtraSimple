@@ -7,7 +7,10 @@ mean for the app. `Teclado.dc.html` and `Volver.dc.html` were added on
 2026-12-05 for decision 16, a booth with only a touchscreen. The mockups
 marked 2026-12-08 come from the first test on a real booth; the
 [booth feedback design](../2026-12-08-booth-feedback-design.md) says what
-they mean, and where it differs from the older mockups it wins.
+they mean, and where it differs from the older mockups it wins. The two
+marked 2026-12-09 show the print color adjustment of the
+[print color design](../2026-12-09-print-color-design.md), which likewise
+wins over the older ones.
 
 They are design canvas files. Their markup gives the sizes (in a 1280 × 720
 screen) and the colors; their scripts (`class Component`) draw the
@@ -27,6 +30,8 @@ reference.
 | `Teclado.dc.html` | The event screen with the on-screen keyboard open, after a tap on "Texto 1era línea" |
 | `Volver.dc.html` | The question after the top-right corner was held for 5 seconds, on the curtain's start screen («¿Volver al menú?» since 2026-12-08) |
 | `Configuracion.dc.html` | 2026-12-08: the event screen with «Configuración» in its bottom row, and the «Configuración» panel open over it (decisions 6 and 7 of the booth feedback design) |
+| `Configuracion-Color.dc.html` | 2026-12-09: the «Configuración» panel with the «Color de la impresión» button at its bottom left (decision 5 of the print color design) |
+| `Color-Impresion.dc.html` | 2026-12-09: the «Color de la impresión» panel, opened by that button: the four values, «Imprimir prueba» and «Regresar» (decision 6 of the print color design) |
 | `Aviso-Esquina.dc.html` | 2026-12-08: the hint shown for about 5 seconds when the event starts; on the canvas it repeats every 8 seconds |
 | `Confeti-Mas.dc.html` | 2026-12-08: the start screen on the livelier confetti |
 | `FondoConfetiMas.dc.html` | 2026-12-08: the livelier confetti the app draws, at its defaults (`piezas` 210, `colores` «Más colores», `rapidez` 1.4); the other values are only for trying |
