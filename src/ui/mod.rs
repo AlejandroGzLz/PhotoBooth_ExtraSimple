@@ -38,6 +38,8 @@ mod booth_screen;
 mod event_screen;
 mod keyboard;
 mod maintenance;
+#[allow(dead_code)] // used from Task 6
+mod print_color;
 mod touch;
 mod widgets;
 mod window;
