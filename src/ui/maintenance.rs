@@ -17,8 +17,8 @@ use super::booth_screen::DIM;
 use super::event_screen::{CAMERA_READY, ERROR, NOTE};
 use super::font;
 use super::widgets::{GOLD, GROUND, IVORY, gold_button, outline_button_enabled};
-use crate::print::margins::{MAX_MARGIN_MM, Margins};
 use crate::print::printer::PrintTarget;
+use crate::print::printers::{MAX_MARGIN_MM, PrinterSettings};
 use crate::program::{CheckMessage, Tone};
 use crate::repair::RepairError;
 
@@ -342,11 +342,11 @@ pub enum MarginView {
 }
 
 /// The margin as the event screen's choice and the print command leave it.
-pub fn margin_view(target: &PrintTarget, margins: &Margins, unsaved: bool) -> MarginView {
+pub fn margin_view(target: &PrintTarget, printers: &PrinterSettings, unsaved: bool) -> MarginView {
     match target {
         PrintTarget::Printer(name) => MarginView::Printer {
             name: name.clone(),
-            mm: margins.get(name),
+            mm: printers.margin(name),
             unsaved,
         },
         PrintTarget::Nowhere => MarginView::NoPrinter,
@@ -1522,11 +1522,11 @@ mod tests {
 
     #[test]
     fn the_printer_column_says_what_the_margin_does() {
-        let mut margins = Margins::default();
-        margins.step("Canon G1010 series", 2);
+        let mut printers = PrinterSettings::default();
+        printers.step_margin("Canon G1010 series", 2);
         let canon = PrintTarget::Printer("Canon G1010 series".into());
         assert_eq!(
-            margin_view(&canon, &margins, false),
+            margin_view(&canon, &printers, false),
             MarginView::Printer {
                 name: "Canon G1010 series".into(),
                 mm: 1.0,
@@ -1534,20 +1534,20 @@ mod tests {
             }
         );
         assert_eq!(
-            margin_view(&canon, &margins, false).note(),
+            margin_view(&canon, &printers, false).note(),
             (MARGIN_NOTE, Tone::Note)
         );
         assert_eq!(
-            margin_view(&canon, &margins, true).note(),
+            margin_view(&canon, &printers, true).note(),
             (MARGIN_UNSAVED, Tone::Problem)
         );
         assert_eq!(
-            margin_view(&PrintTarget::Nowhere, &margins, true).note(),
+            margin_view(&PrintTarget::Nowhere, &printers, true).note(),
             (NO_PRINTER_MARGIN, Tone::Note)
         );
         let command = PrintTarget::Command(vec!["lp".into(), "{file}".into()]);
         assert_eq!(
-            margin_view(&command, &margins, false).note(),
+            margin_view(&command, &printers, false).note(),
             (COMMAND_MARGIN, Tone::Note)
         );
         assert_eq!(

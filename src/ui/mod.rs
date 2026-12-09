@@ -21,8 +21,8 @@ use crate::config::{self, Config};
 use crate::event::{Background, back_to_event_screen, event_day};
 use crate::print::compose::{EventText, compose_print, cover_crop};
 use crate::print::layout::Layout;
-use crate::print::margins::{MARGINS_FILE, Margins};
 use crate::print::printer::{PrintTarget, print_error_message, print_target, send_print};
+use crate::print::printers::{PRINTERS_FILE, PrinterSettings, Unsaved};
 use crate::print::text::FONT;
 use crate::program::{
     self, CheckMessage, ProgramFiles, Startup, check_message, check_program, seal_of_file,
@@ -485,11 +485,12 @@ pub struct PhotoboothApp {
     /// The booth screen's background: the curtain's textures, the confetti
     /// and the fireworks.
     scenery: Scenery,
-    /// The margin of each chosen printer, from `impresoras.toml`.
-    margins: Margins,
-    /// The last change of a margin could not be saved: the margin applies
-    /// until the program closes, and the panel says so until a change saves.
-    margin_unsaved: bool,
+    /// The margin and the colors of each printer, from `impresoras.toml`.
+    printers: PrinterSettings,
+    /// The last change of a margin (or of the colors) could not be saved: it
+    /// applies until the program closes, and the panel says so until a save
+    /// succeeds.
+    unsaved: Unsaved,
     /// The "Configuración" panel on the event screen.
     panel: MaintenancePanel,
     /// Where the program and its backup are, or why that is not known.
@@ -528,8 +529,8 @@ impl PhotoboothApp {
                 None
             }
         };
-        let (margins, margin_warnings) = Margins::load(Path::new(MARGINS_FILE));
-        for warning in &margin_warnings {
+        let (printers, printer_warnings) = PrinterSettings::load(Path::new(PRINTERS_FILE));
+        for warning in &printer_warnings {
             log::warn!("{warning}");
         }
         let mut app = PhotoboothApp {
@@ -573,8 +574,8 @@ impl PhotoboothApp {
             save_problem: None,
             toast: None,
             scenery: Scenery::new(),
-            margins,
-            margin_unsaved: false,
+            printers,
+            unsaved: Unsaved::default(),
             panel: MaintenancePanel::new(version),
             program,
             touches: Touches::default(),

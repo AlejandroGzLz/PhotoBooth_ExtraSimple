@@ -35,10 +35,10 @@ use crate::print::compose::EventText;
 use crate::print::layout::{
     Layout, Slot, TEXT_BOXES, decoration_color, template_files, template_label,
 };
-use crate::print::margins::MARGINS_FILE;
 use crate::print::printer::{
     PrintTarget, default_printer, installed_printers, open_folder, open_maintenance, print_target,
 };
+use crate::print::printers::{Change, PRINTERS_FILE};
 use crate::print::text::{MIN_READABLE_SIZE, fit_lines, missing_chars};
 use crate::session::Booth;
 use crate::storage::{self, CleanupReport, clean_old_days};
@@ -973,7 +973,7 @@ impl PhotoboothApp {
     pub(super) fn printer_view(&self) -> PrinterView {
         let target = print_target(&self.config.print_command, self.event.printer.as_deref());
         PrinterView {
-            margin: margin_view(&target, &self.margins, self.margin_unsaved),
+            margin: margin_view(&target, &self.printers, self.unsaved.margin),
             maintenance: cfg!(windows),
             maintenance_error: self.event.maintenance_error.clone(),
         }
@@ -986,14 +986,14 @@ impl PhotoboothApp {
         let PrintTarget::Printer(name) = target else {
             return;
         };
-        let mm = self.margins.step(&name, steps);
-        match self.margins.save(Path::new(MARGINS_FILE)) {
+        let mm = self.printers.step_margin(&name, steps);
+        match self.printers.save(Path::new(PRINTERS_FILE)) {
             Ok(()) => {
-                self.margin_unsaved = false;
-                log::info!("Printer {name:?}: margin {mm:.1} mm, saved in {MARGINS_FILE}");
+                self.unsaved.record(Change::Margin, true);
+                log::info!("Printer {name:?}: margin {mm:.1} mm, saved in {PRINTERS_FILE}");
             }
             Err(e) => {
-                self.margin_unsaved = true;
+                self.unsaved.record(Change::Margin, false);
                 log::error!("Printer {name:?}: margin {mm:.1} mm, not saved: {e:#}");
             }
         }

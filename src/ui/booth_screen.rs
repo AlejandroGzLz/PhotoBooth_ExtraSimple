@@ -97,7 +97,7 @@ impl PhotoboothApp {
             let prints_dir = storage::prints_dir(&self.output_dir, setup.event_day);
             let target = print_target(&self.config.print_command, setup.printer.as_deref());
             let margin_mm = match &target {
-                PrintTarget::Printer(name) => self.margins.get(name),
+                PrintTarget::Printer(name) => self.printers.margin(name),
                 _ => 0.0,
             };
             let spawned = self.spawn_job(ctx, "print", move |report| {
