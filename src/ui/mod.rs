@@ -1,7 +1,7 @@
 //! The photobooth's screens: the event screen, where the operator sets up the
 //! event, and the booth screen, where guests take their photos.
 
-use std::path::{self, PathBuf};
+use std::path::{self, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
@@ -21,6 +21,7 @@ use crate::config::{self, Config};
 use crate::event::{Background, back_to_event_screen, event_day};
 use crate::print::compose::{EventText, compose_print, cover_crop};
 use crate::print::layout::Layout;
+use crate::print::margins::{MARGINS_FILE, Margins};
 use crate::print::printer::{PrintTarget, print_error_message, print_target, send_print};
 use crate::print::text::FONT;
 use crate::program::{
@@ -37,15 +38,20 @@ mod booth_screen;
 mod event_screen;
 mod keyboard;
 mod maintenance;
+mod touch;
 mod widgets;
+mod window;
 use booth_screen::{
-    Answer, CornerHold, Hold, Scenery, answer_question, booth_accepts_press, corner_spot,
-    question_layout, sound_for, trigger_allowed,
+    Answer, CornerHint, CornerHold, Hold, Scenery, answer_question, booth_accepts_press,
+    corner_spot, question_layout, sound_for, trigger_allowed,
 };
 use event_screen::EventScreen;
 use maintenance::{
     LEFTOVER_GAP, MaintenancePanel, PanelAction, ProgramJob, RepairEvent, check_failure, show_panel,
 };
+use touch::{Presses, Touches};
+pub use window::viewport;
+use window::{fullscreen_commands, loosen_taps, window_line};
 
 /// Keys that work like the big button. USB arcade buttons usually send Space
 /// or Enter; presentation clickers send PageDown, PageUp or the arrows.
@@ -84,6 +90,8 @@ const CAMERA_RELEASE_WAIT: Duration = Duration::from_secs(1);
 
 /// How long messages stay at the bottom of the screen.
 const INFO_TOAST: Duration = Duration::from_secs(3);
+/// The booth screen's toast for the first Esc.
+const ESC_TO_MENU: &str = "Presiona Esc otra vez para volver al menú";
 const LONG_TOAST: Duration = Duration::from_secs(8);
 /// The screen is redrawn at least this often, for timers and messages.
 const MIN_REPAINT: Duration = Duration::from_millis(250);
@@ -402,6 +410,9 @@ struct Input {
     pointer: Option<Pos2>,
     /// Whether the primary button is down.
     down: bool,
+    /// The presses for the on-screen keyboard: every finger's, and the
+    /// mouse's (see [`Touches`]).
+    presses: Presses,
 }
 
 /// What the presses and the guest button asked for on the booth screen this
@@ -437,6 +448,8 @@ pub struct PhotoboothApp {
     last_camera_activity: Instant,
     seen_running: bool,
     logged_status: Option<CameraStatus>,
+    /// The last fullscreen state written to the log (see `log_window`).
+    logged_fullscreen: Option<bool>,
     /// Why the camera failed, while it is being tried again.
     previous_failure: Option<String>,
     booth: Booth,
@@ -446,7 +459,9 @@ pub struct PhotoboothApp {
     entered_booth_at: Instant,
     /// The operator's hold on the booth screen's top-right corner.
     corner: CornerHold,
-    /// When the question "¿Volver a la configuración?" opened, while it is
+    /// The hint about the corner, for a few seconds after "Comenzar evento".
+    hint: CornerHint,
+    /// When the question "¿Volver al menú?" opened, while it is
     /// open.
     question: Option<Instant>,
     /// The wall-clock time of the last start of the event or of a session.
@@ -470,10 +485,17 @@ pub struct PhotoboothApp {
     /// The booth screen's background: the curtain's textures, the confetti
     /// and the fireworks.
     scenery: Scenery,
-    /// The "Mantenimiento" panel on the event screen.
+    /// The margin of each chosen printer, from `impresoras.toml`.
+    margins: Margins,
+    /// The last change of a margin could not be saved: the margin applies
+    /// until the program closes, and the panel says so until a change saves.
+    margin_unsaved: bool,
+    /// The "Configuración" panel on the event screen.
     panel: MaintenancePanel,
     /// Where the program and its backup are, or why that is not known.
     program: Result<ProgramFiles, String>,
+    /// The fingers on the screen, to tell which presses count.
+    touches: Touches,
 }
 
 impl PhotoboothApp {
@@ -506,6 +528,10 @@ impl PhotoboothApp {
                 None
             }
         };
+        let (margins, margin_warnings) = Margins::load(Path::new(MARGINS_FILE));
+        for warning in &margin_warnings {
+            log::warn!("{warning}");
+        }
         let mut app = PhotoboothApp {
             booth: Booth::new(
                 setup.layout.shots(),
@@ -523,11 +549,13 @@ impl PhotoboothApp {
             last_camera_activity: now,
             seen_running: false,
             logged_status: None,
+            logged_fullscreen: None,
             previous_failure: None,
             screen: Screen::Event,
             event,
             entered_booth_at: now,
             corner: CornerHold::default(),
+            hint: CornerHint::default(),
             question: None,
             last_activity: wall_clock,
             quit_guard: QuitGuard::default(),
@@ -545,15 +573,32 @@ impl PhotoboothApp {
             save_problem: None,
             toast: None,
             scenery: Scenery::new(),
+            margins,
+            margin_unsaved: false,
             panel: MaintenancePanel::new(version),
             program,
+            touches: Touches::default(),
         };
         cc.egui_ctx.set_fonts(fonts());
         cc.egui_ctx.all_styles_mut(widgets::style);
+        loosen_taps(&cc.egui_ctx);
         app.start_camera(&cc.egui_ctx);
         app.restore_last_event(&cc.egui_ctx);
         app.start_program_startup(&cc.egui_ctx);
         app
+    }
+
+    /// Logs what the window is each time its fullscreen state is known to
+    /// change, so a log shows the real size.
+    fn log_window(&mut self, ctx: &egui::Context) {
+        let Some(full) = ctx.input(|i| i.viewport().fullscreen) else {
+            return;
+        };
+        if self.logged_fullscreen != Some(full) {
+            let size_px = ctx.content_rect().size() * ctx.pixels_per_point();
+            log::info!("{}", window_line(size_px, full));
+            self.logged_fullscreen = Some(full);
+        }
     }
 
     fn start_camera(&mut self, ctx: &egui::Context) {
@@ -748,7 +793,7 @@ impl PhotoboothApp {
             })
     }
 
-    /// Opens the "Mantenimiento" panel. The form lets go of the keyboard
+    /// Opens the "Configuración" panel. The form lets go of the keyboard
     /// first, so Tab reaches the panel's first button.
     fn open_maintenance(&mut self, ctx: &egui::Context) {
         self.event.close_keyboard();
@@ -762,7 +807,10 @@ impl PhotoboothApp {
             return;
         }
         let view = self.panel.view(cfg!(windows));
-        match show_panel(ctx, screen, &view) {
+        match show_panel(ctx, screen, &view, &self.printer_view()) {
+            Some(PanelAction::MarginDown) => self.step_margin(-1),
+            Some(PanelAction::MarginUp) => self.step_margin(1),
+            Some(PanelAction::PrinterMaintenance) => self.open_printer_maintenance(ctx),
             Some(PanelAction::Check) => self.check_program(ctx),
             Some(PanelAction::Reinstall) => self.reinstall_program(ctx),
             Some(PanelAction::Repair) => self.panel.repair_pressed(),
@@ -939,14 +987,15 @@ impl PhotoboothApp {
         self.quit_guard = QuitGuard::default();
         self.question = None;
         self.corner = CornerHold::default();
+        self.hint.end();
         self.clear_info_toast();
         self.event.reopen();
         ctx.request_repaint();
     }
 
     /// The presses and the guest button on the booth screen (spec decision
-    /// 16). While the question is open they only answer it: "Volver a la
-    /// configuración" leaves the booth, and the other answers close it.
+    /// 16). While the question is open they only answer it: "Volver al
+    /// menú" leaves the booth, and the other answers close it.
     /// Otherwise the hold on the corner goes on and may open the question; a
     /// press on "Probar otra cámara" asks for the next camera; and a press
     /// elsewhere, a short tap in the corner or a trigger key asks for photos.
@@ -971,7 +1020,7 @@ impl PhotoboothApp {
             let layout = question_layout(screen);
             match answer_question(&layout, input.press, input.trigger_key, opened, now) {
                 Answer::Back => {
-                    log::info!("Volver a la configuración was pressed");
+                    log::info!("Volver al menú was pressed");
                     self.leave_booth(ctx);
                 }
                 Answer::Stay => {
@@ -1164,6 +1213,7 @@ impl eframe::App for PhotoboothApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         fit_zoom(&ctx);
+        self.log_window(&ctx);
         let now = Instant::now();
         let (status, has_frame) = self.observe_camera(&ctx, now);
         let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
@@ -1175,7 +1225,7 @@ impl eframe::App for PhotoboothApp {
         // booth screen, see `booth_input`.
         let popup_open = egui::Popup::is_any_open(&ctx);
         let keyboard_free = !ctx.egui_wants_keyboard_input();
-        let input = read_input(&ctx);
+        let input = read_input(&ctx, &mut self.touches, now);
         let failed = matches!(status, CameraStatus::Failed { .. });
         let retry = input.retry && !matches!(status, CameraStatus::Starting);
         // The panel's Esc closes the panel (see `show_panel`), and while it is
@@ -1193,7 +1243,9 @@ impl eframe::App for PhotoboothApp {
                 }
                 if keyboard_free && !panel_open {
                     if input.toggle_fullscreen {
-                        ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!fullscreen));
+                        for command in fullscreen_commands(fullscreen, ctx.zoom_factor()) {
+                            ctx.send_viewport_cmd(command);
+                        }
                     }
                     if input.next_camera {
                         self.switch_to_next_camera(&ctx, now);
@@ -1208,26 +1260,30 @@ impl eframe::App for PhotoboothApp {
                     if self.quit_guard.press(now) {
                         self.leave_booth(&ctx);
                     } else {
-                        self.show_toast(
-                            "Presiona Esc otra vez para volver a la configuración",
-                            false,
-                            INFO_TOAST,
-                            now,
-                        );
+                        self.show_toast(ESC_TO_MENU, false, INFO_TOAST, now);
                     }
                 }
                 if input.toggle_fullscreen {
-                    ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!fullscreen));
+                    for command in fullscreen_commands(fullscreen, ctx.zoom_factor()) {
+                        ctx.send_viewport_cmd(command);
+                    }
                 }
                 let asked = self.booth_input(&ctx, ui.max_rect(), &input, &status, now);
                 let trigger = asked.photos && booth_accepts_press(self.entered_booth_at, now);
+                let mut started = false;
                 if input.next_camera || asked.next_camera {
                     self.switch_to_next_camera(&ctx, now);
                 } else if retry || (trigger && failed) {
                     self.restart_camera(&ctx, &status);
                 } else if trigger && trigger_allowed(&status, has_frame) && self.booth.press(now) {
+                    started = true;
                     self.last_activity = Local::now().naive_local();
                 }
+                let in_corner = input
+                    .press
+                    .is_some_and(|press| corner_spot(ui.max_rect()).contains(press));
+                self.hint
+                    .update(now, in_corner, started, self.question.is_some());
                 asked.hold
             }
         };
@@ -1262,7 +1318,7 @@ impl eframe::App for PhotoboothApp {
 
         // 5 and 6. The preview was uploaded by `observe_camera`; paint.
         match self.screen {
-            Screen::Event => self.show_event_screen(ui, &status, now),
+            Screen::Event => self.show_event_screen(ui, &status, &input.presses, now),
             Screen::Booth => {
                 let screen = ui.max_rect();
                 self.update_scenery(&ctx, screen, now);
@@ -1276,7 +1332,11 @@ impl eframe::App for PhotoboothApp {
         }
         // A session, the corner's ring and the question's time limit go on
         // without other input.
-        if self.booth.phase() != Phase::Idle || self.corner.running() || self.question.is_some() {
+        if self.booth.phase() != Phase::Idle
+            || self.corner.running()
+            || self.question.is_some()
+            || self.hint.since().is_some()
+        {
             ctx.request_repaint();
         }
         ctx.request_repaint_after(MIN_REPAINT);
@@ -1291,11 +1351,13 @@ impl eframe::App for PhotoboothApp {
     }
 }
 
-fn read_input(ctx: &egui::Context) -> Input {
+/// What this frame's events asked for; `touches` follows the fingers.
+fn read_input(ctx: &egui::Context, touches: &mut Touches, now: Instant) -> Input {
     ctx.input(|i| {
         let mut input = Input {
             pointer: i.pointer.interact_pos(),
             down: i.pointer.primary_down(),
+            presses: touches.read(&i.events, now),
             ..Input::default()
         };
         for event in &i.events {
@@ -1406,6 +1468,11 @@ mod tests {
     use crate::event::Background;
     use chrono::NaiveDate;
     use egui::{pos2, vec2};
+
+    #[test]
+    fn the_esc_toast_names_the_menu() {
+        assert_eq!(ESC_TO_MENU, "Presiona Esc otra vez para volver al menú");
+    }
 
     #[test]
     fn print_progress_ignores_other_sessions() {

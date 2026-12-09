@@ -1,5 +1,7 @@
 # PhotoBooth ExtraSimple: design
 
+> **Changed on 2026-12-08:** [the booth-feedback design](2026-12-08-booth-feedback-design.md) replaces the mirror rule (its decision on the preview): with `mirror_preview` the camera's picture is mirrored wherever the screen shows it, and the print, its preview and the saved files never are.
+
 - **Date:** 2026-12-04
 - **Status:** proposed. Written autonomously from the owner's requests (the
   repository setup, then the print template); every "decision" below is the

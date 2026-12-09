@@ -1,14 +1,15 @@
 //! The event screen's on-screen keyboard (spec decision 16, `Teclado.dc.html`),
 //! so a booth with only a touchscreen can type the event text: its keys, what
-//! they type, where they go and how they look.
+//! they type, where they go and how they look. A key types when a finger
+//! touches it (decision 2 of the booth feedback design).
 
 use std::iter;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Align2, Color32, Event, Id, LayerId, Order, Painter, PointerButton, Rect, Response,
-    Sense, Stroke, StrokeKind, SurrenderFocusOn,
+    self, Align2, Color32, Event, Id, LayerId, Order, Painter, PointerButton, Pos2, Rect, Response,
+    Stroke, StrokeKind, SurrenderFocusOn,
     epaint::Shadow,
     pos2,
     text::{CCursor, CCursorRange},
@@ -18,6 +19,7 @@ use eframe::egui::{
 
 use super::event_screen::NOTE;
 use super::font;
+use super::touch::Presses;
 use super::widgets::{FIELD_BORDER, FIELD_FILL, GOLD, GROUND, IVORY};
 use crate::event::MAX_LINE_CHARS;
 
@@ -41,6 +43,10 @@ const KEY_RADIUS: f32 = 8.0;
 
 /// Two taps on Mayús this close together lock it.
 const DOUBLE_TAP: Duration = Duration::from_millis(500);
+
+/// A key that types shows the `On` look this long, so a finger sees it was
+/// taken.
+const FLASH: Duration = Duration::from_millis(150);
 
 /// A key of the on-screen keyboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,7 +112,7 @@ enum Shift {
     Locked,
 }
 
-/// The on-screen keyboard: its page, Mayús and ´.
+/// The on-screen keyboard: its page, Mayús and ´, and the keys that flash.
 #[derive(Debug, Clone)]
 pub struct Keyboard {
     page: Page,
@@ -116,6 +122,8 @@ pub struct Keyboard {
     /// When Mayús was last tapped, while that tap can still be the first of
     /// two.
     shift_tapped: Option<Instant>,
+    /// The keys pressed lately, and when: each flashes for [`FLASH`].
+    flashes: Vec<(Key, Instant)>,
 }
 
 impl Keyboard {
@@ -131,6 +139,7 @@ impl Keyboard {
             },
             accent: false,
             shift_tapped: None,
+            flashes: Vec::new(),
         }
     }
 
@@ -138,6 +147,22 @@ impl Keyboard {
     pub fn rows(&self) -> [Vec<KeyCap>; 4] {
         self.keys()
             .map(|row| row.into_iter().map(|key| self.cap(key)).collect())
+    }
+
+    /// The keys as they show at `now`: [`Self::rows`], with every key pressed
+    /// less than [`FLASH`] before `now` in the `On` look.
+    pub fn rows_at(&self, now: Instant) -> [Vec<KeyCap>; 4] {
+        let mut rows = self.rows();
+        for cap in rows.iter_mut().flatten() {
+            let flashing = self
+                .flashes
+                .iter()
+                .any(|&(key, at)| key == cap.key && now.saturating_duration_since(at) < FLASH);
+            if flashing {
+                cap.look = Look::On;
+            }
+        }
+        rows
     }
 
     /// Taps `key` on a field holding `line` with `selection` selected, in
@@ -342,6 +367,35 @@ pub fn key_rects(panel: Rect, rows: &[Vec<KeyCap>; 4]) -> [Vec<Rect>; 4] {
     })
 }
 
+/// The row and index of the key nearest to `pos` among `rects` (see
+/// [`key_rects`]), so that the gaps belong to the nearest key: the distance
+/// is 0 inside a key, and a tie goes to the key that comes first. `None` when
+/// `pos` is outside the keys' area: the smallest rectangle around every key,
+/// grown by half a gap on each side.
+pub fn key_at(pos: Pos2, rects: &[Vec<Rect>; 4]) -> Option<(usize, usize)> {
+    let keys = || {
+        rects.iter().enumerate().flat_map(|(row, rects)| {
+            rects
+                .iter()
+                .enumerate()
+                .map(move |(index, rect)| ((row, index), *rect))
+        })
+    };
+    let area = keys()
+        .fold(Rect::NOTHING, |area, (_, rect)| area.union(rect))
+        .expand(KEY_GAP / 2.0);
+    if !area.contains(pos) {
+        return None;
+    }
+    // `min_by` keeps the first of equal keys.
+    keys()
+        .min_by(|(_, a), (_, b)| {
+            a.distance_sq_to_pos(pos)
+                .total_cmp(&b.distance_sq_to_pos(pos))
+        })
+        .map(|(key, _)| key)
+}
+
 /// What the keyboard did in a frame.
 #[derive(Debug, PartialEq)]
 pub(super) enum Shown {
@@ -349,17 +403,24 @@ pub(super) enum Shown {
     Open,
     /// A key changed the line to this one.
     Typed(String),
-    /// It is gone: "Listo", the real keyboard or a press elsewhere closed it.
-    Closed,
+    /// It is gone: «Listo», the real keyboard or a press elsewhere closed it.
+    /// It carries the line as the keys of that frame left it, when they
+    /// changed it before the keyboard closed.
+    Closed(Option<String>),
 }
 
 impl Keyboard {
     /// The keyboard for one frame, open for the text field `id` that holds
     /// `line` and was drawn this frame with [`draw_field`]; the fields can be
-    /// tapped at `fields` (spec decision 16). It closes with "Listo", when the
-    /// real keyboard types, and when a press lands outside it and the fields;
-    /// that key or press still does what it would. A key tapped types into
-    /// the field at its cursor or over its selection.
+    /// pressed at `fields`. A key types at the moment it is pressed (decision
+    /// 2 of the booth feedback design): each of `presses`, in order, on the
+    /// line and the keys as the presses before it left them. A press on a key,
+    /// or in a gap next to it (see [`key_at`]), types that key into the field
+    /// at its cursor or over its selection; one on a field, or on the panel
+    /// beside the keys, does nothing. The keyboard closes with «Listo», when a
+    /// press lands outside it and the fields, and when the real keyboard
+    /// types; that key or press still does what it would.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn show(
         &mut self,
         ctx: &egui::Context,
@@ -367,46 +428,117 @@ impl Keyboard {
         id: Id,
         line: &str,
         fields: &[Rect],
+        presses: &Presses,
         now: Instant,
     ) -> Shown {
+        if ctx.input(|input| closed_by(&input.events)) {
+            return Shown::Closed(None);
+        }
         let panel = keyboard_panel(screen);
-        if ctx.input(|input| closed_by(&input.events, panel, fields)) {
-            return Shown::Closed;
+        // The line as the keys of this frame left it, once one changed it.
+        let mut typed: Option<String> = None;
+        let mut pressed = false;
+        for &pos in &presses.at {
+            // The panel covers what is under it, a field too.
+            if !panel.contains(pos) {
+                if fields.iter().any(|field| field.contains(pos)) {
+                    continue;
+                }
+                return Shown::Closed(typed);
+            }
+            let rows = self.rows();
+            let Some((row, index)) = key_at(pos, &key_rects(panel, &rows)) else {
+                continue;
+            };
+            let key = rows[row][index].key;
+            if key == Key::Done {
+                return Shown::Closed(typed);
+            }
+            pressed = true;
+            let current = typed.as_deref().unwrap_or(line);
+            let selection = field_selection(ctx, id, current);
+            if let Some((edited, cursor)) = self.press(key, current, selection, now) {
+                place_cursor(ctx, id, cursor);
+                typed = Some(edited);
+            }
+            // Mayús and ´ show their own state instead.
+            if !matches!(key, Key::Shift | Key::Accent) {
+                self.flashes.push((key, now));
+            }
         }
-        let Some(key) = show_panel(ctx, panel, &self.rows()) else {
-            return Shown::Open;
-        };
-        if key == Key::Done {
-            return Shown::Closed;
+        self.flashes
+            .retain(|&(_, at)| now.saturating_duration_since(at) < FLASH);
+        show_panel(ctx, panel, &self.rows_at(now));
+        if pressed {
+            // The field and the keys show what the keys did at once.
+            ctx.request_repaint();
         }
-        // The keys show their new labels at once.
-        ctx.request_repaint();
-        let selection = field_selection(ctx, id, line);
-        let Some((line, cursor)) = self.press(key, line, selection, now) else {
-            return Shown::Open;
-        };
-        place_cursor(ctx, id, cursor);
-        Shown::Typed(line)
+        let flash_left = self
+            .flashes
+            .iter()
+            .map(|&(_, at)| FLASH.saturating_sub(now.saturating_duration_since(at)))
+            .min();
+        if let Some(left) = flash_left {
+            ctx.request_repaint_after(left);
+        }
+        typed.map_or(Shown::Open, Shown::Typed)
     }
 }
 
 /// Whether this frame's `events` close the keyboard: the real keyboard
-/// pressed a key or typed, or a press landed outside `panel` and `fields`.
-fn closed_by(events: &[Event], panel: Rect, fields: &[Rect]) -> bool {
-    events.iter().any(|event| match event {
-        Event::Key { pressed: true, .. } | Event::Text(_) => true,
-        Event::PointerButton {
-            pos, pressed: true, ..
-        } => !panel.contains(*pos) && !fields.iter().any(|field| field.contains(*pos)),
-        _ => false,
-    })
+/// pressed a key or typed. Presses are [`Keyboard::show`]'s own business.
+fn closed_by(events: &[Event]) -> bool {
+    events
+        .iter()
+        .any(|event| matches!(event, Event::Key { pressed: true, .. } | Event::Text(_)))
 }
 
-/// Shows the keyboard on `panel` and returns the key clicked. The panel is
-/// its own layer above the screen, so what lies under it cannot be tapped.
-/// The keys sense clicks only: they never hold the focus, and Tab never lands
-/// on them.
-fn show_panel(ctx: &egui::Context, panel: Rect, rows: &[Vec<KeyCap>; 4]) -> Option<Key> {
+/// Draws the keyboard on `panel` with the keys of `rows`. The panel is its
+/// own layer above the screen, so what lies under it cannot be tapped. The
+/// keys sense nothing ([`Keyboard::show`] reads the presses): they never hold
+/// the focus, and Tab never lands on them.
+fn show_panel(ctx: &egui::Context, panel: Rect, rows: &[Vec<KeyCap>; 4]) {
+    panel_area(ctx, panel, |ui| {
+        let painter = ui.painter();
+        painter.add(PANEL_SHADOW.as_shape(panel, 0.0));
+        painter.rect_filled(panel, 0.0, PANEL);
+        painter.hline(
+            panel.x_range(),
+            panel.top() + 0.5,
+            Stroke::new(1.0, FIELD_BORDER),
+        );
+        for (caps, rects) in rows.iter().zip(key_rects(panel, rows)) {
+            for (cap, rect) in caps.iter().zip(rects) {
+                paint_key(painter, rect, cap);
+            }
+        }
+    });
+}
+
+/// Covers the keyboard's place on `screen`, unseen: an empty area on the
+/// panel's layer, which takes the presses there as the keyboard did.
+pub(super) fn cover_panel(ctx: &egui::Context, screen: Rect) {
+    panel_area(ctx, keyboard_panel(screen), |_| {});
+}
+
+/// After the keyboard closed, keeps its place covered (see [`cover_panel`])
+/// while a finger may still press there: a finger lifted after «Listo», or
+/// the mouse press Windows makes from a touch, then reaches nothing under it.
+/// Returns whether the place is still covered: `false` once `presses` are
+/// quiet (no finger down, none lifted lately). While it is, the screen
+/// repaints every 50 ms, so that the cover comes down in time.
+pub(super) fn keep_covering(ctx: &egui::Context, screen: Rect, presses: &Presses) -> bool {
+    if presses.quiet {
+        return false;
+    }
+    cover_panel(ctx, screen);
+    ctx.request_repaint_after(Duration::from_millis(50));
+    true
+}
+
+/// The panel's area, on `panel`, with `contents`. It is interactable, so it
+/// takes the presses on its place: what lies under it cannot be tapped.
+fn panel_area(ctx: &egui::Context, panel: Rect, contents: impl FnOnce(&mut egui::Ui)) {
     let layer = panel_layer();
     egui::Area::new(layer.id)
         .order(layer.order)
@@ -417,28 +549,8 @@ fn show_panel(ctx: &egui::Context, panel: Rect, rows: &[Vec<KeyCap>; 4]) -> Opti
         .constrain(false)
         .show(ctx, |ui| {
             ui.expand_to_include_rect(panel);
-            let painter = ui.painter();
-            painter.add(PANEL_SHADOW.as_shape(panel, 0.0));
-            painter.rect_filled(panel, 0.0, PANEL);
-            painter.hline(
-                panel.x_range(),
-                panel.top() + 0.5,
-                Stroke::new(1.0, FIELD_BORDER),
-            );
-            let mut clicked = None;
-            for (row, (caps, rects)) in rows.iter().zip(key_rects(panel, rows)).enumerate() {
-                for (index, (cap, rect)) in caps.iter().zip(rects).enumerate() {
-                    let id = ui.make_persistent_id((row, index));
-                    let response = ui.interact(rect, id, Sense::CLICK);
-                    paint_key(painter, rect, cap);
-                    if response.clicked() {
-                        clicked = Some(cap.key);
-                    }
-                }
-            }
-            clicked
-        })
-        .inner
+            contents(ui);
+        });
 }
 
 /// A key as `Teclado.dc.html` draws it.
@@ -472,7 +584,8 @@ fn panel_layer() -> LayerId {
 /// egui takes the focus from a field as it draws it in the frame of a click
 /// elsewhere. As egui's own completion popup does (`text_edit/completion.rs`),
 /// the field does not give it up while the pointer is on the panel. The
-/// panel's layer exists only while the keyboard shows.
+/// panel's layer exists only while the keyboard shows or its place is
+/// covered (see [`keep_covering`]).
 pub(super) fn draw_field<R>(ctx: &egui::Context, draw: impl FnOnce() -> R) -> R {
     let on_panel = ctx
         .pointer_interact_pos()
@@ -524,6 +637,8 @@ fn place_cursor(ctx: &egui::Context, id: Id, cursor: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::touch::Touches;
+    use eframe::egui::{TouchDeviceId, TouchId, TouchPhase};
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
         Rect::from_min_size(pos2(x, y), vec2(w, h))
@@ -738,36 +853,19 @@ mod tests {
     }
 
     #[test]
-    fn a_real_key_or_a_press_elsewhere_closes_the_keyboard() {
-        let panel = keyboard_panel(screen());
-        let fields = [
-            rect(258.0, 158.0, 420.0, 44.0),
-            rect(258.0, 214.0, 420.0, 44.0),
-        ];
-        let closes = |event: Event| closed_by(&[event], panel, &fields);
-        let pointer = |x: f32, y: f32, pressed: bool| Event::PointerButton {
-            pos: pos2(x, y),
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        let key = |pressed: bool| Event::Key {
+    fn a_real_key_or_text_closes_the_keyboard() {
+        let key = |pressed| Event::Key {
             key: egui::Key::A,
             physical_key: None,
             pressed,
             repeat: false,
             modifiers: egui::Modifiers::NONE,
         };
-        // A press on the panel or on either field keeps it open.
-        assert!(!closes(pointer(640.0, 600.0, true)));
-        assert!(!closes(pointer(300.0, 236.0, true)));
-        // A press elsewhere, a key or text from the real keyboard close it.
-        assert!(closes(pointer(900.0, 330.0, true)));
-        assert!(closes(key(true)));
-        assert!(closes(Event::Text("a".into())));
-        // Releases do not.
-        assert!(!closes(pointer(900.0, 330.0, false)));
-        assert!(!closes(key(false)));
+        assert!(closed_by(&[key(true)]));
+        assert!(closed_by(&[Event::Text("a".into())]));
+        assert!(!closed_by(&[key(false)]));
+        // Presses are the keyboard's own business now.
+        assert!(!closed_by(&[pointer(pos2(900.0, 330.0), true)]));
     }
 
     fn screen() -> Rect {
@@ -778,90 +876,201 @@ mod tests {
         Id::unique("text field")
     }
 
-    /// One frame of a screen in memory: a text field holding `line`, then the
-    /// keyboard open for it, as the event screen draws them. Returns whether
-    /// the field had the focus as it was drawn.
-    fn frame(
-        ctx: &egui::Context,
-        keyboard: &mut Keyboard,
-        line: &mut String,
-        events: Vec<Event>,
-    ) -> bool {
-        let input = egui::RawInput {
-            screen_rect: Some(screen()),
-            events,
-            ..Default::default()
-        };
-        let mut focused = false;
-        ctx.run_ui(input, |ui| {
-            let ctx = ui.ctx().clone();
-            let field = draw_field(&ctx, || {
-                ui.add(egui::TextEdit::singleline(line).id(field_id()))
-            });
-            focused = field.has_focus();
-            let fields = [field.interact_rect];
-            match keyboard.show(&ctx, screen(), field.id, line, &fields, Instant::now()) {
-                Shown::Open => {}
-                Shown::Typed(typed) => *line = typed,
-                Shown::Closed => panic!("the keyboard closed"),
-            }
-        })
-        .drop_without_applying_deltas();
-        focused
-    }
-
-    /// The operator has tapped the field: it has the focus, and the keyboard
-    /// shows (egui measures a new area on its first frame).
-    fn start(ctx: &egui::Context, keyboard: &mut Keyboard, line: &mut String) {
-        ctx.memory_mut(|memory| memory.request_focus(field_id()));
-        for _ in 0..2 {
-            frame(ctx, keyboard, line, vec![]);
+    /// A finger's touch, as egui-winit sends it.
+    fn touch(id: u64, phase: TouchPhase, pos: Pos2) -> Event {
+        Event::Touch {
+            device_id: TouchDeviceId(1),
+            id: TouchId(id),
+            phase,
+            pos,
+            force: None,
         }
     }
 
-    /// The pointer moves to `spot`, presses and lets go, a frame each.
-    /// Returns whether the field had the focus as it was drawn in all three.
-    fn tap_at(
-        ctx: &egui::Context,
-        keyboard: &mut Keyboard,
-        line: &mut String,
-        spot: egui::Pos2,
-    ) -> bool {
-        let button = |pressed| Event::PointerButton {
-            pos: spot,
-            button: egui::PointerButton::Primary,
+    /// The primary button going down or up at `pos`.
+    fn pointer(pos: Pos2, pressed: bool) -> Event {
+        Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
             pressed,
             modifiers: egui::Modifiers::NONE,
-        };
-        let mut focused = true;
-        for event in [Event::PointerMoved(spot), button(true), button(false)] {
-            focused &= frame(ctx, keyboard, line, vec![event]);
         }
-        focused
     }
 
-    /// Where the keys show now, row by row.
-    fn spots(keyboard: &Keyboard) -> [Vec<Rect>; 4] {
-        key_rects(keyboard_panel(screen()), &keyboard.rows())
-    }
-
-    /// Taps `key`; see [`tap_at`].
-    fn tap_key(ctx: &egui::Context, keyboard: &mut Keyboard, line: &mut String, key: Key) -> bool {
+    /// Where `key` shows on `keyboard` now.
+    fn key_rect(keyboard: &Keyboard, key: Key) -> Rect {
         let rows = keyboard.rows();
-        let spots = spots(keyboard);
-        let (_, spot) = rows
+        let rects = key_rects(keyboard_panel(screen()), &rows);
+        let (_, rect) = rows
             .iter()
             .flatten()
-            .zip(spots.iter().flatten())
+            .zip(rects.iter().flatten())
             .find(|(cap, _)| cap.key == key)
             .expect("the key shows");
-        tap_at(ctx, keyboard, line, spot.center())
+        *rect
     }
 
-    /// Between the first two keys of the top row.
-    fn gap(keyboard: &Keyboard) -> egui::Pos2 {
-        let q = spots(keyboard)[0][0];
-        pos2(q.right() + KEY_GAP / 2.0, q.center().y)
+    /// On the panel, outside the keys' area: left of the top row.
+    fn beside() -> Pos2 {
+        let panel = keyboard_panel(screen());
+        let top_row = key_rects(panel, &Keyboard::open_for("").rows())[0][0];
+        pos2(panel.left() + 20.0, top_row.center().y)
+    }
+
+    /// Where the bench's text field is.
+    const FIELD: Rect = Rect::from_min_max(pos2(258.0, 158.0), pos2(678.0, 202.0));
+
+    /// The event screen's wiring in memory, as `on_screen_keyboard` does it: one
+    /// field holding `line`, the keyboard open for it, the shield after it
+    /// closes, and under «Listo» a button that counts its clicks. Time starts at
+    /// `t0` and moves only with `wait`.
+    struct Bench {
+        ctx: egui::Context,
+        line: String,
+        keyboard: Option<Keyboard>,
+        shield: bool,
+        touches: Touches,
+        t0: Instant,
+        elapsed: Duration,
+        /// Where «Listo» is, and the button under it.
+        listo: Rect,
+        under_listo: usize,
+    }
+
+    impl Bench {
+        /// The field holds `line` and has the focus, and the keyboard shows
+        /// (two empty frames: egui measures a new area on its first).
+        fn new(line: &str) -> Bench {
+            let keyboard = Keyboard::open_for(line);
+            let mut bench = Bench {
+                ctx: egui::Context::default(),
+                line: line.to_string(),
+                listo: key_rect(&keyboard, Key::Done),
+                keyboard: Some(keyboard),
+                shield: false,
+                touches: Touches::default(),
+                t0: Instant::now(),
+                elapsed: Duration::ZERO,
+                under_listo: 0,
+            };
+            bench
+                .ctx
+                .memory_mut(|memory| memory.request_focus(field_id()));
+            for _ in 0..2 {
+                bench.frame(vec![]);
+            }
+            bench
+        }
+
+        fn now(&self) -> Instant {
+            self.t0 + self.elapsed
+        }
+
+        fn wait(&mut self, ms: u64) {
+            self.elapsed += Duration::from_millis(ms);
+        }
+
+        /// One frame. Returns whether the field had the focus as it was drawn.
+        fn frame(&mut self, events: Vec<Event>) -> bool {
+            let now = self.now();
+            let presses = self.touches.read(&events, now);
+            let input = egui::RawInput {
+                screen_rect: Some(screen()),
+                time: Some(self.elapsed.as_secs_f64()),
+                events,
+                ..Default::default()
+            };
+            let mut focused = false;
+            let ctx = self.ctx.clone();
+            ctx.run_ui(input, |ui| {
+                let ctx = ui.ctx().clone();
+                if ui.put(self.listo, egui::Button::new("debajo")).clicked() {
+                    self.under_listo += 1;
+                }
+                let field = draw_field(&ctx, || {
+                    ui.put(
+                        FIELD,
+                        egui::TextEdit::singleline(&mut self.line).id(field_id()),
+                    )
+                });
+                focused = field.has_focus();
+                if let Some(keyboard) = &mut self.keyboard {
+                    match keyboard.show(
+                        &ctx,
+                        screen(),
+                        field.id,
+                        &self.line,
+                        &[FIELD],
+                        &presses,
+                        now,
+                    ) {
+                        Shown::Open => {}
+                        Shown::Typed(line) => self.line = line,
+                        Shown::Closed(typed) => {
+                            if let Some(line) = typed {
+                                self.line = line;
+                            }
+                            self.keyboard = None;
+                            self.shield = true;
+                        }
+                    }
+                }
+                if self.keyboard.is_none() && self.shield {
+                    self.shield = keep_covering(&ctx, screen(), &presses);
+                }
+            })
+            .drop_without_applying_deltas();
+            focused
+        }
+
+        /// A finger touches `pos` (one frame). With `pointer` it is the only
+        /// finger, so egui-winit adds `PointerMoved` and a primary press after it.
+        fn touch_down(&mut self, id: u64, pos: Pos2, pointer: bool) {
+            let mut events = vec![touch(id, TouchPhase::Start, pos)];
+            if pointer {
+                events.extend([Event::PointerMoved(pos), self::pointer(pos, true)]);
+            }
+            self.frame(events);
+        }
+
+        /// The finger moves to `pos`; with `pointer`, also `PointerMoved`.
+        fn touch_move(&mut self, id: u64, pos: Pos2, pointer: bool) {
+            let mut events = vec![touch(id, TouchPhase::Move, pos)];
+            if pointer {
+                events.push(Event::PointerMoved(pos));
+            }
+            self.frame(events);
+        }
+
+        /// The finger lifts at `pos`; with `pointer`, egui-winit adds the
+        /// release and `PointerGone`.
+        fn touch_up(&mut self, id: u64, pos: Pos2, pointer: bool) {
+            let mut events = vec![touch(id, TouchPhase::End, pos)];
+            if pointer {
+                events.extend([self::pointer(pos, false), Event::PointerGone]);
+            }
+            self.frame(events);
+        }
+
+        /// The mouse moves to `pos`, presses and lets go, a frame each, at the
+        /// same time. Returns whether the field had the focus in all three.
+        fn click(&mut self, pos: Pos2) -> bool {
+            let mut focused = true;
+            for event in [
+                Event::PointerMoved(pos),
+                pointer(pos, true),
+                pointer(pos, false),
+            ] {
+                focused &= self.frame(vec![event]);
+            }
+            focused
+        }
+
+        /// The center of `key` as the keyboard shows it now.
+        fn spot(&self, key: Key) -> Pos2 {
+            let keyboard = self.keyboard.as_ref().expect("the keyboard shows");
+            key_rect(keyboard, key).center()
+        }
     }
 
     /// The operator selects all of `line` in the field.
@@ -879,23 +1088,19 @@ mod tests {
         // A tap on the panel is a click away from the field: as egui draws the
         // field in that click's frame, it takes the focus from it and cuts its
         // selection down to the cursor.
-        let ctx = egui::Context::default();
-        let mut line = "Luis".to_string();
-        let mut keyboard = Keyboard::open_for(&line);
-        start(&ctx, &mut keyboard, &mut line);
-        select_all(&ctx, &line);
-        frame(&ctx, &mut keyboard, &mut line, vec![]);
-        tap_key(&ctx, &mut keyboard, &mut line, Key::Char('m'));
-        assert_eq!(line, "m");
+        let mut bench = Bench::new("Luis");
+        select_all(&bench.ctx, &bench.line);
+        bench.frame(vec![]);
+        bench.click(bench.spot(Key::Char('m')));
+        assert_eq!(bench.line, "m");
 
-        // Mayús and a tap between two keys keep it as well.
-        select_all(&ctx, &line);
-        frame(&ctx, &mut keyboard, &mut line, vec![]);
-        tap_key(&ctx, &mut keyboard, &mut line, Key::Shift);
-        let between = gap(&keyboard);
-        tap_at(&ctx, &mut keyboard, &mut line, between);
-        tap_key(&ctx, &mut keyboard, &mut line, Key::Char('p'));
-        assert_eq!(line, "P");
+        // Mayús and a tap beside the keys keep it as well.
+        select_all(&bench.ctx, &bench.line);
+        bench.frame(vec![]);
+        bench.click(bench.spot(Key::Shift));
+        bench.click(beside());
+        bench.click(bench.spot(Key::Char('p')));
+        assert_eq!(bench.line, "P");
     }
 
     /// One frame of a lone text field holding `line`, with the keyboard `open`
@@ -962,15 +1167,11 @@ mod tests {
     fn the_field_keeps_the_focus_through_every_tap_on_the_keyboard() {
         // Drawn without the focus, even for one frame, the field would show
         // no cursor, no outline and no selection, and the IME would go off.
-        let ctx = egui::Context::default();
-        let mut line = "Luis".to_string();
-        let mut keyboard = Keyboard::open_for(&line);
-        start(&ctx, &mut keyboard, &mut line);
-        assert!(tap_key(&ctx, &mut keyboard, &mut line, Key::Char('m')));
-        let between = gap(&keyboard);
-        assert!(tap_at(&ctx, &mut keyboard, &mut line, between));
-        assert!(tap_key(&ctx, &mut keyboard, &mut line, Key::Shift));
-        assert_eq!(line, "Luism");
+        let mut bench = Bench::new("Luis");
+        assert!(bench.click(bench.spot(Key::Char('m'))));
+        assert!(bench.click(beside()));
+        assert!(bench.click(bench.spot(Key::Shift)));
+        assert_eq!(bench.line, "Luism");
     }
 
     /// Two text fields and the keyboard in memory, wired as the event screen
@@ -980,6 +1181,7 @@ mod tests {
         ctx: egui::Context,
         lines: [String; 2],
         keyboard: Option<(usize, Keyboard)>,
+        touches: Touches,
         /// Where the fields were last drawn.
         spots: [Rect; 2],
     }
@@ -990,6 +1192,7 @@ mod tests {
                 ctx: egui::Context::default(),
                 lines: lines.map(String::from),
                 keyboard: None,
+                touches: Touches::default(),
                 spots: [Rect::NOTHING; 2],
             };
             fields.frame(vec![]);
@@ -1001,6 +1204,8 @@ mod tests {
         }
 
         fn frame(&mut self, events: Vec<Event>) {
+            let now = Instant::now();
+            let presses = self.touches.read(&events, now);
             let input = egui::RawInput {
                 screen_rect: Some(screen()),
                 events,
@@ -1022,11 +1227,11 @@ mod tests {
                 }
                 if let Some((field, mut keyboard)) = self.keyboard.take() {
                     let line = &self.lines[field];
-                    let now = Instant::now();
-                    match keyboard.show(&ctx, screen(), Self::id(field), line, &self.spots, now) {
+                    let id = Self::id(field);
+                    match keyboard.show(&ctx, screen(), id, line, &self.spots, &presses, now) {
                         Shown::Open => {}
                         Shown::Typed(line) => self.lines[field] = line,
-                        Shown::Closed => return,
+                        Shown::Closed(_) => return,
                     }
                     self.keyboard = Some((field, keyboard));
                 }
@@ -1058,15 +1263,7 @@ mod tests {
 
         fn tap_key(&mut self, key: Key) {
             let (_, keyboard) = self.keyboard.as_ref().expect("the keyboard shows");
-            let rows = keyboard.rows();
-            let spots = key_rects(keyboard_panel(screen()), &rows);
-            let (_, spot) = rows
-                .iter()
-                .flatten()
-                .zip(spots.iter().flatten())
-                .find(|(cap, _)| cap.key == key)
-                .expect("the key shows");
-            self.tap(spot.center());
+            self.tap(key_rect(keyboard, key).center());
         }
 
         fn open_for(&self) -> Option<usize> {
@@ -1109,22 +1306,233 @@ mod tests {
 
     #[test]
     fn the_panel_covers_its_place_and_nothing_above_it() {
-        let ctx = egui::Context::default();
         let (panel, rows) = (keyboard_panel(screen()), Keyboard::open_for("").rows());
-        // egui measures a new area on its first frame and uses that size after.
-        for _ in 0..3 {
-            let input = egui::RawInput {
-                screen_rect: Some(screen()),
-                ..Default::default()
-            };
-            ctx.run_ui(input, |ui| {
-                show_panel(ui.ctx(), panel, &rows);
-            })
-            .drop_without_applying_deltas();
+        // The keyboard, and the shield after it closes, each in a context of
+        // its own.
+        let keyboard = |ctx: &egui::Context| show_panel(ctx, panel, &rows);
+        let shield = |ctx: &egui::Context| cover_panel(ctx, screen());
+        let draws: [&dyn Fn(&egui::Context); 2] = [&keyboard, &shield];
+        for draw in draws {
+            let ctx = egui::Context::default();
+            // egui measures a new area on its first frame and uses that size after.
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(screen()),
+                    ..Default::default()
+                };
+                ctx.run_ui(input, |ui| draw(ui.ctx()))
+                    .drop_without_applying_deltas();
+            }
+            let order_at = |y: f32| ctx.layer_id_at(pos2(640.0, y)).map(|layer| layer.order);
+            assert_eq!(order_at(431.0), Some(Order::Foreground));
+            // The event screen's rows just above the panel can still be tapped.
+            assert_ne!(order_at(429.0), Some(Order::Foreground));
         }
-        let order_at = |y: f32| ctx.layer_id_at(pos2(640.0, y)).map(|layer| layer.order);
-        assert_eq!(order_at(431.0), Some(Order::Foreground));
-        // The event screen's rows just above the panel can still be tapped.
-        assert_ne!(order_at(429.0), Some(Order::Foreground));
+    }
+
+    #[test]
+    fn a_touch_types_its_key_once() {
+        let mut bench = Bench::new("");
+        let (q, w) = (bench.spot(Key::Char('q')), bench.spot(Key::Char('w')));
+        bench.touch_down(1, q, true);
+        assert_eq!(bench.line, "Q");
+        bench.click(w); // the mouse while the finger is down
+        assert_eq!(bench.line, "Q");
+        bench.wait(80);
+        bench.touch_up(1, q, true);
+        bench.wait(100);
+        bench.click(q); // Windows' own press and release for the touch
+        assert_eq!(bench.line, "Q");
+        bench.wait(600);
+        bench.click(w);
+        assert_eq!(bench.line, "Qw");
+    }
+
+    #[test]
+    fn listo_never_reaches_what_was_under_it() {
+        let mut bench = Bench::new("Ana");
+        let listo = bench.spot(Key::Done);
+        bench.touch_down(1, listo, true);
+        assert!(bench.keyboard.is_none(), "«Listo» closes at the touch");
+        bench.wait(80);
+        bench.touch_up(1, listo, true);
+        bench.wait(100);
+        bench.click(listo); // Windows' own press and release for the touch
+        assert_eq!(bench.under_listo, 0);
+        bench.wait(600);
+        bench.click(listo);
+        assert_eq!((bench.under_listo, bench.line.as_str()), (1, "Ana"));
+    }
+
+    #[test]
+    fn a_held_or_slid_press_types_once() {
+        let mut bench = Bench::new("");
+        let a = bench.spot(Key::Char('a'));
+        bench.touch_down(1, a, true);
+        bench.wait(2000);
+        bench.touch_move(1, a, true);
+        bench.touch_up(1, a, true);
+        assert_eq!(bench.line, "A");
+        bench.wait(600);
+        let s = bench.spot(Key::Char('s'));
+        bench.touch_down(2, s, true);
+        bench.touch_move(2, s + vec2(20.0, 0.0), true);
+        bench.touch_up(2, s + vec2(20.0, 0.0), true);
+        assert_eq!(bench.line, "As");
+        // The mouse, held 2 s.
+        bench.wait(600);
+        let d = bench.spot(Key::Char('d'));
+        bench.frame(vec![Event::PointerMoved(d), pointer(d, true)]);
+        bench.wait(2000);
+        bench.frame(vec![pointer(d, false)]);
+        assert_eq!(bench.line, "Asd");
+    }
+
+    #[test]
+    fn two_fingers_in_one_frame_type_in_order() {
+        let mut bench = Bench::new("");
+        let (h, o) = (bench.spot(Key::Char('h')), bench.spot(Key::Char('o')));
+        bench.frame(vec![
+            touch(1, TouchPhase::Start, h),
+            Event::PointerMoved(h),
+            pointer(h, true),
+            touch(2, TouchPhase::Start, o),
+        ]);
+        assert_eq!(bench.line, "Ho");
+    }
+
+    #[test]
+    fn a_second_finger_types_while_the_first_is_down() {
+        let mut bench = Bench::new("");
+        let (a, s) = (bench.spot(Key::Char('a')), bench.spot(Key::Char('s')));
+        bench.touch_down(1, a, true);
+        bench.wait(100);
+        bench.touch_down(2, s, false);
+        assert_eq!(bench.line, "As");
+    }
+
+    #[test]
+    fn the_gaps_belong_to_the_nearest_key() {
+        let rects = key_rects(keyboard_panel(screen()), &Keyboard::open_for("").rows());
+        let q = rects[0][0];
+        let (x, y) = (q.center().x, q.center().y);
+        assert_eq!(key_at(q.center(), &rects), Some((0, 0)));
+        assert_eq!(key_at(pos2(q.right() + 3.0, y), &rects), Some((0, 0)));
+        assert_eq!(key_at(pos2(q.right() + 7.0, y), &rects), Some((0, 1)));
+        assert_eq!(key_at(pos2(x, q.bottom() + 4.0), &rects), Some((0, 0)));
+        assert_eq!(key_at(pos2(x, q.bottom() + 6.0), &rects), Some((1, 0)));
+        assert_eq!(key_at(pos2(q.left() - 4.0, y), &rects), Some((0, 0)));
+        assert_eq!(key_at(pos2(q.left() - 6.0, y), &rects), None);
+        assert_eq!(key_at(pos2(x, q.top() - 6.0), &rects), None);
+        assert_eq!(key_at(pos2(20.0, y), &rects), None);
+    }
+
+    #[test]
+    fn taps_between_keys_and_beside_them() {
+        let mut bench = Bench::new("Ana");
+        let q = bench.spot(Key::Char('q'));
+        let w = bench.spot(Key::Char('w'));
+        // Nearer «w» than «q» in the gap between them.
+        bench.click(pos2(w.x - 46.0, q.y));
+        assert_eq!(bench.line, "Anaw");
+        bench.click(beside());
+        assert_eq!(bench.line, "Anaw");
+        assert!(bench.keyboard.is_some());
+    }
+
+    #[test]
+    fn a_press_on_the_field_keeps_the_keyboard_and_one_elsewhere_closes_it() {
+        let mut bench = Bench::new("Ana");
+        bench.click(FIELD.center());
+        assert!(bench.keyboard.is_some());
+        bench.touch_down(1, pos2(900.0, 330.0), true);
+        assert!(bench.keyboard.is_none());
+        assert_eq!(bench.line, "Ana");
+    }
+
+    #[test]
+    fn mayus_double_tap_counts_between_presses() {
+        // Two presses 450 ms apart lock Mayús.
+        let mut bench = Bench::new("Ana");
+        let (shift, b) = (bench.spot(Key::Shift), bench.spot(Key::Char('b')));
+        bench.touch_down(1, shift, true);
+        bench.wait(300);
+        bench.touch_up(1, shift, true);
+        bench.wait(150);
+        bench.touch_down(2, shift, true);
+        bench.touch_up(2, shift, true);
+        bench.wait(600);
+        bench.click(b);
+        bench.click(b);
+        assert_eq!(bench.line, "AnaBB");
+        // Presses 550 ms apart are two single taps, though the second came
+        // 100 ms after the first lifted.
+        let mut bench = Bench::new("Ana");
+        bench.touch_down(1, shift, true);
+        bench.wait(450);
+        bench.touch_up(1, shift, true);
+        bench.wait(100);
+        bench.touch_down(2, shift, true);
+        bench.touch_up(2, shift, true);
+        bench.wait(600);
+        bench.click(b);
+        bench.click(b);
+        assert_eq!(bench.line, "Anabb");
+    }
+
+    #[test]
+    fn keys_in_one_frame_follow_each_other() {
+        // The first key fills the line, so the second finds it full.
+        let full = "x".repeat(39);
+        let mut bench = Bench::new(&full);
+        let (a, b) = (bench.spot(Key::Char('a')), bench.spot(Key::Char('b')));
+        bench.frame(vec![
+            touch(1, TouchPhase::Start, a),
+            touch(2, TouchPhase::Start, b),
+        ]);
+        assert_eq!(bench.line, format!("{full}a"));
+        // «123» turns the page, so the next key is read on the signs page.
+        let mut bench = Bench::new("");
+        let (signs, q) = (bench.spot(Key::Signs), bench.spot(Key::Char('q')));
+        bench.frame(vec![
+            touch(1, TouchPhase::Start, signs),
+            touch(2, TouchPhase::Start, q),
+        ]);
+        assert_eq!(bench.line, "1");
+    }
+
+    #[test]
+    fn a_pressed_key_flashes_for_150_ms() {
+        let mut bench = Bench::new("Ana");
+        let a = bench.spot(Key::Char('a'));
+        bench.touch_down(1, a, true);
+        let keyboard = bench.keyboard.clone().expect("the keyboard shows");
+        let look =
+            |after: u64| keyboard.rows_at(bench.now() + Duration::from_millis(after))[1][0].look;
+        assert_eq!(
+            [look(0), look(149), look(150)],
+            [Look::On, Look::On, Look::Plain]
+        );
+        // Mayús shows its state, never a flash.
+        bench.touch_up(1, a, true);
+        bench.wait(600);
+        let shift = bench.spot(Key::Shift);
+        bench.click(shift);
+        let keyboard = bench.keyboard.clone().expect("the keyboard shows");
+        assert_eq!(keyboard.rows_at(bench.now()), keyboard.rows());
+        // On for one letter, Mayús looks as a flash would; off, it does not.
+        // So do ´, tapped on and off.
+        bench.wait(600);
+        bench.click(shift);
+        let accent = bench.spot(Key::Accent);
+        bench.click(accent);
+        bench.click(accent);
+        let keyboard = bench.keyboard.clone().expect("the keyboard shows");
+        let rows = keyboard.rows();
+        assert_eq!(
+            (rows[2][0].look, rows[3][1].look),
+            (Look::Plain, Look::Plain)
+        );
+        assert_eq!(keyboard.rows_at(bench.now()), rows);
     }
 }

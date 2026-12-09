@@ -14,8 +14,10 @@ use eframe::egui::{
     pos2, vec2,
 };
 
-use super::booth_screen::crop_uv;
-use super::keyboard::{Keyboard, Shown, draw_field, wants_keyboard};
+use super::booth_screen::{OnScreen, crop_uv, mirrored};
+use super::keyboard::{Keyboard, Shown, draw_field, keep_covering, wants_keyboard};
+use super::maintenance::{PrinterView, margin_view};
+use super::touch::Presses;
 use super::widgets::{
     FIELD_BORDER, FIELD_FILL, GROUND, IVORY, ROW_HEIGHT, choice_row, drop_down, focus_outline,
     form_row, gold_button, message, outline_button, side_button, text_width,
@@ -33,7 +35,10 @@ use crate::print::compose::EventText;
 use crate::print::layout::{
     Layout, Slot, TEXT_BOXES, decoration_color, template_files, template_label,
 };
-use crate::print::printer::{default_printer, installed_printers, open_folder, open_maintenance};
+use crate::print::margins::MARGINS_FILE;
+use crate::print::printer::{
+    PrintTarget, default_printer, installed_printers, open_folder, open_maintenance, print_target,
+};
 use crate::print::text::{MIN_READABLE_SIZE, fit_lines, missing_chars};
 use crate::session::Booth;
 use crate::storage::{self, CleanupReport, clean_old_days};
@@ -73,7 +78,6 @@ const INCLUDED_TEMPLATE: &str = "Plantilla sin logos (incluida)";
 const NO_PRINTER: &str = "No imprimir";
 const NEW_DAY_NOTE: &str = "Empezó un nuevo día: escribe el texto del nuevo evento.";
 const RESTORED_TEXT_NOTE: &str = "Texto recuperado del evento de hoy. Cámbialo si es otro evento.";
-const QUICK_CLEANING_TIP: &str = "Limpieza rápida sin computadora: mantén presionado el botón REANUDAR/CANCELAR de la impresora y suéltalo cuando la luz de alarma parpadee 1 vez.";
 
 /// What the event screen starts with: the last event's choices, as far as
 /// they still apply.
@@ -352,6 +356,9 @@ pub(super) struct EventScreen {
     focus_first_line: bool,
     /// The on-screen keyboard while it shows, and the line it types into.
     keyboard: Option<(usize, Keyboard)>,
+    /// The keyboard closed while a finger may still press its place, which
+    /// stays covered (see [`keep_covering`]).
+    keyboard_shield: bool,
     /// Each line's text field and where it can be tapped, as last drawn.
     line_fields: [Option<(Id, Rect)>; 2],
 }
@@ -390,6 +397,7 @@ impl EventScreen {
             preview_ppp: 0.0,
             focus_first_line: true,
             keyboard: None,
+            keyboard_shield: false,
             line_fields: [None; 2],
         }
     }
@@ -471,26 +479,41 @@ impl EventScreen {
     }
 
     /// The on-screen keyboard while it is open (see [`Keyboard::show`]), after
-    /// the fields are drawn.
-    fn on_screen_keyboard(&mut self, ctx: &egui::Context, screen: Rect, now: Instant) {
-        let Some((field, mut keyboard)) = self.keyboard.take() else {
-            return;
-        };
-        let Some((id, _)) = self.line_fields[field] else {
-            return;
-        };
-        let fields = self
-            .line_fields
-            .map(|drawn| drawn.map_or(Rect::NOTHING, |(_, rect)| rect));
-        match keyboard.show(ctx, screen, id, self.line(field), &fields, now) {
-            Shown::Open => {}
-            Shown::Typed(line) => {
-                *self.line_mut(field) = line;
-                self.text_changed();
+    /// the fields are drawn, with this frame's `presses`. After it closes, its
+    /// place stays covered while a finger may still press there (see
+    /// [`keep_covering`]).
+    fn on_screen_keyboard(
+        &mut self,
+        ctx: &egui::Context,
+        screen: Rect,
+        presses: &Presses,
+        now: Instant,
+    ) {
+        if let Some((field, mut keyboard)) = self.keyboard.take()
+            && let Some((id, _)) = self.line_fields[field]
+        {
+            let fields = self
+                .line_fields
+                .map(|drawn| drawn.map_or(Rect::NOTHING, |(_, rect)| rect));
+            match keyboard.show(ctx, screen, id, self.line(field), &fields, presses, now) {
+                Shown::Open => self.keyboard = Some((field, keyboard)),
+                Shown::Typed(line) => {
+                    *self.line_mut(field) = line;
+                    self.text_changed();
+                    self.keyboard = Some((field, keyboard));
+                }
+                Shown::Closed(typed) => {
+                    if let Some(line) = typed {
+                        *self.line_mut(field) = line;
+                        self.text_changed();
+                    }
+                    self.keyboard_shield = true;
+                }
             }
-            Shown::Closed => return,
         }
-        self.keyboard = Some((field, keyboard));
+        if self.keyboard.is_none() && self.keyboard_shield {
+            self.keyboard_shield = keep_covering(ctx, screen, presses);
+        }
     }
 }
 
@@ -516,15 +539,15 @@ fn printer_entries(printers: &[String]) -> Vec<Option<String>> {
 }
 
 /// The start row's three buttons, placed from the right, 16 apart: "Comenzar
-/// evento" takes what is left, then "Mantenimiento" and "Salir".
-pub(super) fn start_row(row: Rect, maintenance_width: f32, quit_width: f32) -> [Rect; 3] {
+/// evento" takes what is left, then "Configuración" and "Salir".
+pub(super) fn start_row(row: Rect, configuration_width: f32, quit_width: f32) -> [Rect; 3] {
     let quit = Rect::from_min_max(pos2(row.right() - quit_width, row.top()), row.max);
-    let maintenance = Rect::from_min_max(
-        pos2(quit.left() - 16.0 - maintenance_width, row.top()),
+    let configuration = Rect::from_min_max(
+        pos2(quit.left() - 16.0 - configuration_width, row.top()),
         pos2(quit.left() - 16.0, row.bottom()),
     );
-    let start = Rect::from_min_max(row.min, pos2(maintenance.left() - 16.0, row.bottom()));
-    [start, maintenance, quit]
+    let start = Rect::from_min_max(row.min, pos2(configuration.left() - 16.0, row.bottom()));
+    [start, configuration, quit]
 }
 
 fn printer_label(entry: Option<&str>) -> &str {
@@ -532,8 +555,15 @@ fn printer_label(entry: Option<&str>) -> &str {
 }
 
 impl PhotoboothApp {
-    /// Lays out the event screen and does what the operator asks on it.
-    pub(super) fn show_event_screen(&mut self, ui: &mut Ui, status: &CameraStatus, now: Instant) {
+    /// Lays out the event screen and does what the operator asks on it;
+    /// `presses` are this frame's presses for the on-screen keyboard.
+    pub(super) fn show_event_screen(
+        &mut self,
+        ui: &mut Ui,
+        status: &CameraStatus,
+        presses: &Presses,
+        now: Instant,
+    ) {
         let ctx = ui.ctx().clone();
         let screen = ui.max_rect();
         ui.painter().rect_filled(screen, 0.0, GROUND);
@@ -607,7 +637,7 @@ impl PhotoboothApp {
                 .galley(rect.center() - galley.size() / 2.0, galley, color);
         }
         // Over the start row while it shows; "Listo" closes it.
-        self.event.on_screen_keyboard(&ctx, screen, now);
+        self.event.on_screen_keyboard(&ctx, screen, presses, now);
         self.show_maintenance(&ctx, screen);
         self.refresh_preview(&ctx);
     }
@@ -724,25 +754,12 @@ impl PhotoboothApp {
         ui.add_space(ROW_GAP);
         form_row(ui, "Impresora:", |ui| {
             self.printer_list(ui);
-            if cfg!(windows) {
-                ui.add_space(12.0);
-                let text = "Mantenimiento de la impresora";
-                if side_button(ui, "printer maintenance", text).clicked() {
-                    self.open_printer_maintenance(ui.ctx());
-                }
-            }
         });
         let command = &self.config.print_command;
         if let Some(notice) = printer_notice(&self.event.printers, command, cfg!(windows)) {
             // Without a command, the notice is that nothing will print.
             let color = if command.is_empty() { WARNING } else { NOTE };
             message(ui, notice, color);
-        }
-        if let Some(error) = &self.event.maintenance_error {
-            message(ui, error, ERROR);
-        }
-        if cfg!(windows) {
-            message(ui, QUICK_CLEANING_TIP, NOTE);
         }
     }
 
@@ -950,8 +967,40 @@ impl PhotoboothApp {
         self.event.folder_error = Some(message);
     }
 
+    /// What the panel's «Impresora» shows: the margin of the printer chosen
+    /// here (the print command wins over it), and the printer's maintenance
+    /// on Windows.
+    pub(super) fn printer_view(&self) -> PrinterView {
+        let target = print_target(&self.config.print_command, self.event.printer.as_deref());
+        PrinterView {
+            margin: margin_view(&target, &self.margins, self.margin_unsaved),
+            maintenance: cfg!(windows),
+            maintenance_error: self.event.maintenance_error.clone(),
+        }
+    }
+
+    /// Moves the chosen printer's margin by `steps` half millimeters and
+    /// saves every margin. Does nothing unless prints go to a chosen printer.
+    pub(super) fn step_margin(&mut self, steps: i32) {
+        let target = print_target(&self.config.print_command, self.event.printer.as_deref());
+        let PrintTarget::Printer(name) = target else {
+            return;
+        };
+        let mm = self.margins.step(&name, steps);
+        match self.margins.save(Path::new(MARGINS_FILE)) {
+            Ok(()) => {
+                self.margin_unsaved = false;
+                log::info!("Printer {name:?}: margin {mm:.1} mm, saved in {MARGINS_FILE}");
+            }
+            Err(e) => {
+                self.margin_unsaved = true;
+                log::error!("Printer {name:?}: margin {mm:.1} mm, not saved: {e:#}");
+            }
+        }
+    }
+
     /// Opens the printer's maintenance tool for the chosen printer (Windows).
-    fn open_printer_maintenance(&mut self, ctx: &egui::Context) {
+    pub(super) fn open_printer_maintenance(&mut self, ctx: &egui::Context) {
         self.event.maintenance_error = None;
         let printer = self.event.printer.clone();
         log::info!(
@@ -1030,20 +1079,20 @@ impl PhotoboothApp {
         }
     }
 
-    /// "Comenzar evento", "Mantenimiento" and "Salir", in the order Tab
+    /// "Comenzar evento", "Configuración" and "Salir", in the order Tab
     /// reaches them.
     fn show_start_row(&mut self, ui: &mut Ui, row: Rect, now: Instant) {
-        let maintenance_width = text_width(ui, "Mantenimiento", 22.0) + 56.0;
+        let configuration_width = text_width(ui, "Configuración", 22.0) + 56.0;
         let quit_width = text_width(ui, "Salir", 22.0) + 56.0;
-        let [start, maintenance, quit] = start_row(row, maintenance_width, quit_width);
+        let [start, configuration, quit] = start_row(row, configuration_width, quit_width);
         let ready = matches!(self.event.load, TemplateLoad::Ready(_));
         let id = ui.make_persistent_id("start event");
         if gold_button(ui, start, id, "Comenzar evento", 30.0, ready).clicked() {
             self.start_event(ui.ctx(), now);
         }
-        let id = ui.make_persistent_id("maintenance");
-        if outline_button(ui, maintenance, id, "Mantenimiento", 22.0, 10.0).clicked() {
-            log::info!("Mantenimiento was pressed");
+        let id = ui.make_persistent_id("configuration");
+        if outline_button(ui, configuration, id, "Configuración", 22.0, 10.0).clicked() {
+            log::info!("Configuración was pressed");
             self.open_maintenance(ui.ctx());
         }
         let id = ui.make_persistent_id("quit");
@@ -1104,6 +1153,7 @@ impl PhotoboothApp {
         self.event.notes.clear();
         self.screen = Screen::Booth;
         self.entered_booth_at = now;
+        self.hint.start(now);
         self.last_activity = wall_clock;
         self.quit_guard = QuitGuard::default();
         self.clear_info_toast();
@@ -1233,7 +1283,7 @@ impl PhotoboothApp {
                     crop,
                     picture.width,
                     picture.height,
-                    self.config.mirror_preview,
+                    mirrored(OnScreen::Live, self.config.mirror_preview),
                 );
                 painter.add(
                     RectShape::filled(camera, CornerRadius::same(6), Color32::WHITE)
@@ -1302,7 +1352,7 @@ mod tests {
     }
 
     #[test]
-    fn the_start_row_puts_maintenance_between_start_and_quit() {
+    fn the_start_row_puts_configuration_between_start_and_quit() {
         let row = Rect::from_min_max(pos2(48.0, 616.0), pos2(884.0, 680.0));
         assert_eq!(
             start_row(row, 196.0, 101.0),

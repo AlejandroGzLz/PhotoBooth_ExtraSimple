@@ -1,5 +1,7 @@
 # Event setup, Spanish screens and direct printing: design
 
+> **Changed on 2026-12-08:** [the booth-feedback design](2026-12-08-booth-feedback-design.md) replaces the countdown default (5 to 7 seconds), «Procesando…»'s photos not mirrored (now mirrored), «Mantenimiento de la impresora» and the tip on the printer row (now in «Configuración»), the keyboard typing on click (decision 16; it now types on touch-down), the question's text («¿Volver al menú?»), the start prompt and the camera message's last line (decision 14).
+
 - **Date:** 2026-12-04
 - **Status:** approved by the owner on 2026-12-04. Decision 15 (the three
   backgrounds) was added the same day, from the mockups the owner chose.

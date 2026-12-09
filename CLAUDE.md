@@ -37,7 +37,8 @@ how the owner gets the program.
 
 ## Module map
 
-- `main.rs`: logging, flags, settings, `--list-cameras`, opening the window.
+- `main.rs`: logging, flags, settings, `--list-cameras`, opening the window
+  (through `ui/window.rs`).
 - `cli.rs`: command-line flags (clap).
 - `config.rs`: `photobooth.toml` with defaults, validation and a warning
   instead of an error.
@@ -64,16 +65,24 @@ how the owner gets the program.
   decoration color, the included template), `compose.rs` (cropping and
   placing photos), `text.rs` (the event text on the print: shaped with
   harfrust, fitted, drawn in Crimson Pro with skrifa and vello_cpu),
-  `printer.rs` (where a print goes: `print_command`, a chosen printer or
+  `margins.rs` (`impresoras.toml`: the margin of each printer, 0 to 5 mm in
+  half millimeters; all 0 mm with a warning when the file is missing or
+  unreadable), `printer.rs` (where a print goes: `print_command`, a chosen printer or
   nowhere; the error messages, the printer list, the maintenance tool and
   opening folders, for every system), `windows.rs` (Windows only: GDI
   printing, the printer list, the default printer, the shell).
 - `ui/`: `mod.rs` (`PhotoboothApp`: the camera, the zoom, which screen shows,
   saving and printing in the background, plus small pure helpers that carry
-  the tests), `event_screen.rs` (the event screen), `booth_screen.rs` (the
+  the tests), `window.rs` (the viewport: fullscreen unless `--windowed`, the
+  startup log line "Window: W x H pixels, fullscreen|windowed", the window
+  icon), `touch.rs` (which presses count: a finger's, and a mouse press only
+  while no finger is down and 0.5 s after the last lift, so Windows' mouse
+  echo of a touch never types twice), `event_screen.rs` (the event screen), `booth_screen.rs` (the
   guests' screen: start, countdown, "Procesando…", the camera message, the
-  corner hold and its question), `maintenance.rs` (the "Mantenimiento"
-  panel: its state, its messages and its drawing), `backdrop.rs` (the red curtain, confetti and
+  corner hold and its question), `maintenance.rs` (the "Configuración"
+  panel: the printer's margin and "Mantenimiento de la impresora" beside the
+  program's check, backup and repair; its state, its messages and its
+  drawing; its internal names keep the old word "maintenance"), `backdrop.rs` (the red curtain, confetti and
   fireworks), `keyboard.rs` (the on-screen keyboard), `widgets.rs` (the event
   screen's widgets).
 
@@ -93,7 +102,10 @@ are: `ui::ui_scale` zooms egui so that any window measures at least
 - No new dependency without a clear reason.
 - Keep the OpenGL (`glow`) renderer: eframe's default `wgpu` renderer fails on
   machines without Vulkan, including the dev container.
-- Saved photos and prints are never mirrored; only the live preview is.
+- Saved photos and prints are never mirrored; on screen the camera's picture
+  is, wherever it shows (live view, the frozen frame, "Procesando…"'s photos,
+  the event screen's camera view), but the print preview is not
+  (`booth_screen::mirrored`).
 
 ## The seal
 
@@ -142,7 +154,7 @@ xvfb-run -a -s "-screen 0 1280x720x24" bash -c '
   sleep 2; import -window root booth.png
   xdotool key space
   sleep 1; import -window root countdown.png
-  sleep 21; import -window root processing.png
+  sleep 26; import -window root processing.png
   sleep 20; import -window root start-again.png
   xdotool mousemove 1220 60 mousedown 1; sleep 5.5; xdotool mouseup 1
   import -window root question.png
@@ -157,23 +169,42 @@ click stands for a tap (`xdotool mousemove X Y click 1`) and a hold is
 `mousedown 1`, `sleep`, `mouseup 1`; at 1280 × 720 a pixel is a point of the
 mockups.
 
-Ten Tabs from the same place reach "Mantenimiento" (the button after
+Ten Tabs from the same place reach "Configuración" (the button after
 "Comenzar evento"), and Enter opens its panel.
 
 Expect: the event screen opens with the cursor in "Texto 1era línea", and
 "Valentina" shows in both strips of the preview; nine Tabs from there reach
 "Comenzar evento", and Enter opens the booth screen on the red curtain with a
-square crop of color bars, the red marker right of center (mirrored) and no
-countdown; the countdown says "Foto 1 de 3"; "Procesando…" shows the three
-photos, with the marker left of center, and the print; the start screen comes
-back after 20 seconds; the held corner asks "¿Volver a la configuración?",
-and "Volver a la configuración" opens the event screen again.
+square crop of color bars, the red marker right of center (mirrored), the
+start prompt "Toca la pantalla para tomar 3 fotos" and, for about 5 seconds,
+the hint "Mantén presionada esta esquina para regresar al menú" at the top-right
+corner (in `booth.png`), and no countdown; the countdown says "Foto 1 de 3"
+(7 seconds, 25.5 s from the tap to "Procesando…"); "Procesando…" shows the
+three photos with the marker right of center (mirrored, as in the live view)
+and the print with it left of center (never mirrored); the start screen comes
+back after 20 seconds; the held corner asks "¿Volver al menú?", and "Volver
+al menú" opens the event screen again.
 `fotos/<event day>/` gets three 1080 × 1080 `photobooth_*_N.jpg` and
 `fotos/<event day>/impresiones/` one 1200 × 1800 print (the event day changes
 at 6 a.m., not at midnight). Debug builds take a few seconds to compose the
 print. Without `--test-pattern` there is no camera in the container: the
 event screen shows why in red beside the camera view, and the booth screen
 says "La cámara no funciona", with "Probar otra cámara" under it.
+
+## The icon
+
+`assets/icon.svg` is the source; `assets/icon.png` (256 px) and
+`assets/icon.ico` (eight sizes) are made from it. To make them again, from
+the repository's root:
+
+```bash
+node assets/make-icon.js
+```
+
+It needs Node with the `playwright` package and its Chromium (this container
+has both: `require('playwright')` works from any directory). The window icon
+comes from `assets/icon.png` (`ui::window::window_icon`), the program's from
+`assets/icon.ico` (`build.rs`).
 
 ## Gotchas
 
@@ -223,5 +254,8 @@ says "La cámara no funciona", with "Probar otra cámara" under it.
 - The print template is `assets/print-template.png`, built into the program
   as "Plantilla sin logos (incluida)"; the owner's own templates go in
   `plantillas/`.
+- `build.rs` embeds `assets/icon.ico` in `photobooth.exe` with `winresource`
+  (Windows hosts only; a failure stops the build). If `winresource` ever
+  cannot find the resource compiler, `embed-resource` does the same job.
 - Generic image code is compiled at our crate's opt-level, so debug builds
   compose prints slowly even though dependencies are optimized.

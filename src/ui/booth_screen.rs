@@ -96,6 +96,10 @@ impl PhotoboothApp {
             let setup = self.setup.clone();
             let prints_dir = storage::prints_dir(&self.output_dir, setup.event_day);
             let target = print_target(&self.config.print_command, setup.printer.as_deref());
+            let margin_mm = match &target {
+                PrintTarget::Printer(name) => self.margins.get(name),
+                _ => 0.0,
+            };
             let spawned = self.spawn_job(ctx, "print", move |report| {
                 let photos: Vec<RgbImage> =
                     shots.iter().map(|shot| RgbImage::clone(shot)).collect();
@@ -119,7 +123,7 @@ impl PhotoboothApp {
                     sending,
                 });
                 if let (true, Ok(path)) = (sending, &saved) {
-                    let result = send_print(&target, path, &print).map_err(|e| {
+                    let result = send_print(&target, path, &print, margin_mm).map_err(|e| {
                         let message = print_error_message(&target, &format!("{e:#}"), path);
                         log::error!("{message}");
                         message
@@ -148,17 +152,19 @@ impl PhotoboothApp {
         let (h, s) = (screen.height(), design_scale(screen));
         let layout = booth_layout(screen, self.setup.layout.photo_shape());
         let banners = self.layout_banners(painter, screen);
-        let (live, mirror) = (self.preview.as_ref(), self.config.mirror_preview);
+        let live = self.preview.as_ref();
+        let mirror = self.config.mirror_preview;
+        let live_mirror = mirrored(OnScreen::Live, mirror);
         let camera_button = self.booth_camera_button(screen, status);
         match (self.booth.phase(), self.camera_message(status)) {
             (_, Some(shown)) => paint_camera_status(painter, screen, &shown),
             (Phase::Idle, None) => {
-                self.paint_frame(painter, layout.frame, live, mirror, s);
+                self.paint_frame(painter, layout.frame, live, live_mirror, s);
                 let prompt = idle_prompt(self.booth.shots());
                 paint_caption(painter, layout.caption, 0.0, prompt, 34.0 * s, s);
             }
             (Phase::Countdown { shot, .. }, None) => {
-                self.paint_frame(painter, layout.frame, live, mirror, s);
+                self.paint_frame(painter, layout.frame, live, live_mirror, s);
                 let number = self.booth.countdown_number(now);
                 if let (Some(number), Some(left)) = (number, self.booth.countdown_left(now)) {
                     paint_dial(painter, layout.dial, number, ring_left(left), s);
@@ -166,7 +172,14 @@ impl PhotoboothApp {
                 self.paint_shot_number(painter, layout.caption, shot, s);
             }
             (Phase::Captured { shot, .. }, None) => {
-                self.paint_frame(painter, layout.frame, self.captured.as_ref(), false, s);
+                let frozen = self.captured.as_ref();
+                self.paint_frame(
+                    painter,
+                    layout.frame,
+                    frozen,
+                    mirrored(OnScreen::Frozen, mirror),
+                    s,
+                );
                 let alpha = (self.booth.flash_alpha(now) * 255.0).round() as u8;
                 if alpha > 0 {
                     painter.rect_filled(screen, 0.0, Color32::from_white_alpha(alpha));
@@ -205,6 +218,14 @@ impl PhotoboothApp {
                 rect.top() + (rect.height() - galley.size().y) / 2.0,
             );
             paint_shadowed(painter, pos, galley, color, s);
+        }
+        if let Some(elapsed) = self
+            .hint
+            .since()
+            .map(|since| now.saturating_duration_since(since).as_secs_f32())
+            && let Some(fade) = hint_fade(elapsed)
+        {
+            paint_hint(painter, screen, fade, elapsed);
         }
         if let Hold::Ring(share) = hold {
             paint_hold(painter, corner_spot(screen), share, s);
@@ -362,7 +383,7 @@ impl PhotoboothApp {
             print_shape,
             self.shot_pictures.len().max(self.booth.shots() as usize),
         );
-        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        let mirror = self.config.mirror_preview;
         let black = Color32::from_black_alpha(153);
         let text = |rect: Rect, text: &str, size: f32, color: Color32| {
             let galley = painter.layout_no_wrap(text.to_owned(), super::font(size), color);
@@ -378,7 +399,13 @@ impl PhotoboothApp {
                 color: black,
             };
             painter.add(shadow.as_shape(*rect, 0.0));
-            painter.image(picture.texture.id(), *rect, uv, Color32::WHITE);
+            let photo_uv = crop_uv(
+                (0, 0, picture.width, picture.height),
+                picture.width,
+                picture.height,
+                mirrored(OnScreen::Photo, mirror),
+            );
+            painter.image(picture.texture.id(), *rect, photo_uv, Color32::WHITE);
             painter.rect_stroke(*rect, 0.0, Stroke::new(2.0 * s, GOLD), StrokeKind::Inside);
         }
         match &self.print {
@@ -390,7 +417,13 @@ impl PhotoboothApp {
                     color: black,
                 };
                 painter.add(shadow.as_shape(layout.print, 0.0));
-                painter.image(print.texture.id(), layout.print, uv, Color32::WHITE);
+                let print_uv = crop_uv(
+                    (0, 0, print.width, print.height),
+                    print.width,
+                    print.height,
+                    mirrored(OnScreen::Print, mirror),
+                );
+                painter.image(print.texture.id(), layout.print, print_uv, Color32::WHITE);
             }
             None => text(layout.print, "Preparando tu impresión…", 22.0 * s, IVORY),
         }
@@ -574,9 +607,23 @@ fn paint_dial(painter: &Painter, dial: Rect, number: u64, ring: f32, s: f32) {
 
 /// The countdown's ring around `center`, also the corner hold's: its track,
 /// and from the top and clockwise the `share` of it in gold, with round
-/// ends.
+/// ends. The track and the arc occupy the same band, `radius` plus or minus
+/// half of `width`.
 fn paint_ring(painter: &Painter, center: Pos2, radius: f32, width: f32, share: f32) {
-    painter.circle_stroke(center, radius, Stroke::new(width, RING_TRACK));
+    for shape in ring_shapes(center, radius, width, share) {
+        painter.add(shape);
+    }
+}
+
+/// The shapes of `paint_ring`. epaint paints a circle's stroke outside its
+/// radius, but a line's stroke centered on it, so the track's circle is
+/// drawn half a width inside to share the arc's band.
+fn ring_shapes(center: Pos2, radius: f32, width: f32, share: f32) -> Vec<Shape> {
+    let mut shapes = vec![Shape::circle_stroke(
+        center,
+        radius - width / 2.0,
+        Stroke::new(width, RING_TRACK),
+    )];
     if share > 0.0 {
         // A point every 3 degrees at most.
         let steps = (share * 120.0).ceil() as usize;
@@ -587,10 +634,11 @@ fn paint_ring(painter: &Painter, center: Pos2, radius: f32, width: f32, share: f
             })
             .collect();
         for end in [arc[0], arc[steps]] {
-            painter.circle_filled(end, width / 2.0, RING);
+            shapes.push(Shape::circle_filled(end, width / 2.0, RING));
         }
-        painter.add(Shape::line(arc, Stroke::new(width, RING)));
+        shapes.push(Shape::line(arc, Stroke::new(width, RING)));
     }
+    shapes
 }
 
 /// Paints `text` in ivory with the booth's text shadow, its lines wrapped
@@ -777,6 +825,33 @@ pub fn crop_uv(
     Rect::from_min_max(pos2(left, top), pos2(right, bottom))
 }
 
+/// What the screen paints from the camera or from its pictures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnScreen {
+    /// The live view.
+    Live,
+    /// The frozen picture right after a shot.
+    Frozen,
+    /// One of the session's photos on "Procesando…".
+    Photo,
+    /// The print on "Procesando…": never mirrored.
+    Print,
+}
+
+/// Whether `what` is painted flipped left to right: the camera's picture
+/// is, with `mirror_preview`, wherever the screen shows it; the print never.
+pub fn mirrored(what: OnScreen, mirror_preview: bool) -> bool {
+    mirror_preview && what != OnScreen::Print
+}
+
+/// The question's title.
+pub const QUESTION_TITLE: &str = "¿Volver al menú?";
+/// The question's button that goes back.
+pub const BACK_TO_MENU: &str = "Volver al menú";
+/// The last line of the camera message.
+pub const RETRY_NOW: &str =
+    "Se vuelve a intentar cada pocos segundos. Toca la pantalla para intentarlo ahora.";
+
 /// The invitation shown while the booth waits.
 pub fn idle_prompt(shots: u32) -> String {
     let what = if shots == 1 {
@@ -784,7 +859,7 @@ pub fn idle_prompt(shots: u32) -> String {
     } else {
         format!("{shots} fotos")
     };
-    format!("Presiona el botón o toca la pantalla para tomar {what}")
+    format!("Toca la pantalla para tomar {what}")
 }
 
 fn paint_camera_status(painter: &Painter, screen: Rect, status: &CameraStatus) {
@@ -807,12 +882,7 @@ fn paint_camera_status(painter: &Painter, screen: Rect, status: &CameraStatus) {
                 0.03 * h,
                 IVORY,
             );
-            paint(
-                0.65,
-                "Se vuelve a intentar cada pocos segundos. Toca la pantalla o presiona el botón de las fotos para intentarlo ahora.",
-                0.03 * h,
-                IVORY,
-            );
+            paint(0.65, RETRY_NOW, 0.03 * h, IVORY);
         }
         _ => paint(0.5, "Iniciando la cámara…", 0.05 * h, IVORY),
     }
@@ -915,9 +985,9 @@ impl CornerHold {
 pub struct QuestionLayout {
     /// The panel, over the dimmed screen.
     pub panel: Rect,
-    /// "¿Volver a la configuración?"
+    /// "¿Volver al menú?"
     pub title: Rect,
-    /// "Volver a la configuración".
+    /// "Volver al menú".
     pub back: Rect,
     /// "Seguir con el evento".
     pub stay: Rect,
@@ -950,8 +1020,8 @@ pub enum Answer {
 }
 
 /// The answer to the question that opened at `opened`, from this frame's
-/// `press` and the guest button, in this order: a press on "Volver a la
-/// configuración" goes back; a press on "Seguir con el evento" or outside
+/// `press` and the guest button, in this order: a press on "Volver al
+/// menú" goes back; a press on "Seguir con el evento" or outside
 /// the panel, the guest button, or [`QUESTION_TIMEOUT`] without an answer
 /// closes it. A press on the title or the panel's margins does nothing.
 pub fn answer_question(
@@ -1009,8 +1079,209 @@ fn paint_hold(painter: &Painter, spot: Rect, share: f32, s: f32) {
     paint_ring(painter, center, 40.0 * s, 6.0 * s, share);
 }
 
+/// The hint's text, under its arrow toward the corner.
+pub const HINT_TEXT: &str = "Mantén presionada esta esquina para regresar al menú";
+
+/// How long the hint takes to fade in.
+const HINT_FADE_IN: f32 = 0.4;
+/// When the hint starts to fade out, and when it is gone, in seconds after
+/// "Comenzar evento".
+const HINT_FADE_OUT: f32 = 5.0;
+const HINT_END: f32 = 5.6;
+/// The pulsing ring's period, in seconds.
+const HINT_PULSE: f32 = 1.4;
+
+/// The hint's opacity `elapsed` seconds after "Comenzar evento": in over
+/// 0.4 s, full until 5.0 s, out by 5.6 s, then `None`.
+pub fn hint_fade(elapsed: f32) -> Option<f32> {
+    if elapsed >= HINT_END {
+        None
+    } else if elapsed < HINT_FADE_IN {
+        Some((elapsed / HINT_FADE_IN).max(0.0))
+    } else if elapsed <= HINT_FADE_OUT {
+        Some(1.0)
+    } else {
+        Some((HINT_END - elapsed) / (HINT_END - HINT_FADE_OUT))
+    }
+}
+
+/// The hint on the booth screen: since when it shows, until it ends.
+#[derive(Debug, Default)]
+pub struct CornerHint {
+    since: Option<Instant>,
+}
+
+impl CornerHint {
+    /// "Comenzar evento" opened the booth screen at `now`.
+    pub fn start(&mut self, now: Instant) {
+        self.since = Some(now);
+    }
+
+    /// The booth screen was left.
+    pub fn end(&mut self) {
+        self.since = None;
+    }
+
+    /// When the hint began, while it shows.
+    pub fn since(&self) -> Option<Instant> {
+        self.since
+    }
+
+    /// One frame: a press in the corner, a session that started or the
+    /// question end the hint at once, and so does the end of its fade;
+    /// otherwise its opacity.
+    pub fn update(
+        &mut self,
+        now: Instant,
+        corner_pressed: bool,
+        session_started: bool,
+        question_open: bool,
+    ) -> Option<f32> {
+        let since = self.since?;
+        if corner_pressed || session_started || question_open {
+            self.since = None;
+            return None;
+        }
+        let fade = hint_fade(now.saturating_duration_since(since).as_secs_f32());
+        if fade.is_none() {
+            self.since = None;
+        }
+        fade
+    }
+}
+
+/// The pulsing ring `elapsed` seconds in: its radius in design points and
+/// its stroke's opacity. It grows and fades every 1.4 s, fast at first.
+pub fn hint_pulse(elapsed: f32) -> (f32, f32) {
+    let t = (elapsed % HINT_PULSE) / HINT_PULSE;
+    let e = 1.0 - (1.0 - t) * (1.0 - t);
+    (48.0 * (0.85 + 0.45 * e), 0.9 * (1.0 - e))
+}
+
+/// Where the hint's parts go, in screen points.
+pub struct HintLayout {
+    pub scale: f32,
+    pub ring_center: Pos2,
+    pub ring_radius: f32,
+    /// The arrow's cubic curve: start, two controls, end.
+    pub arrow: [Pos2; 4],
+    /// The arrow's head: two lines meeting at the second point.
+    pub head: [Pos2; 3],
+    /// The label's box, `text_height` being its text's height.
+    pub label: Rect,
+}
+
+/// The hint's parts, placed from the screen's own top-right corner like the
+/// corner spot, in the design's units times its scale.
+pub fn hint_layout(screen: Rect, text_height: f32) -> HintLayout {
+    let (tr, s) = (screen.right_top(), design_scale(screen));
+    let at = |x: f32, y: f32| tr + vec2(x, y) * s;
+    HintLayout {
+        scale: s,
+        ring_center: at(-60.0, 60.0),
+        ring_radius: 38.0 * s,
+        arrow: [
+            at(-220.0, 196.0),
+            at(-200.0, 140.0),
+            at(-152.0, 108.0),
+            at(-96.0, 96.0),
+        ],
+        head: [at(-117.0, 89.0), at(-96.0, 96.0), at(-112.0, 111.0)],
+        label: Rect::from_min_size(
+            at(-387.0, 200.0),
+            vec2(360.0 * s, (16.0 + 18.0) * s + text_height),
+        ),
+    }
+}
+
+/// The hint's two rings, as the mockup's `border-box` circles with a 4
+/// point border: the still one, whose outer radius is `ring_radius`, and the
+/// pulse, whose outer radius is `pulse` design points and whose border
+/// scales with it (4 times `pulse / 48`). `colors` are the still ring's
+/// fill, its stroke and the pulse's stroke. epaint paints a circle's stroke
+/// outside its radius, so each circle is drawn one border inside its outer
+/// edge.
+fn hint_rings(l: &HintLayout, pulse: f32, colors: [Color32; 3]) -> [Shape; 2] {
+    let s = l.scale;
+    let [fill, still, pulsing] = colors;
+    let border = 4.0 * pulse / 48.0 * s;
+    [
+        Shape::Circle(egui::epaint::CircleShape {
+            center: l.ring_center,
+            radius: l.ring_radius - 4.0 * s,
+            fill,
+            stroke: Stroke::new(4.0 * s, still),
+        }),
+        Shape::circle_stroke(
+            l.ring_center,
+            pulse * s - border,
+            Stroke::new(border, pulsing),
+        ),
+    ]
+}
+
+/// The hint at the top-right corner: a ring that pulses, an arrow from the
+/// label toward it, and the label. All of it at `fade` opacity.
+fn paint_hint(painter: &Painter, screen: Rect, fade: f32, elapsed: f32) {
+    let s = design_scale(screen);
+    let faded = |color: Color32, opacity: f32| color.gamma_multiply(fade * opacity);
+    let mut job = LayoutJob::simple(
+        HINT_TEXT.to_owned(),
+        super::font(30.0 * s),
+        faded(IVORY, 1.0),
+        316.0 * s,
+    );
+    job.halign = Align::Center;
+    let galley = painter.layout_job(job);
+    let l = hint_layout(screen, galley.size().y);
+    let s = l.scale;
+
+    let light = Color32::from_rgb(0xE8, 0xCD, 0x86);
+    let (radius, opacity) = hint_pulse(elapsed);
+    for shape in hint_rings(
+        &l,
+        radius,
+        [faded(GOLD, 0.18), faded(GOLD, 1.0), faded(light, opacity)],
+    ) {
+        painter.add(shape);
+    }
+
+    let stroke = Stroke::new(5.0 * s, faded(light, 1.0));
+    painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
+        l.arrow,
+        false,
+        Color32::TRANSPARENT,
+        stroke,
+    ));
+    painter.add(Shape::line(l.head.to_vec(), stroke));
+    for end in [l.arrow[0], l.head[0], l.head[2]] {
+        painter.circle_filled(end, 2.5 * s, stroke.color);
+    }
+
+    let corner = CornerRadius::from(14.0 * s);
+    let shadow = Shadow {
+        offset: [0, (12.0 * s) as i8],
+        blur: (34.0 * s) as u8,
+        spread: 0,
+        color: faded(Color32::BLACK, 0.6),
+    };
+    painter.add(shadow.as_shape(l.label, corner));
+    painter.rect(
+        l.label,
+        corner,
+        faded(PANEL, 0.94),
+        Stroke::new(2.0 * s, faded(GOLD, 1.0)),
+        StrokeKind::Inside,
+    );
+    painter.galley(
+        pos2(l.label.center().x, l.label.top() + 16.0 * s),
+        galley,
+        IVORY,
+    );
+}
+
 /// The question, over everything (`Volver.dc.html`): the screen dimmed, and
-/// a panel asking "¿Volver a la configuración?" with its two buttons.
+/// a panel asking "¿Volver al menú?" with its two buttons.
 fn paint_question(painter: &Painter, screen: Rect) {
     let (l, s) = (question_layout(screen), design_scale(screen));
     painter.rect_filled(screen, 0.0, DIM);
@@ -1033,7 +1304,7 @@ fn paint_question(painter: &Painter, screen: Rect) {
         let font = super::font(size * s);
         painter.text(rect.center(), Align2::CENTER_CENTER, text, font, color);
     };
-    text(l.title, "¿Volver a la configuración?", 40.0, IVORY);
+    text(l.title, QUESTION_TITLE, 40.0, IVORY);
     let border = Stroke::new(1.0 * s, BUTTON_BORDER);
     painter.rect(
         l.back,
@@ -1042,7 +1313,7 @@ fn paint_question(painter: &Painter, screen: Rect) {
         border,
         StrokeKind::Inside,
     );
-    text(l.back, "Volver a la configuración", 24.0, IVORY);
+    text(l.back, BACK_TO_MENU, 24.0, IVORY);
     painter.rect_filled(l.stay, 10.0 * s, GOLD);
     text(l.stay, "Seguir con el evento", 26.0, PANEL);
 }
@@ -1061,6 +1332,149 @@ mod tests {
         assert!(
             (a.min - b.min).length() < 0.01 && (a.max - b.max).length() < 0.01,
             "{a:?} != {b:?}"
+        );
+    }
+
+    #[test]
+    fn the_hint_fades_in_stays_and_fades_out() {
+        let fade = |t: f32| hint_fade(t).map(|a| (a * 1000.0).round() / 1000.0);
+        assert_eq!(
+            [0.0, 0.2, 0.4, 5.0, 5.3].map(fade),
+            [Some(0.0), Some(0.5), Some(1.0), Some(1.0), Some(0.5)]
+        );
+        assert_eq!((fade(5.6), fade(9.0)), (None, None));
+    }
+
+    #[test]
+    fn the_hint_ends_at_once() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        for (corner, session, question) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ] {
+            let mut hint = CornerHint::default();
+            hint.start(t0);
+            assert_eq!(hint.update(at(1000), false, false, false), Some(1.0));
+            assert_eq!(hint.update(at(1100), corner, session, question), None);
+            assert_eq!(hint.update(at(1200), false, false, false), None);
+        }
+        let mut hint = CornerHint::default();
+        hint.start(t0);
+        assert_eq!(hint.update(at(5600), false, false, false), None);
+        assert_eq!(hint.since(), None);
+        // The next "Comenzar evento" shows it again; leaving the booth screen ends it.
+        hint.start(at(9000));
+        assert!(hint.update(at(9200), false, false, false).is_some());
+        hint.end();
+        assert_eq!(hint.since(), None);
+    }
+
+    #[test]
+    fn a_tap_the_entry_guard_ignores_keeps_the_hint() {
+        let t0 = Instant::now();
+        let mut hint = CornerHint::default();
+        hint.start(t0);
+        let half = t0 + Duration::from_millis(500);
+        assert!(!booth_accepts_press(t0, half));
+        assert_eq!(hint.update(half, false, false, false), Some(1.0));
+    }
+
+    /// The smallest and largest distance from `center` of the vertices
+    /// epaint makes of `shape`, without feathering.
+    fn painted_band(shape: &Shape, center: Pos2) -> (f32, f32) {
+        use eframe::egui::epaint::{Mesh, TessellationOptions, Tessellator};
+        let options = TessellationOptions {
+            feathering: false,
+            ..Default::default()
+        };
+        let mut tessellator = Tessellator::new(1.0, options, [1, 1], Vec::new());
+        let mut mesh = Mesh::default();
+        tessellator.tessellate_shape(shape.clone(), &mut mesh);
+        assert!(!mesh.vertices.is_empty());
+        mesh.vertices
+            .iter()
+            .map(|v| (v.pos - center).length())
+            .fold((f32::MAX, 0.0), |(lo, hi), d| (lo.min(d), hi.max(d)))
+    }
+
+    fn assert_band(shape: &Shape, center: Pos2, inner: f32, outer: f32) {
+        let (lo, hi) = painted_band(shape, center);
+        assert!(
+            (lo - inner).abs() < 0.05 && (hi - outer).abs() < 0.05,
+            "band {lo}..{hi}, expected {inner}..{outer}"
+        );
+    }
+
+    #[test]
+    fn the_hint_rings_are_the_mockups_bands() {
+        let c = Color32::WHITE;
+        for (screen, s) in [
+            (rect(0.0, 0.0, 1280.0, 720.0), 1.0),
+            (rect(0.0, 0.0, 1920.0, 1080.0), 1.5),
+        ] {
+            let l = hint_layout(screen, 99.0);
+            // The still ring: 76 wide, a 4 border, from radius 34 to 38.
+            let rings = hint_rings(&l, 48.0, [c; 3]);
+            assert_band(&rings[0], l.ring_center, 34.0 * s, 38.0 * s);
+            // The pulse at scale k: from 44k to 48k.
+            for k in [0.85, 1.0, 1.3] {
+                let rings = hint_rings(&l, 48.0 * k, [c; 3]);
+                assert_band(&rings[1], l.ring_center, 44.0 * k * s, 48.0 * k * s);
+            }
+        }
+    }
+
+    #[test]
+    fn the_countdown_track_and_arc_share_one_band() {
+        let center = pos2(100.0, 100.0);
+        let shapes = ring_shapes(center, 60.0, 6.0, 0.5);
+        assert_band(&shapes[0], center, 57.0, 63.0);
+        // The arc is the last shape: a line centered on the radius.
+        assert_band(shapes.last().unwrap(), center, 57.0, 63.0);
+    }
+
+    #[test]
+    fn the_ring_pulses_every_1_4_seconds() {
+        let close = |(r, a): (f32, f32), (er, ea): (f32, f32)| {
+            (r - er).abs() < 1e-3 && (a - ea).abs() < 1e-3
+        };
+        assert!(close(hint_pulse(0.0), (40.8, 0.9)));
+        assert!(close(hint_pulse(0.7), (57.0, 0.225)));
+        assert!(close(hint_pulse(1.4), (40.8, 0.9)));
+        assert!(close(hint_pulse(2.1), (57.0, 0.225)));
+    }
+
+    #[test]
+    fn the_hint_sits_at_the_top_right_corner() {
+        let l = hint_layout(rect(0.0, 0.0, 1280.0, 720.0), 99.0);
+        assert_eq!((l.ring_center, l.ring_radius), (pos2(1220.0, 60.0), 38.0));
+        assert_eq!(
+            l.arrow,
+            [
+                pos2(1060.0, 196.0),
+                pos2(1080.0, 140.0),
+                pos2(1128.0, 108.0),
+                pos2(1184.0, 96.0)
+            ]
+        );
+        assert_eq!(
+            l.head,
+            [pos2(1163.0, 89.0), pos2(1184.0, 96.0), pos2(1168.0, 111.0)]
+        );
+        assert_eq!(l.label, rect(893.0, 200.0, 360.0, 133.0));
+        let l = hint_layout(rect(0.0, 0.0, 1920.0, 1080.0), 148.5);
+        assert_eq!((l.ring_center, l.ring_radius), (pos2(1830.0, 90.0), 57.0));
+        assert_eq!(l.label, rect(1339.5, 300.0, 540.0, 199.5));
+        // Screens of other shapes: the hint follows the real corner.
+        assert_eq!(
+            hint_layout(rect(0.0, 0.0, 1280.0, 1024.0), 99.0).ring_center,
+            pos2(1220.0, 60.0)
+        );
+        assert_eq!(
+            hint_layout(rect(0.0, 0.0, 1600.0, 720.0), 99.0).ring_center,
+            pos2(1540.0, 60.0)
         );
     }
 
@@ -1283,15 +1697,38 @@ mod tests {
     }
 
     #[test]
+    fn the_picture_is_mirrored_wherever_the_camera_shows() {
+        use OnScreen::*;
+        for what in [Live, Frozen, Photo] {
+            assert!(mirrored(what, true), "{what:?}");
+        }
+        assert!(!mirrored(Print, true));
+        for what in [Live, Frozen, Photo, Print] {
+            assert!(!mirrored(what, false), "{what:?}");
+        }
+        // A whole photo, flipped.
+        assert_eq!(
+            crop_uv((0, 0, 1080, 1080), 1080, 1080, true),
+            Rect::from_min_max(pos2(1.0, 0.0), pos2(0.0, 1.0))
+        );
+    }
+
+    #[test]
+    fn the_way_back_is_called_the_menu() {
+        assert_eq!(
+            (QUESTION_TITLE, BACK_TO_MENU),
+            ("¿Volver al menú?", "Volver al menú")
+        );
+        assert_eq!(
+            RETRY_NOW,
+            "Se vuelve a intentar cada pocos segundos. Toca la pantalla para intentarlo ahora."
+        );
+    }
+
+    #[test]
     fn idle_prompt_counts_the_photos() {
-        assert_eq!(
-            idle_prompt(3),
-            "Presiona el botón o toca la pantalla para tomar 3 fotos"
-        );
-        assert_eq!(
-            idle_prompt(1),
-            "Presiona el botón o toca la pantalla para tomar una foto"
-        );
+        assert_eq!(idle_prompt(3), "Toca la pantalla para tomar 3 fotos");
+        assert_eq!(idle_prompt(1), "Toca la pantalla para tomar una foto");
     }
 
     #[test]

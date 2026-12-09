@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Confeti: más piezas</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Crimson+Pro:wght@400&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<main style="position: relative; width: 1280px; height: 720px; overflow: hidden; background: #0E3637; font-family: 'Crimson Pro', Georgia, serif; color: #F7EEDC">
+<div style="position: absolute; inset: 0">
+<dc-import name="FondoConfetiMas" piezas="{{ piezas }}" colores="{{ colores }}" rapidez="{{ rapidez }}" festejo="{{ festejo }}" hint-size="1280px,720px"></dc-import>
+</div>
+<div style="position: absolute; left: 390px; top: 60px; width: 500px; height: 500px; box-sizing: border-box; border: 3px solid #C7A34F; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55); overflow: hidden; background: #CFC4B8">
+<dc-import name="Camara" pose="{{ pose }}" hint-size="494px,494px"></dc-import>
+</div>
+<p style="position: absolute; left: 320px; top: 590px; width: 640px; margin: 0; text-align: center; font-size: 34px; line-height: 1.15; text-shadow: 0 2px 10px rgba(0, 0, 0, 0.7)">Toca la pantalla para tomar 3 fotos</p>
+</main>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"piezas":{"editor":"range","min":70,"max":300,"step":10,"default":210},"colores":{"editor":"enum","options":["Los de hoy","Más colores"],"default":"Más colores"},"rapidez":{"editor":"range","min":1,"max":2,"step":0.1,"default":1.4},"festejo":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":720}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      piezas: this.props.piezas ?? 210,
+      colores: this.props.colores ?? 'Más colores',
+      rapidez: this.props.rapidez ?? 1.4,
+      festejo: this.props.festejo ?? false,
+      pose: 1,
+    };
+  }
+}
+</script>
+</body>
+</html>
