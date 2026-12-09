@@ -466,7 +466,10 @@ start the program again.
 
 ## To check on the real booth
 
-These depend on the booth's hardware and can only be checked there:
+These depend on the booth's hardware and can only be checked there. Checks
+1 to 16 come from earlier versions and still apply: any of them not yet done
+on the booth is worth doing with this version. Checks 17 to 26 are new with
+this version.
 
 1. A print fills the 4x6 paper edge to edge when the printer is set to
    borderless photo paper. If not, the log has the page geometry Windows
@@ -474,17 +477,19 @@ These depend on the booth's hardware and can only be checked there:
    "Configuración".
 2. The beeps are audible. Sound goes to Windows' default output device, and
    a monitor without speakers may be the default.
-3. Canon's maintenance tool opens in front of the fullscreen program.
+3. "Mantenimiento de la impresora", in "Configuración", opens Canon's
+   maintenance tool in front of the fullscreen program.
 4. Printing works with the printer chosen by name and shows no dialog.
-5. Everything from the first version, which has never run on a booth: the
-   webcam opens at its best mode, and the guest button starts a session.
-6. ñ and accented letters typed on the booth's keyboard reach the text
-   fields.
+5. The webcam opens at its best mode: the log line "Using camera …" names
+   it, and the live view is sharp and smooth. A USB button or clicker, if
+   one is ever plugged in, starts the photos like a tap.
+6. With a physical keyboard plugged in, ñ and accented letters typed on it
+   reach the text fields (the on-screen keyboard has its own ñ and ´).
 7. Confetti and fireworks move smoothly on the booth's computer, and the
    curtain appears within a few seconds of "Comenzar evento".
-8. On a touchscreen, tapping a text field opens the program's keyboard,
-   Windows' own touch keyboard does not pop up over it, and several keys
-   tapped quickly with a finger each reach the field.
+8. On a touchscreen, tapping a text field opens the program's keyboard, and
+   Windows' own touch keyboard does not pop up over it (typing on it is
+   check 18).
 9. On a touchscreen, holding the top-right corner with a finger for 5
    seconds shows the question, and quick taps there still start photos.
 10. **"Reparar Windows":**
