@@ -973,10 +973,9 @@ fn show_printer(
     action
 }
 
-/// Draws a row of [`row_items`]: its label (22 points), «−», its value (26
-/// points, centered) and «+», the buttons enabled as `enabled` says, with the
-/// ids `ids`. Returns whether «−» and «+» were clicked. «Color de la
-/// impresión»'s rows are drawn this way.
+/// Draws a row of [`row_items`]: its label (22 points), then its steps.
+/// Returns whether «−» and «+» were clicked. «Color de la impresión»'s rows
+/// are drawn this way.
 pub(super) fn show_stepper(
     ui: &Ui,
     items: [Rect; 4],
@@ -986,16 +985,29 @@ pub(super) fn show_stepper(
     enabled: (bool, bool),
 ) -> (bool, bool) {
     let [label_at, down_at, value_at, up_at] = items;
-    let painter = ui.painter();
-    painter.text(
+    ui.painter().text(
         label_at.left_center(),
         Align2::LEFT_CENTER,
         label,
         font(22.0),
         IVORY,
     );
+    show_steps(ui, [down_at, value_at, up_at], ids, value, enabled)
+}
+
+/// Draws «−» (34 points), the value (26 points, centered) and «+», the
+/// buttons enabled as `enabled` says, with the ids `ids`. Returns whether
+/// «−» and «+» were clicked.
+pub(super) fn show_steps(
+    ui: &Ui,
+    items: [Rect; 3],
+    ids: (Id, Id),
+    value: &str,
+    enabled: (bool, bool),
+) -> (bool, bool) {
+    let [down_at, value_at, up_at] = items;
     let down = outline_button_enabled(ui, down_at, ids.0, "−", 34.0, 10.0, enabled.0);
-    painter.text(
+    ui.painter().text(
         value_at.center(),
         Align2::CENTER_CENTER,
         value,

@@ -41,6 +41,8 @@ mod event_screen;
 mod keyboard;
 mod maintenance;
 mod print_color;
+#[allow(dead_code)] // used from Task 6
+mod print_margins;
 mod touch;
 mod widgets;
 mod window;

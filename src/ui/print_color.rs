@@ -31,6 +31,17 @@ pub const TEST_SENT: &str =
     "Se mandó la prueba a la impresora. Si todavía falta, sube o baja otros 5 y prueba de nuevo.";
 pub const TEST_NO_PRINT: &str = "Todavía no hay impresiones para probar: toma primero una sesión.";
 
+pub const MARGINS_TEST_READY: &str =
+    "Imprime otra vez la última impresión con estos márgenes, para compararla con la anterior.";
+pub const MARGINS_TEST_SENT: &str = "Se mandó la prueba a la impresora. Si una orilla sigue cortada o con línea blanca, muévela otro medio milímetro y prueba de nuevo.";
+
+/// The page that shows the test print, which says how it went in its own words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TestPage {
+    Colors,
+    Margins,
+}
+
 /// Where the test print is: ready to start, on its way to the printer, or
 /// ended, and how.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,9 +52,14 @@ pub enum TestPrint {
 }
 
 impl TestPrint {
-    /// The text beside «Imprimir prueba», and its tone.
-    pub fn text(&self) -> (String, Tone) {
+    /// The text beside «Imprimir prueba» on `page`, and its tone.
+    pub fn text(&self, page: TestPage) -> (String, Tone) {
+        let margins = page == TestPage::Margins;
         match self {
+            TestPrint::Ready if margins => (MARGINS_TEST_READY.to_string(), Tone::Note),
+            TestPrint::Ended(TestPrintEnd::Sent) if margins => {
+                (MARGINS_TEST_SENT.to_string(), Tone::Good)
+            }
             TestPrint::Ready => (TEST_READY.to_string(), Tone::Note),
             TestPrint::Sending => (TEST_SENDING.to_string(), Tone::Note),
             TestPrint::Ended(TestPrintEnd::Sent) => (TEST_SENT.to_string(), Tone::Good),
@@ -247,7 +263,12 @@ pub(super) fn show_color_panel(
         PROGRAM_WIDTH,
         NOTE_ROWS,
     );
-    let test_text = text_galley(&measure, &[view.test.text()], TEXT_WIDTH, TEXT_ROWS);
+    let test_text = text_galley(
+        &measure,
+        &[view.test.text(TestPage::Colors)],
+        TEXT_WIDTH,
+        TEXT_ROWS,
+    );
     let name = name_galley(&measure, &view.name);
     let parts = ColorParts {
         note: note.size().y,
@@ -346,11 +367,13 @@ pub(super) fn cover_after_switch(ctx: &egui::Context, screen: Rect, presses: &Pr
 mod tests {
     use super::*;
     use crate::print::color::{Adjustment, PrintColors};
+    use crate::print::margins::Margins;
     use crate::ui::booth_screen::DIM;
     use crate::ui::maintenance::{
         Button, PANEL_WIDTH, PanelView, PrinterChoice, PrinterView, RepairView, painter_at,
         show_panel,
     };
+    use crate::ui::print_margins::{MarginsView, show_margins_panel};
     use crate::ui::widgets::{GOLD, GROUND};
     use eframe::egui::epaint::RectShape;
     use eframe::egui::{Color32, CornerRadius, Order, Painter, Pos2, Shape, pos2, vec2};
@@ -406,8 +429,33 @@ mod tests {
             ),
         ];
         for (state, text, tone) in cases {
-            assert_eq!(state.text(), (text.to_string(), tone));
+            assert_eq!(state.text(TestPage::Colors), (text.to_string(), tone));
         }
+    }
+
+    #[test]
+    fn the_margins_page_says_ready_and_sent_in_its_own_words() {
+        let ready = TestPrint::Ready;
+        assert_eq!(
+            ready.text(TestPage::Margins),
+            (MARGINS_TEST_READY.to_string(), Tone::Note)
+        );
+        let sent = TestPrint::Ended(TestPrintEnd::Sent);
+        assert_eq!(
+            sent.text(TestPage::Margins),
+            (MARGINS_TEST_SENT.to_string(), Tone::Good)
+        );
+        for other in [TestPrint::Sending, TestPrint::Ended(TestPrintEnd::NoPrint)] {
+            assert_eq!(other.text(TestPage::Margins), other.text(TestPage::Colors));
+        }
+        assert_eq!(
+            MARGINS_TEST_READY,
+            "Imprime otra vez la última impresión con estos márgenes, para compararla con la anterior."
+        );
+        assert_eq!(
+            MARGINS_TEST_SENT,
+            "Se mandó la prueba a la impresora. Si una orilla sigue cortada o con línea blanca, muévela otro medio milímetro y prueba de nuevo."
+        );
     }
 
     #[test]
@@ -591,9 +639,9 @@ mod tests {
             let p = painter_at(screen, pixels_per_point);
             for state in &states {
                 assert!(
-                    !text_galley(&p, &[state.text()], TEXT_WIDTH, TEXT_ROWS).elided,
+                    !text_galley(&p, &[state.text(TestPage::Colors)], TEXT_WIDTH, TEXT_ROWS).elided,
                     "{:?}",
-                    state.text()
+                    state.text(TestPage::Colors)
                 );
             }
             for (text, rows) in [(COLOR_NOTE, NOTE_ROWS), (COLORS_UNSAVED, 1)] {
@@ -788,20 +836,31 @@ mod tests {
         ctx.set_fonts(super::super::fonts());
         let (configuracion, printer) = fullest_configuracion();
         let color = view(TestPrint::Ready);
+        let margins_view = MarginsView {
+            name: "Canon G1010 series".into(),
+            margins: Margins::default(),
+            unsaved: false,
+            test: TestPrint::Ready,
+        };
         // «Configuración» opens from the event screen, then the color page
-        // replaces it, then «Configuración» comes back: half a second each.
-        let pages = [false, true, false].map(|colors| [colors; 30]).concat();
+        // replaces it, then «Configuración» comes back, then the margins page:
+        // half a second each.
+        let pages = [0, 1, 0, 2].map(|page| [page; 30]).concat();
         let frames: Vec<_> = pages
             .into_iter()
-            .map(|colors| {
+            .map(|page| {
                 let input = egui::RawInput {
                     screen_rect: Some(screen),
                     ..Default::default()
                 };
-                let output = ctx.run_ui(input, |ui| {
-                    if colors {
+                let output = ctx.run_ui(input, |ui| match page {
+                    1 => {
                         show_color_panel(ui.ctx(), screen, &color);
-                    } else {
+                    }
+                    2 => {
+                        show_margins_panel(ui.ctx(), screen, &margins_view, None);
+                    }
+                    _ => {
                         show_panel(ui.ctx(), screen, &configuracion, &printer);
                     }
                 });
@@ -818,7 +877,7 @@ mod tests {
         );
         // The first frame after a switch shows the next page whole: the screen
         // fully dimmed, the frame in its colors and where the page stays.
-        for first in [30, 60] {
+        for first in [30, 60, 90] {
             let (backdrop, frame) = &frames[first];
             assert_eq!(*backdrop, Some(DIM), "frame {first}");
             let frame = frame.as_ref().expect("the page's frame is painted");
@@ -832,5 +891,7 @@ mod tests {
         }
         let color_page = Rect::from_min_size(pos2(24.0, 57.0), vec2(1232.0, 606.0));
         assert_eq!(frames[30].1.as_ref().unwrap().rect, color_page);
+        let margins_page = Rect::from_min_size(pos2(24.0, 39.0), vec2(1232.0, 642.0));
+        assert_eq!(frames[90].1.as_ref().unwrap().rect, margins_page);
     }
 }

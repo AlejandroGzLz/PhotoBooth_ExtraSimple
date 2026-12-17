@@ -20,13 +20,11 @@ pub fn tidy_margin(value: f64) -> Option<f32> {
 }
 
 /// Whether «−» and «+» are enabled: off at 0 and at the largest margin.
-#[allow(dead_code)] // used from Task 5
 pub fn margin_buttons(mm: f32) -> (bool, bool) {
     (mm > 0.0, mm < MAX_MARGIN_MM)
 }
 
 /// The margin as the panel shows it: "0.0 mm" … "5.0 mm".
-#[allow(dead_code)] // used from Task 5
 pub fn margin_text(mm: f32) -> String {
     format!("{mm:.1} mm")
 }
@@ -55,7 +53,6 @@ impl Side {
     }
 
     /// The word on the margins page.
-    #[allow(dead_code)] // used from Task 5
     pub fn label(self) -> &'static str {
         match self {
             Side::Top => "Arriba",
