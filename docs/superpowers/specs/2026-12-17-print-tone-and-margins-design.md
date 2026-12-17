@@ -338,10 +338,14 @@ columns of rows. In points from the panel's top-left corner:
    its margins turn with it: the print's top margin goes on the page's right,
    its right margin at the page's bottom, its bottom margin on the page's
    left and its left margin at the page's top. «Arriba» is always the
-   print's top.
+   print's top. Each margin is converted where it lands on the page, so on
+   a turned print the top and bottom margins go across with `LOGPIXELSX`
+   and the left and right ones down with `LOGPIXELSY`.
 5. **Too little left:** when the margins leave less than half of the print's
    width or height (only on very small pages), the print goes without
    margins, as today, with a warning in the log naming the four margins.
+   The print's log line (point 6) then says `without margins, print at
+   (x, y) w x h px` in place of the margins (my call).
 6. **The log line of each print** keeps today's geometry and, in place of
    `margin M mm (a x b px)`, names the margins and where the print went:
    `margins top 1.5, bottom 3.0, left 1.5, right 3.0 mm, print at (18, 18)
@@ -404,7 +408,10 @@ top = 1.5
 - **Writing:** always the table form with all four sides (as decimals:
   `1.0`, `1.5`) and all seven colors, through a temporary file renamed over
   the old one, as today. Every adjusted printer is written, also when its
-  values are back at 0. One save writes the margins and the colors.
+  values are back at 0. A printer gets a margins table once its margins
+  have been adjusted (or read from the file) and a colors table once its
+  colors have, as today, so the file reads back as it was written (my
+  call). One save writes the margins and the colors.
 - **If saving fails,** the new value still applies until the program closes,
   and the margins page says so (decision 8), as the color page does for the
   colors. The two messages stay separate, and a save that succeeds clears
