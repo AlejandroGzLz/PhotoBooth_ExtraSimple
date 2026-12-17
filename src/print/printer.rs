@@ -101,31 +101,6 @@ pub fn margin_pixels(mm: f32, dpi: i32) -> i32 {
     (f64::from(mm) * f64::from(dpi) / 25.4).round() as i32
 }
 
-/// [`place_on_page`] on the area less `margin.0` pixels on the left and on
-/// the right and `margin.1` on the top and on the bottom, its offsets moved
-/// by the margin. `None` when that leaves less than half of the area's width
-/// or of its height.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn place_with_margin(
-    image: (u32, u32),
-    area: (i32, i32),
-    margin: (i32, i32),
-) -> Option<Placement> {
-    let (margin_x, margin_y) = (i64::from(margin.0.max(0)), i64::from(margin.1.max(0)));
-    let inner_w = i64::from(area.0) - 2 * margin_x;
-    let inner_h = i64::from(area.1) - 2 * margin_y;
-    if inner_w * 2 < i64::from(area.0) || inner_h * 2 < i64::from(area.1) {
-        return None;
-    }
-    // Both are at most the area's sides, so they fit in an i32.
-    let placement = place_on_page(image, (inner_w as i32, inner_h as i32));
-    Some(Placement {
-        x: placement.x + margin_x as i32,
-        y: placement.y + margin_y as i32,
-        ..placement
-    })
-}
-
 /// [`place_on_page`]'s place with the four margins applied, each moving only
 /// its own edge inward and converted where it lands on the page: across with
 /// `dpi.0`, down with `dpi.1`. Turned clockwise, the print's top margin goes
@@ -133,7 +108,7 @@ pub fn place_with_margin(
 /// margin on the page's left and its left margin at the page's top. An empty
 /// place is returned as it is. `None` when the margins leave less than half
 /// of the place's width or height.
-#[allow(dead_code)] // used from Task 3
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn place_with_margins(
     image: (u32, u32),
     area: (i32, i32),
@@ -180,7 +155,7 @@ pub fn place_with_margins(
 
 /// The end of the print's log line: the margins (or "without margins") and
 /// where the print went.
-#[allow(dead_code)] // used from Task 3
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn print_place_text(margins: Option<&Margins>, placement: &Placement) -> String {
     let start = match margins {
         Some(margins) => format!("margins {margins}"),
@@ -312,19 +287,18 @@ pub fn image_for<'a>(
 
 /// Sends a saved print to `target`: the print command gets the saved
 /// `file`, a chosen printer gets `image` (the same print) adjusted with
-/// `colors` through Windows, inside a margin of `margin_mm` on every side,
-/// and `Nowhere` does nothing.
+/// `colors` through Windows, inside `margins`, and `Nowhere` does nothing.
 pub fn send_print(
     target: &PrintTarget,
     file: &Path,
     image: &RgbImage,
-    margin_mm: f32,
+    margins: &Margins,
     colors: &PrintColors,
 ) -> anyhow::Result<()> {
     match target {
         PrintTarget::Command(command) => send_to_printer(command, file),
         PrintTarget::Printer(name) => {
-            print_directly(name, file, &image_for(target, image, colors), margin_mm)
+            print_directly(name, file, &image_for(target, image, colors), margins)
         }
         PrintTarget::Nowhere => Ok(()),
     }
@@ -343,12 +317,12 @@ pub enum TestPrintEnd {
     Failed { printer: String, reason: String },
 }
 
-/// Prints the newest saved print again on `printer`, with its margin and
+/// Prints the newest saved print again on `printer`, with its margins and
 /// colors, to see them on paper. Nothing is saved.
 pub fn print_test(
     output_dir: &Path,
     printer: &str,
-    margin_mm: f32,
+    margins: &Margins,
     colors: &PrintColors,
 ) -> TestPrintEnd {
     let Some(path) = newest_print(output_dir) else {
@@ -360,7 +334,7 @@ pub fn print_test(
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     log::info!(
-        "Test print: {} on {printer:?}, colors {colors}, margin {margin_mm} mm",
+        "Test print: {} on {printer:?}, colors {colors}, margins {margins}",
         path.display()
     );
     let image = match image::open(&path) {
@@ -377,7 +351,7 @@ pub fn print_test(
         &PrintTarget::Printer(printer.to_string()),
         &path,
         &image,
-        margin_mm,
+        margins,
         colors,
     ) {
         Ok(()) => {
@@ -396,10 +370,15 @@ pub fn print_test(
 }
 
 /// Prints `image` on the printer called `name`, listed in Windows' print
-/// queue under the saved file's name, inside a margin of `margin_mm`.
+/// queue under the saved file's name, inside `margins`.
 #[cfg(windows)]
-fn print_directly(name: &str, file: &Path, image: &RgbImage, margin_mm: f32) -> anyhow::Result<()> {
-    super::windows::print_image(name, &document_name(file), image, margin_mm)
+fn print_directly(
+    name: &str,
+    file: &Path,
+    image: &RgbImage,
+    margins: &Margins,
+) -> anyhow::Result<()> {
+    super::windows::print_image(name, &document_name(file), image, margins)
 }
 
 #[cfg(not(windows))]
@@ -407,7 +386,7 @@ fn print_directly(
     _name: &str,
     _file: &Path,
     _image: &RgbImage,
-    _margin_mm: f32,
+    _margins: &Margins,
 ) -> anyhow::Result<()> {
     bail!("imprimir directo solo funciona en Windows")
 }
@@ -750,7 +729,7 @@ mod tests {
             &PrintTarget::Printer("Canon".into()),
             &dir.path().join("p.jpg"),
             &RgbImage::new(4, 6),
-            1.0,
+            &Margins::uniform(1.0),
             &PrintColors::default(),
         )
         .unwrap_err();
@@ -802,7 +781,7 @@ mod tests {
         let end = print_test(
             dir.path(),
             "Canon G1010 series",
-            1.0,
+            &Margins::uniform(1.0),
             &PrintColors::default(),
         );
         assert_eq!(end, TestPrintEnd::NoPrint);
@@ -819,7 +798,7 @@ mod tests {
         let end = print_test(
             dir.path(),
             "Canon G1010 series",
-            1.0,
+            &Margins::uniform(1.0),
             &PrintColors::default(),
         );
         let TestPrintEnd::Unreadable { file, reason } = end else {
@@ -842,7 +821,7 @@ mod tests {
         let end = print_test(
             dir.path(),
             "Canon G1010 series",
-            1.0,
+            &Margins::uniform(1.0),
             &PrintColors::default(),
         );
         let TestPrintEnd::Failed { printer, reason } = end else {
@@ -860,7 +839,7 @@ mod tests {
                 &PrintTarget::Nowhere,
                 &dir.path().join("p.jpg"),
                 &RgbImage::new(4, 6),
-                0.0,
+                &Margins::uniform(0.0),
                 &PrintColors::default()
             )
             .is_ok()
@@ -888,53 +867,6 @@ mod tests {
             "PhotoBooth photobooth_20261204_210000_print.jpg"
         );
         assert_eq!(document_name(Path::new("..")), "PhotoBooth ..");
-    }
-
-    #[test]
-    fn no_margin_places_as_before() {
-        for (image, area) in [
-            ((1200, 1800), (1200, 1800)),
-            ((1200, 1800), (4760, 7200)),
-            ((1800, 1200), (1200, 1800)),
-            ((1200, 1800), (7200, 4760)),
-        ] {
-            assert_eq!(
-                place_with_margin(image, area, (0, 0)),
-                Some(place_on_page(image, area))
-            );
-        }
-    }
-
-    #[test]
-    fn a_margin_shrinks_and_centers() {
-        let placed = |x, y, width, height| {
-            Some(Placement {
-                rotate: false,
-                x,
-                y,
-                width,
-                height,
-            })
-        };
-        // 1 mm at 300 dpi.
-        assert_eq!(margin_pixels(1.0, 300), 12);
-        assert_eq!(
-            place_with_margin((1200, 1800), (1200, 1800), (12, 12)),
-            placed(12, 18, 1176, 1764)
-        );
-        // 1 mm at 600 dpi.
-        assert_eq!(margin_pixels(1.0, 600), 24);
-        assert_eq!(
-            place_with_margin((1200, 1800), (2400, 3600), (24, 24)),
-            placed(24, 36, 2352, 3528)
-        );
-    }
-
-    #[test]
-    fn a_margin_that_leaves_less_than_half_is_ignored() {
-        assert_eq!(place_with_margin((1200, 1800), (100, 150), (26, 0)), None);
-        assert!(place_with_margin((1200, 1800), (100, 150), (25, 0)).is_some());
-        assert_eq!(place_with_margin((1200, 1800), (100, 150), (0, 38)), None);
     }
 
     #[test]

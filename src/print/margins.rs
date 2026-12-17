@@ -77,7 +77,6 @@ pub struct Margins {
 
 impl Margins {
     /// The four sides at one margin; all 0 for NaN.
-    #[allow(dead_code)] // used from Task 3
     pub fn uniform(mm: f32) -> Margins {
         let mm = tidy_margin(f64::from(mm)).unwrap_or(0.0);
         Margins {

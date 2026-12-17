@@ -37,6 +37,7 @@ use crate::print::compose::EventText;
 use crate::print::layout::{
     Layout, Slot, TEXT_BOXES, decoration_color, template_files, template_label,
 };
+use crate::print::margins::Margins;
 use crate::print::printer::{
     PrintTarget, TestPrintEnd, default_printer, installed_printers, open_folder, open_maintenance,
     print_target, print_test,
@@ -1048,14 +1049,14 @@ impl PhotoboothApp {
             return;
         }
         let output_dir = self.output_dir.clone();
-        let margin = self.printers.margin(&name);
+        let margins = Margins::uniform(self.printers.margin(&name));
         let colors = self.printers.colors(&name);
         let printer = name.clone();
         let spawned = self.spawn_job(ctx, "test print", move |report| {
             report(Report::TestPrinted(print_test(
                 &output_dir,
                 &printer,
-                margin,
+                &margins,
                 &colors,
             )));
         });
