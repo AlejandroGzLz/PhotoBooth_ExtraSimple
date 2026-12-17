@@ -1,7 +1,7 @@
 # Print tone and margins per side: design
 
 - **Date:** 2026-12-17
-- **Status:** draft, for the owner's approval.
+- **Status:** approved by the owner on 2026-12-17.
 - **Builds on:** the [print color design](2026-12-09-print-color-design.md)
   (built on this branch, in the draft
   [PR #5](https://github.com/AlejandroGzLz/PhotoBooth_ExtraSimple/pull/5))

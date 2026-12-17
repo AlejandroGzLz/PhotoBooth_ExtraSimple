@@ -11,6 +11,11 @@
   <https://claude.ai/artifact/BMQYqYmupGC2DYRtjCTnBs>, page "Color de la
   impresión"; copies in [2026-12-04-backgrounds/](2026-12-04-backgrounds/)
   (decision 8).
+- **Extended by:** the
+  [print tone and margins design](2026-12-17-print-tone-and-margins-design.md)
+  (2026-12-17), in its decisions 1 and 2 (three more values), 4 (the margins'
+  new form), 5 («Configuración»'s bottom row and the two texts), 6 (the
+  panel's layout) and 7 (the shared test print and its "Sent" text).
 
 ## Intent and why
 
