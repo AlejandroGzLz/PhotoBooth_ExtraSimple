@@ -343,6 +343,25 @@ mod tests {
     }
 
     #[test]
+    fn odd_values_are_clamped_rounded_or_skipped() {
+        let text = "[margins_mm]\na = 1\nb = -2.0\nc = 7.3\nd = 1.26\ne = inf\nf = nan\ng = \"2\"\nh = true\n";
+        let (m, warnings) = PrinterSettings::from_toml(text).unwrap();
+        let mut expected = PrinterSettings::default();
+        for (name, steps) in [("a", 2), ("b", 0), ("c", 10), ("d", 3), ("e", 10)] {
+            for side in Side::ALL {
+                expected.step_margin(name, side, steps);
+            }
+        }
+        assert_eq!(m, expected);
+        assert_eq!(warnings.len(), 3, "{warnings:?}");
+        for name in ["\"f\"", "\"g\"", "\"h\""] {
+            assert!(warnings.iter().any(|w| w.contains(name)), "{warnings:?}");
+        }
+        let (m, warnings) = PrinterSettings::from_toml("margins_mm = 3\n").unwrap();
+        assert_eq!((m, warnings.len()), (PrinterSettings::default(), 1));
+    }
+
+    #[test]
     fn odd_margins_are_clamped_rounded_or_skipped() {
         let text = "[margins_mm]\na = 2.0\nb = nan\nc = \"2\"\nd = true\n\n[margins_mm.e]\ntop = 5.3\nbottom = -1\nleft = 1.26\nright = 1.24\n\n[margins_mm.f]\ntop = nan\nbottom = \"1\"\narriba = 2.0\nright = 1.5\n";
         let (settings, warnings) = PrinterSettings::from_toml(text).unwrap();
