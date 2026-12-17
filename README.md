@@ -131,6 +131,11 @@ Once, on the booth computer:
    preferences and never shows a print dialog.
 3. On the event screen, choose the printer under "Impresora". It is
    remembered for the next event.
+4. In the same printing preferences, on the "Mantenimiento" tab, open "Ver
+   estado de la impresora" and, in its "Opciones" menu, clear "Mostrar
+   siempre el trabajo actual" ("Always Display Current Job"). Left checked,
+   Canon's status monitor comes up at every print, and the booth's screen
+   flickers and shows the desktop for a moment before "Procesando…".
 
 With borderless set, the print fills the paper. With margins, nothing is
 cut off; the print just shrinks a little. A printer that cuts the print's
@@ -460,6 +465,11 @@ by hand from the day's `impresiones` folder.
 **"¡Listo! Recoge tu foto en la impresora." but no print.** The job is in
 Windows' print queue: a printer that is off or out of paper prints it later.
 Canon's status monitor may show its own messages.
+
+**The screen flickers and the desktop shows for a moment before
+"Procesando…".** Canon's status monitor is coming up at every print: clear
+its "Mostrar siempre el trabajo actual" (step 4 of
+[First setup of the printer](#first-setup-of-the-printer)).
 
 **The print does not fill the paper.** Set 10x15 cm photo paper and
 borderless printing in the printer's preferences (see
