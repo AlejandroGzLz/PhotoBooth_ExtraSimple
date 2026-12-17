@@ -595,13 +595,13 @@ Canon's own "Color/Intensidad" in "Preferencias de impresión" should be on
 
 These depend on the booth's hardware and can only be checked there. Checks
 1 to 26 come from earlier versions and still apply: any of them not yet done
-on the booth is worth doing with this version. Checks 27 to 32 are new with
-this version.
+on the booth is worth doing with this version. Checks 27 to 32 are from the
+print color version and 33 to 41 are new with this one.
 
 1. A print fills the 4x6 paper edge to edge when the printer is set to
    borderless photo paper. If not, the log has the page geometry Windows
-   reported. If the print's edges are cut, raise the printer's margin in
-   "Configuración".
+   reported. If the print's edges are cut, raise the margins in
+   "Configuración", "Márgenes de la impresión".
 2. The beeps are audible. Sound goes to Windows' default output device, and
    a monitor without speakers may be the default.
 3. "Mantenimiento de la impresora", in "Configuración", opens Canon's
@@ -670,9 +670,10 @@ this version.
     out twice, and "Listo" never presses what was under it.
 19. **Sloppy taps:** the other buttons also take them: the colors,
     "Comenzar evento", the panel's "−" and "+", and the question.
-20. **The margin:** print once with 0.0 mm and once with 1.0 mm on the Canon
-    G1010. With the right margin the whole print shows. The margin is still
-    there after closing and opening the program.
+20. **The margins:** in "Configuración", "Márgenes de la impresión", print
+    once with all four at 0.0 mm and once with all four at 1.0 mm on the
+    Canon G1010. With the right margins the whole print shows. The margins
+    are still there after closing and opening the program.
 21. **The icon:** on the desktop (the file and its shortcut), in the taskbar,
     in Alt+Tab and in the title bar.
 22. **The hint:** "Mantén presionada esta esquina para regresar al menú"
