@@ -20,7 +20,9 @@ use super::{
 };
 use crate::camera::CameraStatus;
 use crate::event::Background;
+use crate::print::color::PrintColors;
 use crate::print::compose::crop_to_shape;
+use crate::print::margins::Margins;
 use crate::session::Action;
 use crate::sound::Sound;
 
@@ -96,9 +98,11 @@ impl PhotoboothApp {
             let setup = self.setup.clone();
             let prints_dir = storage::prints_dir(&self.output_dir, setup.event_day);
             let target = print_target(&self.config.print_command, setup.printer.as_deref());
-            let margin_mm = match &target {
-                PrintTarget::Printer(name) => self.margins.get(name),
-                _ => 0.0,
+            let (margins, colors) = match &target {
+                PrintTarget::Printer(name) => {
+                    (self.printers.margins(name), self.printers.colors(name))
+                }
+                _ => (Margins::default(), PrintColors::default()),
             };
             let spawned = self.spawn_job(ctx, "print", move |report| {
                 let photos: Vec<RgbImage> =
@@ -123,11 +127,15 @@ impl PhotoboothApp {
                     sending,
                 });
                 if let (true, Ok(path)) = (sending, &saved) {
-                    let result = send_print(&target, path, &print, margin_mm).map_err(|e| {
-                        let message = print_error_message(&target, &format!("{e:#}"), path);
-                        log::error!("{message}");
-                        message
-                    });
+                    if let PrintTarget::Printer(name) = &target {
+                        log::info!("Printer {name:?}: colors {colors}");
+                    }
+                    let result =
+                        send_print(&target, path, &print, &margins, &colors).map_err(|e| {
+                            let message = print_error_message(&target, &format!("{e:#}"), path);
+                            log::error!("{message}");
+                            message
+                        });
                     report(Report::Printed { session, result });
                 }
             });

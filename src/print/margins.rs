@@ -1,12 +1,8 @@
-//! The margin of each printer, kept in `impresoras.toml`.
+//! The four margins of a printer, each from 0 to 5 mm in half millimeters,
+//! and the helpers the page and the file share.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::fmt;
 
-use anyhow::Context;
-
-/// The file, beside the program, that remembers the margins.
-pub const MARGINS_FILE: &str = "impresoras.toml";
 /// The largest margin, in millimeters.
 pub const MAX_MARGIN_MM: f32 = 5.0;
 /// How much one touch of the margin buttons moves it, in millimeters.
@@ -23,211 +19,185 @@ pub fn tidy_margin(value: f64) -> Option<f32> {
     Some(rounded as f32)
 }
 
-/// The margin of each printer, by the name Windows lists it with.
-#[derive(Debug, Clone, Default, PartialEq)]
+/// Whether «−» and «+» are enabled: off at 0 and at the largest margin.
+pub fn margin_buttons(mm: f32) -> (bool, bool) {
+    (mm > 0.0, mm < MAX_MARGIN_MM)
+}
+
+/// The margin as the panel shows it: "0.0 mm" … "5.0 mm".
+pub fn margin_text(mm: f32) -> String {
+    format!("{mm:.1} mm")
+}
+
+/// A side of the print. «Arriba» is always the print's top (the template's
+/// top), whichever way the page goes through the printer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+impl Side {
+    pub const ALL: [Side; 4] = [Side::Top, Side::Bottom, Side::Left, Side::Right];
+
+    /// The file's key and the log's word.
+    pub fn key(self) -> &'static str {
+        match self {
+            Side::Top => "top",
+            Side::Bottom => "bottom",
+            Side::Left => "left",
+            Side::Right => "right",
+        }
+    }
+
+    /// The word on the margins page.
+    pub fn label(self) -> &'static str {
+        match self {
+            Side::Top => "Arriba",
+            Side::Bottom => "Abajo",
+            Side::Left => "Izquierda",
+            Side::Right => "Derecha",
+        }
+    }
+}
+
+/// The four margins of a printer, in millimeters; each side is always tidy.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Margins {
-    mm: BTreeMap<String, f32>,
+    top: f32,
+    bottom: f32,
+    left: f32,
+    right: f32,
 }
 
 impl Margins {
-    /// The margin in millimeters; 0 for a printer never adjusted.
-    pub fn get(&self, printer: &str) -> f32 {
-        self.mm.get(printer).copied().unwrap_or(0.0)
-    }
-
-    /// Moves the margin by `steps` half millimeters, keeps it and returns it.
-    pub fn step(&mut self, printer: &str, steps: i32) -> f32 {
-        let moved = f64::from(self.get(printer)) + f64::from(steps) * f64::from(MARGIN_STEP_MM);
-        let margin = tidy_margin(moved).unwrap_or(0.0);
-        self.mm.insert(printer.to_string(), margin);
-        margin
-    }
-
-    /// Reads the file's text: the margins and a warning for each value skipped.
-    /// `Err` with the parser's message when the text is not TOML.
-    pub fn from_toml(text: &str) -> Result<(Margins, Vec<String>), String> {
-        let table: toml::Table = text.parse().map_err(|e: toml::de::Error| e.to_string())?;
-        let mut margins = Margins::default();
-        let mut warnings = Vec::new();
-        match table.get("margins_mm") {
-            None => {}
-            Some(toml::Value::Table(printers)) => {
-                for (name, value) in printers {
-                    let number = match value {
-                        toml::Value::Float(f) => Some(*f),
-                        toml::Value::Integer(i) => Some(*i as f64),
-                        _ => None,
-                    };
-                    match number.and_then(tidy_margin) {
-                        Some(mm) => {
-                            margins.mm.insert(name.clone(), mm);
-                        }
-                        None => warnings.push(format!(
-                            "{MARGINS_FILE}: the margin of \"{name}\" is not a number; skipped"
-                        )),
-                    }
-                }
-            }
-            Some(_) => warnings.push(format!(
-                "{MARGINS_FILE}: margins_mm is not a table; skipped"
-            )),
+    /// The four sides at one margin; all 0 for NaN.
+    pub fn uniform(mm: f32) -> Margins {
+        let mm = tidy_margin(f64::from(mm)).unwrap_or(0.0);
+        Margins {
+            top: mm,
+            bottom: mm,
+            left: mm,
+            right: mm,
         }
-        Ok((margins, warnings))
     }
 
-    /// One `[margins_mm]` table with every printer.
-    pub fn to_toml(&self) -> String {
-        let printers: toml::Table = self
-            .mm
-            .iter()
-            .map(|(name, mm)| (name.clone(), toml::Value::Float(f64::from(*mm))))
-            .collect();
-        let mut table = toml::Table::new();
-        table.insert("margins_mm".into(), toml::Value::Table(printers));
-        toml::to_string(&table).expect("a table of numbers always encodes")
+    pub fn get(&self, side: Side) -> f32 {
+        match side {
+            Side::Top => self.top,
+            Side::Bottom => self.bottom,
+            Side::Left => self.left,
+            Side::Right => self.right,
+        }
     }
 
-    /// The margins in `path`. A missing file is no margins and no warning; a
-    /// file that cannot be read or is not TOML is no margins and a warning.
-    pub fn load(path: &Path) -> (Margins, Vec<String>) {
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return (Margins::default(), vec![]);
+    fn slot(&mut self, side: Side) -> &mut f32 {
+        match side {
+            Side::Top => &mut self.top,
+            Side::Bottom => &mut self.bottom,
+            Side::Left => &mut self.left,
+            Side::Right => &mut self.right,
+        }
+    }
+
+    /// Moves a side by `steps` half millimeters, stopping at 0 and 5, and
+    /// returns it.
+    pub fn step(&mut self, side: Side, steps: i32) -> f32 {
+        let moved = f64::from(self.get(side)) + f64::from(steps) * f64::from(MARGIN_STEP_MM);
+        let tidy = tidy_margin(moved).unwrap_or(0.0);
+        *self.slot(side) = tidy;
+        tidy
+    }
+
+    /// Keeps `value` as a side's margin, tidied. `false`, changing nothing,
+    /// for NaN.
+    pub fn set(&mut self, side: Side, value: f64) -> bool {
+        match tidy_margin(value) {
+            Some(mm) => {
+                *self.slot(side) = mm;
+                true
             }
-            Err(e) => {
-                let warning = format!("{MARGINS_FILE}: could not read {}: {e}", path.display());
-                return (Margins::default(), vec![warning]);
-            }
-        };
-        Margins::from_toml(&text).unwrap_or_else(|e| {
-            let warning = format!("{MARGINS_FILE}: {} is not valid TOML: {e}", path.display());
-            (Margins::default(), vec![warning])
-        })
+            None => false,
+        }
     }
+}
 
-    /// Writes a temporary file next to `path` and renames it over the old one,
-    /// so a crash never leaves half a file.
-    pub fn save(&self, path: &Path) -> anyhow::Result<()> {
-        let mut temporary = path.as_os_str().to_owned();
-        temporary.push(".tmp");
-        let temporary = PathBuf::from(temporary);
-        std::fs::write(&temporary, self.to_toml())
-            .with_context(|| format!("could not write {}", temporary.display()))?;
-        std::fs::rename(&temporary, path)
-            .with_context(|| format!("could not replace {}", path.display()))
+impl fmt::Display for Margins {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "top {:.1}, bottom {:.1}, left {:.1}, right {:.1} mm",
+            self.top, self.bottom, self.left, self.right
+        )
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    #[test]
-    fn a_printer_never_adjusted_has_no_margin() {
-        assert_eq!(Margins::default().get("Canon G1010 series"), 0.0);
+    /// Margins with the four sides as the file would set them: top, bottom, left, right.
+    pub(crate) fn sides(mm: [f64; 4]) -> Margins {
+        let mut margins = Margins::default();
+        for (side, value) in Side::ALL.into_iter().zip(mm) {
+            assert!(margins.set(side, value));
+        }
+        margins
     }
 
     #[test]
-    fn steps_are_half_millimeters_from_0_to_5() {
-        let mut m = Margins::default();
+    fn the_margin_buttons_stop_at_the_ends() {
         assert_eq!(
-            [1, 1, -1, -3, 20, 1].map(|steps| m.step("Canon", steps)),
+            [0.0, 0.5, 4.5, 5.0].map(margin_buttons),
+            [(false, true), (true, true), (true, true), (true, false)]
+        );
+        assert_eq!(
+            [0.0, 1.5, 5.0].map(margin_text),
+            ["0.0 mm", "1.5 mm", "5.0 mm"]
+        );
+    }
+
+    #[test]
+    fn each_side_steps_by_half_millimeters_from_0_to_5() {
+        let mut margins = Margins::default();
+        assert_eq!(
+            [1, 1, -1, -3, 20, 1].map(|steps| margins.step(Side::Bottom, steps)),
             [0.5, 1.0, 0.5, 0.0, 5.0, 5.0]
         );
-        assert_eq!((m.get("Canon"), m.get("Epson")), (5.0, 0.0));
-    }
-
-    #[test]
-    fn the_file_reads_as_the_design_shows() {
-        let (m, warnings) =
-            Margins::from_toml("[margins_mm]\n\"Canon G1010 series\" = 1.0\n").unwrap();
-        assert_eq!((m.get("Canon G1010 series"), warnings.len()), (1.0, 0));
-        let text = m.to_toml();
-        assert!(
-            text.contains("[margins_mm]") && text.contains("\"Canon G1010 series\" = 1.0"),
-            "{text}"
-        );
-    }
-
-    #[test]
-    fn printer_names_round_trip_whatever_their_characters() {
-        let names = [
-            "Canon G1010 series",
-            "Impresora de María (copia 1)",
-            "HP \"Sala\" [2]",
-            "EPSON L8050 Series.Fotos",
-            "a=b # c",
-        ];
-        let mut m = Margins::default();
-        for (steps, name) in (1..).zip(names) {
-            m.step(name, steps);
-        }
-        assert_eq!(Margins::from_toml(&m.to_toml()).unwrap(), (m, vec![]));
-    }
-
-    #[test]
-    fn odd_values_are_clamped_rounded_or_skipped() {
-        let text = "[margins_mm]\na = 1\nb = -2.0\nc = 7.3\nd = 1.26\ne = inf\nf = nan\ng = \"2\"\nh = true\n";
-        let (m, warnings) = Margins::from_toml(text).unwrap();
-        let mut expected = Margins::default();
-        for (name, steps) in [("a", 2), ("b", 0), ("c", 10), ("d", 3), ("e", 10)] {
-            expected.step(name, steps);
-        }
-        assert_eq!(m, expected);
-        assert_eq!(warnings.len(), 3, "{warnings:?}");
-        for name in ["\"f\"", "\"g\"", "\"h\""] {
-            assert!(warnings.iter().any(|w| w.contains(name)), "{warnings:?}");
-        }
-        let (m, warnings) = Margins::from_toml("margins_mm = 3\n").unwrap();
-        assert_eq!((m, warnings.len()), (Margins::default(), 1));
-    }
-
-    #[test]
-    fn a_missing_file_gives_no_margins_and_no_warning() {
-        let dir = tempfile::tempdir().unwrap();
         assert_eq!(
-            Margins::load(&dir.path().join(MARGINS_FILE)),
-            (Margins::default(), vec![])
+            Side::ALL.map(|side| margins.get(side)),
+            [0.0, 5.0, 0.0, 0.0]
         );
+        assert!(!margins.set(Side::Top, f64::NAN) && margins.get(Side::Top) == 0.0);
     }
 
     #[test]
-    fn an_invalid_or_unreadable_file_gives_no_margins_and_a_warning() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(MARGINS_FILE);
-        std::fs::write(&path, "[margins_mm\n").unwrap();
-        let (m, warnings) = Margins::load(&path);
-        assert_eq!((m, warnings.len()), (Margins::default(), 1));
-        assert!(warnings[0].contains(MARGINS_FILE), "{warnings:?}");
-        let folder = dir.path().join("carpeta");
-        std::fs::create_dir(&folder).unwrap();
-        let (m, warnings) = Margins::load(&folder);
-        assert_eq!((m, warnings.len()), (Margins::default(), 1));
+    fn one_margin_becomes_four_equal_sides() {
+        assert_eq!(
+            Side::ALL.map(|side| Margins::uniform(2.0).get(side)),
+            [2.0; 4]
+        );
+        assert_eq!(Margins::uniform(1.26), sides([1.5; 4]));
+        assert_eq!(Margins::uniform(7.0), sides([5.0; 4]));
+        assert_eq!(Margins::uniform(f32::NAN), Margins::default());
     }
 
     #[test]
-    fn a_save_writes_every_margin_through_a_temporary_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(MARGINS_FILE);
-        let mut m = Margins::default();
-        m.step("Canon G1010 series", 2);
-        m.save(&path).unwrap();
-        m.step("EPSON L8050 Series", 1);
-        m.save(&path).unwrap();
-        assert_eq!(Margins::load(&path), (m, vec![]));
-        assert!(!dir.path().join("impresoras.toml.tmp").exists());
-    }
-
-    #[test]
-    fn a_save_that_fails_says_so_and_keeps_the_margin() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut m = Margins::default();
-        m.step("Canon G1010 series", 2);
-        let error = m
-            .save(&dir.path().join("no-existe").join(MARGINS_FILE))
-            .unwrap_err();
-        assert!(format!("{error:#}").contains(MARGINS_FILE), "{error:#}");
-        assert_eq!(m.get("Canon G1010 series"), 1.0);
+    fn the_log_and_the_page_name_the_four_sides() {
+        assert_eq!(
+            sides([1.5, 3.0, 1.5, 3.0]).to_string(),
+            "top 1.5, bottom 3.0, left 1.5, right 3.0 mm"
+        );
+        assert_eq!(
+            Margins::default().to_string(),
+            "top 0.0, bottom 0.0, left 0.0, right 0.0 mm"
+        );
+        assert_eq!(Side::ALL.map(Side::key), ["top", "bottom", "left", "right"]);
+        assert_eq!(
+            Side::ALL.map(Side::label),
+            ["Arriba", "Abajo", "Izquierda", "Derecha"]
+        );
     }
 }

@@ -1,8 +1,11 @@
 //! The «Configuración» panel on the event screen. «Impresora»: the chosen
-//! printer's margin and its maintenance. «Programa»: which buttons are
+//! printer's maintenance. «Programa»: which buttons are
 //! enabled, which texts show, one program job at a time, the repair's
 //! confirmation and its events, and the leftover retries. Then the panel's
-//! layout and its drawing.
+//! layout and its drawing, whose pieces (the frame, the title, the rows, the
+//! button at the bottom right and the sizes) «Color de la impresión»
+//! (`print_color.rs`) and «Márgenes de la impresión» (`print_margins.rs`), the
+//! panel's two other pages, share.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -17,7 +20,6 @@ use super::booth_screen::DIM;
 use super::event_screen::{CAMERA_READY, ERROR, NOTE};
 use super::font;
 use super::widgets::{GOLD, GROUND, IVORY, gold_button, outline_button_enabled};
-use crate::print::margins::{MAX_MARGIN_MM, Margins};
 use crate::print::printer::PrintTarget;
 use crate::program::{CheckMessage, Tone};
 use crate::repair::RepairError;
@@ -35,13 +37,8 @@ pub const REPAIR_ENDED: &str =
     "Se cerró la ventana de la reparación. Si llegó a «Listo», reinicia la computadora.";
 pub const REPAIR_REFUSED: &str = "Windows no dio permiso, así que la reparación no empezó.";
 
-pub const MARGIN_NOTE: &str =
-    "Si la impresora corta las orillas de la foto, súbelo de medio en medio milímetro.";
-pub const MARGIN_UNSAVED: &str = "No se pudo guardar el margen; se usará hasta cerrar el programa.";
-pub const NO_PRINTER_MARGIN: &str =
-    "No hay una impresora elegida. Elige una en la pantalla del evento para ajustar su margen.";
-pub const COMMAND_MARGIN: &str =
-    "Se imprime con el comando de impresión de photobooth.toml, así que el margen no aplica.";
+pub const NO_PRINTER_TEXT: &str = "No hay una impresora elegida. Elige una en la pantalla del evento para ajustar sus márgenes y su color.";
+pub const COMMAND_TEXT: &str = "Se imprime con el comando de impresión de photobooth.toml, así que los márgenes y el color no aplican.";
 pub const QUICK_CLEANING_TIP: &str = "Limpieza rápida sin computadora: mantén presionado el botón REANUDAR/CANCELAR de la impresora y suéltalo cuando la luz de alarma parpadee 1 vez.";
 
 /// How many times the leftovers are tried in all (the startup job's try is the first).
@@ -111,9 +108,21 @@ enum RepairStage {
     Running,
 }
 
+/// The pages of the panel; each one replaces the others on screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelPage {
+    Configuracion,
+    /// «Color de la impresión».
+    Colors,
+    /// «Márgenes de la impresión».
+    Margins,
+}
+
 pub struct MaintenancePanel {
     version: Option<String>,
     open: bool,
+    /// The page that shows.
+    page: PanelPage,
     job: Option<ProgramJob>,
     result: Option<Vec<(String, Tone)>>,
     offer: bool,
@@ -135,6 +144,7 @@ impl MaintenancePanel {
         MaintenancePanel {
             version,
             open: false,
+            page: PanelPage::Configuracion,
             job: None,
             result: None,
             offer: false,
@@ -151,8 +161,24 @@ impl MaintenancePanel {
         self.open
     }
 
+    /// Opens the panel on «Configuración».
     pub fn open(&mut self) {
         self.open = true;
+        self.page = PanelPage::Configuracion;
+    }
+
+    /// Switches to another page; the panel stays open.
+    pub fn show(&mut self, page: PanelPage) {
+        self.page = page;
+    }
+
+    /// Back from a page to «Configuración».
+    pub fn back(&mut self) {
+        self.page = PanelPage::Configuracion;
+    }
+
+    pub fn page(&self) -> PanelPage {
+        self.page
     }
 
     /// Closes the panel; refused (`false`) while a reinstall runs.
@@ -325,63 +351,44 @@ pub fn check_failure(reason: &str) -> CheckMessage {
     }
 }
 
-/// What «Impresora» says about the margin of the printer prints go to.
-#[derive(Debug, Clone, PartialEq)]
-pub enum MarginView {
+/// Where the prints go, as «Impresora» tells it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrinterChoice {
     /// A printer chosen on the event screen, with no print command: its name
-    /// and margin show. `unsaved` while the last save of a margin failed.
-    Printer {
-        name: String,
-        mm: f32,
-        unsaved: bool,
-    },
+    /// shows.
+    Printer(String),
     /// «No imprimir» is chosen.
     NoPrinter,
     /// The print command of `photobooth.toml` wins over the chosen printer.
     Command,
 }
 
-/// The margin as the event screen's choice and the print command leave it.
-pub fn margin_view(target: &PrintTarget, margins: &Margins, unsaved: bool) -> MarginView {
+/// The choice as the event screen's choice and the print command leave it.
+pub fn printer_choice(target: &PrintTarget) -> PrinterChoice {
     match target {
-        PrintTarget::Printer(name) => MarginView::Printer {
-            name: name.clone(),
-            mm: margins.get(name),
-            unsaved,
-        },
-        PrintTarget::Nowhere => MarginView::NoPrinter,
-        PrintTarget::Command(_) => MarginView::Command,
+        PrintTarget::Printer(name) => PrinterChoice::Printer(name.clone()),
+        PrintTarget::Nowhere => PrinterChoice::NoPrinter,
+        PrintTarget::Command(_) => PrinterChoice::Command,
     }
 }
 
-impl MarginView {
-    /// The text under the margin row, or in its place, and its tone. A failed
-    /// save takes the note's place.
-    pub fn note(&self) -> (&'static str, Tone) {
+impl PrinterChoice {
+    /// The text that says why there is nothing to adjust, shown as a note;
+    /// none for a printer.
+    pub fn text(&self) -> Option<&'static str> {
         match self {
-            MarginView::Printer { unsaved: false, .. } => (MARGIN_NOTE, Tone::Note),
-            MarginView::Printer { unsaved: true, .. } => (MARGIN_UNSAVED, Tone::Problem),
-            MarginView::NoPrinter => (NO_PRINTER_MARGIN, Tone::Note),
-            MarginView::Command => (COMMAND_MARGIN, Tone::Note),
+            PrinterChoice::Printer(_) => None,
+            PrinterChoice::NoPrinter => Some(NO_PRINTER_TEXT),
+            PrinterChoice::Command => Some(COMMAND_TEXT),
         }
     }
 }
 
-/// Whether «−» and «+» are enabled: off at 0 and at the largest margin.
-pub fn margin_buttons(mm: f32) -> (bool, bool) {
-    (mm > 0.0, mm < MAX_MARGIN_MM)
-}
-
-/// The margin as the panel shows it: "0.0 mm" … "5.0 mm".
-pub fn margin_text(mm: f32) -> String {
-    format!("{mm:.1} mm")
-}
-
-/// What «Impresora» shows; it comes from the event screen and the margins,
-/// not from the panel's jobs.
+/// What «Impresora» shows; it comes from the event screen, not from the
+/// panel's jobs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PrinterView {
-    pub margin: MarginView,
+    pub choice: PrinterChoice,
     /// Whether «Mantenimiento de la impresora» and the tip show (Windows).
     pub maintenance: bool,
     /// Why the printer's maintenance did not open.
@@ -411,9 +418,7 @@ pub const TITLE_HEIGHT: f32 = 44.0;
 pub const HEADING_HEIGHT: f32 = 31.0;
 pub const NAME_HEIGHT: f32 = 24.0;
 pub const VERSION_HEIGHT: f32 = 22.0;
-/// The margin row: «Margen», «−», the value and «+», `MARGIN_GAP` apart.
-pub const MARGIN_LABEL_WIDTH: f32 = 70.0;
-pub const MARGIN_VALUE_WIDTH: f32 = 104.0;
+/// Between the items of a row of [`row_items`].
 pub const MARGIN_GAP: f32 = 10.0;
 /// «Cancelar», beside «Empezar la reparación».
 pub const SHORT_BUTTON_WIDTH: f32 = 200.0;
@@ -483,10 +488,11 @@ pub struct PanelParts {
 
 /// Which of «Impresora»'s items show, with the texts' measured heights.
 pub struct PrinterParts {
-    /// A printer is chosen: its name and the margin row show.
+    /// A printer is chosen: its name shows.
     pub chosen: bool,
-    /// The note under the margin row, or the text in its place.
-    pub text: f32,
+    /// The text that says why there is nothing to adjust; only without a
+    /// printer, in the name's place.
+    pub text: Option<f32>,
     /// «Mantenimiento de la impresora» and what goes under it (Windows).
     pub maintenance: Option<MaintenanceParts>,
 }
@@ -509,6 +515,10 @@ pub struct PanelLayout {
     pub check_text: Rect,
     pub reinstall: Option<Rect>,
     pub reinstall_text: Option<Rect>,
+    /// «Color de la impresión», in «Cerrar»'s row; only with a printer chosen.
+    pub colors: Option<Rect>,
+    /// «Márgenes de la impresión», beside «Color de la impresión».
+    pub margins: Option<Rect>,
     pub repair: Option<Rect>,
     pub repair_text: Option<Rect>,
     pub start_repair: Option<Rect>,
@@ -520,11 +530,7 @@ pub struct PanelLayout {
 pub struct PrinterLayout {
     pub heading: Rect,
     pub name: Option<Rect>,
-    pub margin_label: Option<Rect>,
-    pub margin_down: Option<Rect>,
-    pub margin_value: Option<Rect>,
-    pub margin_up: Option<Rect>,
-    pub text: Rect,
+    pub text: Option<Rect>,
     pub maintenance: Option<Rect>,
     pub error: Option<Rect>,
     pub tip: Option<Rect>,
@@ -536,11 +542,7 @@ impl PrinterLayout {
         PrinterLayout {
             heading: at(self.heading),
             name: self.name.map(at),
-            margin_label: self.margin_label.map(at),
-            margin_down: self.margin_down.map(at),
-            margin_value: self.margin_value.map(at),
-            margin_up: self.margin_up.map(at),
-            text: at(self.text),
+            text: self.text.map(at),
             maintenance: self.maintenance.map(at),
             error: self.error.map(at),
             tip: self.tip.map(at),
@@ -556,13 +558,7 @@ pub fn panel_layout(screen: Rect, parts: &PanelParts) -> PanelLayout {
     let rect = |x: f32, y: f32, width: f32, height: f32| {
         Rect::from_min_size(pos2(x, y), vec2(width, height))
     };
-    let title = rect(
-        PADDING_X,
-        PADDING_Y,
-        PANEL_WIDTH - 2.0 * PADDING_X,
-        TITLE_HEIGHT,
-    );
-    let top = title.bottom() + GAP;
+    let (title, top) = panel_top();
     let (printer, printer_bottom) = printer_layout(top, &parts.printer);
 
     let x = PADDING_X + PRINTER_WIDTH + COLUMN_GAP;
@@ -573,21 +569,8 @@ pub fn panel_layout(screen: Rect, parts: &PanelParts) -> PanelLayout {
         y = version.bottom() + ITEM_GAP;
         version
     });
-    // A button with its text beside it, both centered on the row.
     let row = |text_height: f32, y: &mut f32| {
-        let height = text_height.max(BUTTON_HEIGHT);
-        let button = rect(
-            x,
-            *y + (height - BUTTON_HEIGHT) / 2.0,
-            BUTTON_WIDTH,
-            BUTTON_HEIGHT,
-        );
-        let text = rect(
-            x + BUTTON_WIDTH + TEXT_GAP,
-            *y + (height - text_height) / 2.0,
-            TEXT_WIDTH,
-            text_height,
-        );
+        let (button, text, height) = button_row(x, *y, text_height);
         *y += height + ROW_GAP;
         (button, text)
     };
@@ -609,17 +592,23 @@ pub fn panel_layout(screen: Rect, parts: &PanelParts) -> PanelLayout {
     };
     let program_bottom = y - ROW_GAP;
 
-    let close = rect(
-        PANEL_WIDTH - PADDING_X - CLOSE_WIDTH,
-        printer_bottom.max(program_bottom) + GAP,
-        CLOSE_WIDTH,
-        BUTTON_HEIGHT,
-    );
-    let size = vec2(PANEL_WIDTH, close.bottom() + PADDING_Y);
-    let origin = (screen.center() - size / 2.0).to_vec2();
+    let (close, panel) = panel_bottom(screen, printer_bottom.max(program_bottom));
+    let colors = parts.printer.chosen.then(|| {
+        Rect::from_min_size(
+            pos2(PADDING_X, close.top()),
+            vec2(PRINTER_WIDTH, BUTTON_HEIGHT),
+        )
+    });
+    let margins = parts.printer.chosen.then(|| {
+        Rect::from_min_size(
+            pos2(PADDING_X + PRINTER_WIDTH + COLUMN_GAP, close.top()),
+            vec2(PRINTER_WIDTH, BUTTON_HEIGHT),
+        )
+    });
+    let origin = panel.min.to_vec2();
     let place = |r: Rect| r.translate(origin);
     PanelLayout {
-        panel: Rect::from_min_size(origin.to_pos2(), size),
+        panel,
         title: place(title),
         printer: printer.translate(origin),
         program_heading: place(program_heading),
@@ -628,6 +617,8 @@ pub fn panel_layout(screen: Rect, parts: &PanelParts) -> PanelLayout {
         check_text: place(check_text),
         reinstall: reinstall.map(|(button, _)| place(button)),
         reinstall_text: reinstall.map(|(_, text)| place(text)),
+        colors: colors.map(place),
+        margins: margins.map(place),
         repair: repair.map(|(button, _)| place(button)),
         repair_text: repair.map(|(_, text)| place(text)),
         start_repair: start_repair.map(place),
@@ -647,8 +638,7 @@ fn printer_layout(top: f32, parts: &PrinterParts) -> (PrinterLayout, f32) {
     };
     let heading = item(HEADING_HEIGHT);
     let name = parts.chosen.then(|| item(NAME_HEIGHT));
-    let margin = parts.chosen.then(|| margin_items(item(BUTTON_HEIGHT)));
-    let text = item(parts.text);
+    let text = parts.text.map(&mut item);
     let (maintenance, error, tip) = match parts.maintenance {
         Some(MaintenanceParts { error, tip }) => {
             let button = item(BUTTON_HEIGHT);
@@ -657,15 +647,9 @@ fn printer_layout(top: f32, parts: &PrinterParts) -> (PrinterLayout, f32) {
         }
         None => (None, None, None),
     };
-    let [margin_label, margin_down, margin_value, margin_up] =
-        margin.map_or([None; 4], |items| items.map(Some));
     let layout = PrinterLayout {
         heading,
         name,
-        margin_label,
-        margin_down,
-        margin_value,
-        margin_up,
         text,
         maintenance,
         error,
@@ -674,32 +658,72 @@ fn printer_layout(top: f32, parts: &PrinterParts) -> (PrinterLayout, f32) {
     (layout, y - ITEM_GAP)
 }
 
-/// The margin row's «Margen», «−», value and «+», left to right,
-/// `MARGIN_GAP` apart; the buttons are square.
-fn margin_items(row: Rect) -> [Rect; 4] {
+/// A row's four items, left to right, `MARGIN_GAP` apart, each as wide as
+/// `widths` says and as tall as `row`: a label, «−», the value and «+».
+/// «Color de la impresión»'s rows are made of them.
+pub fn row_items(row: Rect, widths: [f32; 4]) -> [Rect; 4] {
     let mut x = row.left();
-    [
-        MARGIN_LABEL_WIDTH,
-        BUTTON_HEIGHT,
-        MARGIN_VALUE_WIDTH,
-        BUTTON_HEIGHT,
-    ]
-    .map(|width| {
+    widths.map(|width| {
         let item = Rect::from_min_size(pos2(x, row.top()), vec2(width, row.height()));
         x = item.right() + MARGIN_GAP;
         item
     })
 }
 
+/// A button at `x` and its text `TEXT_GAP` beside it, both centered on a row
+/// from `top` as tall as the taller of the two: «Programa»'s rows and
+/// «Imprimir prueba»'s. Returns the button, the text and the row's height.
+pub fn button_row(x: f32, top: f32, text_height: f32) -> (Rect, Rect, f32) {
+    let height = text_height.max(BUTTON_HEIGHT);
+    let button = Rect::from_min_size(
+        pos2(x, top + (height - BUTTON_HEIGHT) / 2.0),
+        vec2(BUTTON_WIDTH, BUTTON_HEIGHT),
+    );
+    let text = Rect::from_min_size(
+        pos2(
+            x + BUTTON_WIDTH + TEXT_GAP,
+            top + (height - text_height) / 2.0,
+        ),
+        vec2(TEXT_WIDTH, text_height),
+    );
+    (button, text, height)
+}
+
+/// A panel's title, relative to the panel's top-left corner, and where its
+/// columns start, `GAP` under it.
+pub fn panel_top() -> (Rect, f32) {
+    let title = Rect::from_min_size(
+        pos2(PADDING_X, PADDING_Y),
+        vec2(PANEL_WIDTH - 2.0 * PADDING_X, TITLE_HEIGHT),
+    );
+    (title, title.bottom() + GAP)
+}
+
+/// A panel's bottom-right button («Cerrar», «Regresar») `GAP` under its
+/// columns, which end at `bottom`, and the panel itself, `PADDING_Y` under
+/// the button and centered on `screen`. The button is relative to the
+/// panel's top-left corner, as `bottom` is; the panel is on the screen.
+pub fn panel_bottom(screen: Rect, bottom: f32) -> (Rect, Rect) {
+    let button = Rect::from_min_size(
+        pos2(PANEL_WIDTH - PADDING_X - CLOSE_WIDTH, bottom + GAP),
+        vec2(CLOSE_WIDTH, BUTTON_HEIGHT),
+    );
+    let size = vec2(PANEL_WIDTH, button.bottom() + PADDING_Y);
+    (
+        button,
+        Rect::from_min_size(screen.center() - size / 2.0, size),
+    )
+}
+
 /// What the operator did in the panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelAction {
-    /// «−»: half a millimeter less margin.
-    MarginDown,
-    /// «+»: half a millimeter more margin.
-    MarginUp,
     /// «Mantenimiento de la impresora».
     PrinterMaintenance,
+    /// «Color de la impresión».
+    Colors,
+    /// «Márgenes de la impresión».
+    Margins,
     Check,
     Reinstall,
     /// "Reparar Windows": ask first.
@@ -715,7 +739,8 @@ pub enum PanelAction {
 struct PrinterTexts {
     /// The chosen printer's name.
     name: Option<Arc<Galley>>,
-    text: Arc<Galley>,
+    /// Why there is nothing to adjust, without a printer.
+    text: Option<Arc<Galley>>,
     error: Option<Arc<Galley>>,
     tip: Option<Arc<Galley>>,
 }
@@ -725,10 +750,9 @@ impl PrinterTexts {
         let galley = |text: &str, tone: Tone, rows: usize| {
             text_galley(painter, &[(text.to_string(), tone)], PRINTER_WIDTH, rows)
         };
-        let (note, tone) = printer.margin.note();
-        let name = match &printer.margin {
-            MarginView::Printer { name, .. } => Some(name_galley(painter, name)),
-            MarginView::NoPrinter | MarginView::Command => None,
+        let name = match &printer.choice {
+            PrinterChoice::Printer(name) => Some(name_galley(painter, name)),
+            PrinterChoice::NoPrinter | PrinterChoice::Command => None,
         };
         let error = printer
             .maintenance_error
@@ -737,7 +761,10 @@ impl PrinterTexts {
             .map(|error| galley(error, Tone::Problem, ERROR_ROWS));
         PrinterTexts {
             name,
-            text: galley(note, tone, TEXT_ROWS),
+            text: printer
+                .choice
+                .text()
+                .map(|text| galley(text, Tone::Note, TEXT_ROWS)),
             error,
             tip: printer
                 .maintenance
@@ -748,7 +775,7 @@ impl PrinterTexts {
     fn parts(&self) -> PrinterParts {
         PrinterParts {
             chosen: self.name.is_some(),
-            text: self.text.size().y,
+            text: self.text.as_ref().map(|text| text.size().y),
             maintenance: self.tip.as_ref().map(|tip| MaintenanceParts {
                 error: self.error.as_ref().map(|error| error.size().y),
                 tip: tip.size().y,
@@ -789,168 +816,165 @@ pub(super) fn show_panel(
         printer: printer_texts.parts(),
     };
     let layout = panel_layout(screen, &parts);
-    let id = Id::unique("maintenance panel");
-    let area = Modal::default_area(id).anchor(Align2::LEFT_TOP, layout.panel.min - screen.min);
-    let modal = Modal::new(id)
-        .backdrop_color(DIM)
-        .frame(Frame::NONE)
-        .area(area)
-        .show(ctx, |ui| {
-            // Takes the taps on the panel, so they are not taps on the backdrop.
-            let (panel, _) = ui.allocate_exact_size(layout.panel.size(), Sense::hover());
-            let shift = panel.min - layout.panel.min;
-            let at = |r: Rect| r.translate(shift);
-            let painter = ui.painter();
-            let corner = CornerRadius::from(14.0);
-            let shadow = Shadow {
-                offset: [0, 18],
-                blur: 50,
-                spread: 0,
-                color: Color32::from_black_alpha(166),
-            };
-            painter.add(shadow.as_shape(panel, corner));
-            painter.rect(
-                panel,
-                corner,
-                GROUND,
-                Stroke::new(2.0, GOLD),
-                StrokeKind::Inside,
-            );
+    let id = panel_id();
+    let (action, closing) = show_framed(ctx, screen, layout.panel, |ui, shift| {
+        let at = |r: Rect| r.translate(shift);
+        let painter = ui.painter();
+        painter.text(
+            at(layout.title).left_center(),
+            Align2::LEFT_CENTER,
+            "Configuración",
+            font(40.0),
+            IVORY,
+        );
+        for (rect, heading) in [
+            (layout.printer.heading, "Impresora"),
+            (layout.program_heading, "Programa"),
+        ] {
             painter.text(
-                at(layout.title).left_center(),
+                at(rect).left_center(),
                 Align2::LEFT_CENTER,
-                "Configuración",
-                font(40.0),
-                IVORY,
+                heading,
+                font(28.0),
+                HEADING,
             );
-            for (rect, heading) in [
-                (layout.printer.heading, "Impresora"),
-                (layout.program_heading, "Programa"),
-            ] {
-                painter.text(
-                    at(rect).left_center(),
-                    Align2::LEFT_CENTER,
-                    heading,
-                    font(28.0),
-                    HEADING,
-                );
-            }
-            let mut action = show_printer(
+        }
+        let mut action = show_printer(ui, id, &layout.printer.translate(shift), printer_texts);
+        if let Some(rect) = layout.colors {
+            let colors = outline_button_enabled(
                 ui,
-                id,
-                &layout.printer.translate(shift),
-                printer,
-                printer_texts,
-            );
-            if let (Some(version), Some(rect)) = (&view.version, layout.version) {
-                painter.text(
-                    at(rect).left_center(),
-                    Align2::LEFT_CENTER,
-                    version,
-                    font(20.0),
-                    NOTE,
-                );
-            }
-            painter.galley(at(layout.check_text).min, check_text, NOTE);
-            let check = outline_button_enabled(
-                ui,
-                at(layout.check),
-                id.with("check"),
-                "Revisar el programa",
-                22.0,
-                10.0,
-                view.check.enabled,
-            );
-            if check.clicked() {
-                action = Some(PanelAction::Check);
-            }
-            if let (Some(button), Some(rect), Some(text)) =
-                (&view.reinstall, layout.reinstall, layout.reinstall_text)
-            {
-                if let Some(galley) = reinstall_text {
-                    painter.galley(at(text).min, galley, NOTE);
-                }
-                let reinstall = gold_button(
-                    ui,
-                    at(rect),
-                    id.with("reinstall"),
-                    "Reinstalar el programa",
-                    22.0,
-                    button.enabled,
-                );
-                if reinstall.clicked() {
-                    action = Some(PanelAction::Reinstall);
-                }
-            }
-            if let (Some(repair), Some(rect), Some(text)) =
-                (&view.repair, layout.repair, layout.repair_text)
-            {
-                if let Some(galley) = repair_text {
-                    painter.galley(at(text).min, galley, NOTE);
-                }
-                let button = outline_button_enabled(
-                    ui,
-                    at(rect),
-                    id.with("repair"),
-                    "Reparar Windows",
-                    22.0,
-                    10.0,
-                    repair.button.enabled,
-                );
-                if button.clicked() {
-                    action = Some(PanelAction::Repair);
-                }
-                if let (Some(start), Some(cancel)) = (layout.start_repair, layout.cancel_repair) {
-                    let start = gold_button(
-                        ui,
-                        at(start),
-                        id.with("start repair"),
-                        "Empezar la reparación",
-                        22.0,
-                        true,
-                    );
-                    if start.clicked() {
-                        action = Some(PanelAction::StartRepair);
-                    }
-                    let cancel = outline_button_enabled(
-                        ui,
-                        at(cancel),
-                        id.with("cancel repair"),
-                        "Cancelar",
-                        22.0,
-                        10.0,
-                        true,
-                    );
-                    if cancel.clicked() {
-                        action = Some(PanelAction::CancelRepair);
-                    }
-                }
-            }
-            let close = outline_button_enabled(
-                ui,
-                at(layout.close),
-                id.with("close"),
-                "Cerrar",
+                at(rect),
+                id.with("colors"),
+                "Color de la impresión",
                 22.0,
                 10.0,
                 view.can_close,
             );
-            if close.clicked() {
-                action = Some(PanelAction::Close);
+            if colors.clicked() {
+                action = Some(PanelAction::Colors);
             }
-            action
-        });
-    let closing = modal.should_close();
-    modal.inner.or(closing.then_some(PanelAction::Close))
+        }
+        if let Some(rect) = layout.margins {
+            let margins = outline_button_enabled(
+                ui,
+                at(rect),
+                id.with("margins"),
+                "Márgenes de la impresión",
+                22.0,
+                10.0,
+                view.can_close,
+            );
+            if margins.clicked() {
+                action = Some(PanelAction::Margins);
+            }
+        }
+        if let (Some(version), Some(rect)) = (&view.version, layout.version) {
+            painter.text(
+                at(rect).left_center(),
+                Align2::LEFT_CENTER,
+                version,
+                font(20.0),
+                NOTE,
+            );
+        }
+        painter.galley(at(layout.check_text).min, check_text, NOTE);
+        let check = outline_button_enabled(
+            ui,
+            at(layout.check),
+            id.with("check"),
+            "Revisar el programa",
+            22.0,
+            10.0,
+            view.check.enabled,
+        );
+        if check.clicked() {
+            action = Some(PanelAction::Check);
+        }
+        if let (Some(button), Some(rect), Some(text)) =
+            (&view.reinstall, layout.reinstall, layout.reinstall_text)
+        {
+            if let Some(galley) = reinstall_text {
+                painter.galley(at(text).min, galley, NOTE);
+            }
+            let reinstall = gold_button(
+                ui,
+                at(rect),
+                id.with("reinstall"),
+                "Reinstalar el programa",
+                22.0,
+                button.enabled,
+            );
+            if reinstall.clicked() {
+                action = Some(PanelAction::Reinstall);
+            }
+        }
+        if let (Some(repair), Some(rect), Some(text)) =
+            (&view.repair, layout.repair, layout.repair_text)
+        {
+            if let Some(galley) = repair_text {
+                painter.galley(at(text).min, galley, NOTE);
+            }
+            let button = outline_button_enabled(
+                ui,
+                at(rect),
+                id.with("repair"),
+                "Reparar Windows",
+                22.0,
+                10.0,
+                repair.button.enabled,
+            );
+            if button.clicked() {
+                action = Some(PanelAction::Repair);
+            }
+            if let (Some(start), Some(cancel)) = (layout.start_repair, layout.cancel_repair) {
+                let start = gold_button(
+                    ui,
+                    at(start),
+                    id.with("start repair"),
+                    "Empezar la reparación",
+                    22.0,
+                    true,
+                );
+                if start.clicked() {
+                    action = Some(PanelAction::StartRepair);
+                }
+                let cancel = outline_button_enabled(
+                    ui,
+                    at(cancel),
+                    id.with("cancel repair"),
+                    "Cancelar",
+                    22.0,
+                    10.0,
+                    true,
+                );
+                if cancel.clicked() {
+                    action = Some(PanelAction::CancelRepair);
+                }
+            }
+        }
+        let close = outline_button_enabled(
+            ui,
+            at(layout.close),
+            id.with("close"),
+            "Cerrar",
+            22.0,
+            10.0,
+            view.can_close,
+        );
+        if close.clicked() {
+            action = Some(PanelAction::Close);
+        }
+        action
+    });
+    action.or(closing.then_some(PanelAction::Close))
 }
 
 /// Draws «Impresora» under its heading, at `layout`, and makes its buttons:
-/// «−», «+», then «Mantenimiento de la impresora».
+/// «Mantenimiento de la impresora».
 fn show_printer(
     ui: &Ui,
     id: Id,
     layout: &PrinterLayout,
-    printer: &PrinterView,
     texts: PrinterTexts,
 ) -> Option<PanelAction> {
     let painter = ui.painter();
@@ -959,37 +983,9 @@ fn show_printer(
         let top_left = pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
         painter.galley(top_left, galley, IVORY);
     }
-    if let (MarginView::Printer { mm, .. }, Some(label), Some(down), Some(value), Some(up)) = (
-        &printer.margin,
-        layout.margin_label,
-        layout.margin_down,
-        layout.margin_value,
-        layout.margin_up,
-    ) {
-        let (less, more) = margin_buttons(*mm);
-        painter.text(
-            label.left_center(),
-            Align2::LEFT_CENTER,
-            "Margen",
-            font(22.0),
-            IVORY,
-        );
-        if outline_button_enabled(ui, down, id.with("margin down"), "−", 34.0, 10.0, less).clicked()
-        {
-            action = Some(PanelAction::MarginDown);
-        }
-        painter.text(
-            value.center(),
-            Align2::CENTER_CENTER,
-            margin_text(*mm),
-            font(26.0),
-            IVORY,
-        );
-        if outline_button_enabled(ui, up, id.with("margin up"), "+", 34.0, 10.0, more).clicked() {
-            action = Some(PanelAction::MarginUp);
-        }
+    if let (Some(galley), Some(rect)) = (texts.text, layout.text) {
+        painter.galley(rect.min, galley, NOTE);
     }
-    painter.galley(layout.text.min, texts.text, NOTE);
     if let Some(rect) = layout.maintenance {
         let maintenance = outline_button_enabled(
             ui,
@@ -1011,6 +1007,126 @@ fn show_printer(
         painter.galley(rect.min, galley, NOTE);
     }
     action
+}
+
+/// Draws a row of [`row_items`]: its label (22 points), then its steps.
+/// Returns whether «−» and «+» were clicked. «Color de la impresión»'s rows
+/// are drawn this way.
+pub(super) fn show_stepper(
+    ui: &Ui,
+    items: [Rect; 4],
+    ids: (Id, Id),
+    label: &str,
+    value: &str,
+    enabled: (bool, bool),
+) -> (bool, bool) {
+    let [label_at, down_at, value_at, up_at] = items;
+    ui.painter().text(
+        label_at.left_center(),
+        Align2::LEFT_CENTER,
+        label,
+        font(22.0),
+        IVORY,
+    );
+    show_steps(ui, [down_at, value_at, up_at], ids, value, enabled)
+}
+
+/// Draws «−» (34 points), the value (26 points, centered) and «+», the
+/// buttons enabled as `enabled` says, with the ids `ids`. Returns whether
+/// «−» and «+» were clicked.
+pub(super) fn show_steps(
+    ui: &Ui,
+    items: [Rect; 3],
+    ids: (Id, Id),
+    value: &str,
+    enabled: (bool, bool),
+) -> (bool, bool) {
+    let [down_at, value_at, up_at] = items;
+    let down = outline_button_enabled(ui, down_at, ids.0, "−", 34.0, 10.0, enabled.0);
+    ui.painter().text(
+        value_at.center(),
+        Align2::CENTER_CENTER,
+        value,
+        font(26.0),
+        IVORY,
+    );
+    let up = outline_button_enabled(ui, up_at, ids.1, "+", 34.0, 10.0, enabled.1);
+    (down.clicked(), up.clicked())
+}
+
+/// The panel's id: its modal area's, whichever page shows, and the root of
+/// «Configuración»'s buttons' ids.
+fn panel_id() -> Id {
+    Id::unique("maintenance panel")
+}
+
+/// Shows a page of the panel at `panel` over the dimmed `screen`, framed as
+/// `Configuracion.dc.html` frames it: its fill, its gold border, its rounded
+/// corners and its shadow. `contents` draws the rest, getting the shift from
+/// `panel` to where egui put the panel. Also returns whether the panel should
+/// close: Esc, or a tap outside it.
+///
+/// «Configuración», «Color de la impresión» and «Márgenes de la impresión» are
+/// one modal area, so a switch between them shows the next page whole at once: egui fades an area
+/// in when it was not shown the frame before, and lays a new one out unseen on
+/// its first frame. Opening the panel still fades it in. egui does not keep
+/// the area on the screen: it would go by the size of the page shown before
+/// and move the next one for a frame. The layouts keep the panel on the
+/// screen.
+pub(super) fn show_framed<R>(
+    ctx: &egui::Context,
+    screen: Rect,
+    panel: Rect,
+    contents: impl FnOnce(&Ui, Vec2) -> R,
+) -> (R, bool) {
+    let id = panel_id();
+    let area = Modal::default_area(id)
+        .anchor(Align2::LEFT_TOP, panel.min - screen.min)
+        .constrain(false);
+    let modal = Modal::new(id)
+        .backdrop_color(DIM)
+        .frame(Frame::NONE)
+        .area(area)
+        .show(ctx, |ui| {
+            // Takes the taps on the panel, so they are not taps on the backdrop.
+            let (placed, _) = ui.allocate_exact_size(panel.size(), Sense::hover());
+            let painter = ui.painter();
+            let corner = CornerRadius::from(14.0);
+            let shadow = Shadow {
+                offset: [0, 18],
+                blur: 50,
+                spread: 0,
+                color: Color32::from_black_alpha(166),
+            };
+            painter.add(shadow.as_shape(placed, corner));
+            painter.rect(
+                placed,
+                corner,
+                GROUND,
+                Stroke::new(2.0, GOLD),
+                StrokeKind::Inside,
+            );
+            contents(ui, placed.min - panel.min)
+        });
+    let closing = modal.should_close();
+    (modal.inner, closing)
+}
+
+/// A painter that lays text out at `pixels_per_point`, for the tests of both
+/// pages: 1.5 is the booth, whose 1920 × 1080 screen is zoomed to 1280 × 720
+/// points. A new scale takes hold at the start of a pass, so one pass runs
+/// first, and a galley shows it was laid out at that scale.
+#[cfg(test)]
+pub(super) fn painter_at(screen: Rect, pixels_per_point: f32) -> egui::Painter {
+    let ctx = egui::Context::default();
+    ctx.set_fonts(super::fonts());
+    ctx.set_pixels_per_point(pixels_per_point);
+    ctx.run_ui(egui::RawInput::default(), |_| {})
+        .drop_without_applying_deltas();
+    let painter = egui::Painter::new(ctx, egui::LayerId::background(), screen);
+    let galley = text_galley(&painter, &one(CHECKING, Tone::Note), TEXT_WIDTH, 1);
+    assert_eq!(galley.pixels_per_point, pixels_per_point);
+    painter
 }
 
 #[cfg(test)]
@@ -1254,22 +1370,6 @@ mod tests {
         Painter::new(ctx, LayerId::background(), screen)
     }
 
-    /// A painter that lays text out at `pixels_per_point`: 1.5 is the booth,
-    /// whose 1920 × 1080 screen is zoomed to 1280 × 720 points. A new scale
-    /// takes hold at the start of a pass, so one pass runs first, and a
-    /// galley shows it was laid out at that scale.
-    fn painter_at(screen: Rect, pixels_per_point: f32) -> Painter {
-        let ctx = egui::Context::default();
-        ctx.set_fonts(super::super::fonts());
-        ctx.set_pixels_per_point(pixels_per_point);
-        ctx.run_ui(egui::RawInput::default(), |_| {})
-            .drop_without_applying_deltas();
-        let painter = Painter::new(ctx, LayerId::background(), screen);
-        let galley = text_galley(&painter, &text(CHECKING, Tone::Note), TEXT_WIDTH, 1);
-        assert_eq!(galley.pixels_per_point, pixels_per_point);
-        painter
-    }
-
     /// The panel at its fullest (spec decision 6), with the texts measured.
     fn fullest(painter: &Painter) -> PanelParts {
         let long = [("palabra ".repeat(200), Tone::Problem)];
@@ -1284,11 +1384,7 @@ mod tests {
             confirm: true,
             printer: PrinterParts {
                 chosen: true,
-                text: height(
-                    &[(MARGIN_UNSAVED.into(), Tone::Problem)],
-                    PRINTER_WIDTH,
-                    TEXT_ROWS,
-                ),
+                text: None,
                 maintenance: Some(MaintenanceParts {
                     error: Some(height(&long, PRINTER_WIDTH, ERROR_ROWS)),
                     tip: height(
@@ -1335,9 +1431,9 @@ mod tests {
             assert!((l.panel.center() - screen.center()).length() < 1.0);
             let p = &l.printer;
             let buttons = [
-                p.margin_down,
-                p.margin_up,
                 p.maintenance,
+                l.colors,
+                l.margins,
                 Some(l.check),
                 l.reinstall,
                 l.repair,
@@ -1350,11 +1446,91 @@ mod tests {
             let printer = [
                 p.heading,
                 p.name.unwrap(),
-                p.margin_label.unwrap(),
-                p.margin_down.unwrap(),
-                p.margin_value.unwrap(),
-                p.margin_up.unwrap(),
-                p.text,
+                p.maintenance.unwrap(),
+                p.error.unwrap(),
+                p.tip.unwrap(),
+            ];
+            let program = [
+                l.program_heading,
+                l.version.unwrap(),
+                l.check,
+                l.check_text,
+                l.reinstall.unwrap(),
+                l.reinstall_text.unwrap(),
+                l.repair.unwrap(),
+                l.repair_text.unwrap(),
+                l.start_repair.unwrap(),
+                l.cancel_repair.unwrap(),
+            ];
+            let right = printer.iter().map(|r| r.right()).fold(f32::MIN, f32::max);
+            let left = program.iter().map(|r| r.left()).fold(f32::MAX, f32::min);
+            assert!(
+                left - right >= 40.0,
+                "the columns are {} apart",
+                left - right
+            );
+            let all: Vec<Rect> = [l.title, l.close, l.colors.unwrap(), l.margins.unwrap()]
+                .into_iter()
+                .chain(printer)
+                .chain(program)
+                .collect();
+            for (i, a) in all.iter().enumerate() {
+                assert!(l.panel.contains_rect(*a), "{a:?} at {pixels_per_point}");
+                for b in &all[i + 1..] {
+                    assert!(!a.intersects(*b), "{a:?} and {b:?} at {pixels_per_point}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_panel_without_a_printer_fits_and_nothing_overlaps() {
+        // The note (three rows) takes the printer name's place and neither
+        // «Color de la impresión» nor «Márgenes de la impresión» shows;
+        // «Programa» is as full as in the fullest panel.
+        for (size, pixels_per_point) in [
+            (vec2(1280.0, 720.0), 1.0),
+            (vec2(1280.0, 960.0), 1.0),
+            (vec2(1280.0, 720.0), 1.5),
+            (vec2(1280.0, 960.0), 1.5),
+        ] {
+            let screen = Rect::from_min_size(Pos2::ZERO, size);
+            let painter = painter_at(screen, pixels_per_point);
+            let mut parts = fullest(&painter);
+            parts.printer.chosen = false;
+            parts.printer.text = Some(
+                text_galley(
+                    &painter,
+                    &[(NO_PRINTER_TEXT.to_string(), Tone::Note)],
+                    PRINTER_WIDTH,
+                    TEXT_ROWS,
+                )
+                .size()
+                .y,
+            );
+            let l = panel_layout(screen, &parts);
+            assert!(
+                screen.contains_rect(l.panel) && l.panel.width() == PANEL_WIDTH,
+                "{size:?} at {pixels_per_point}: {:?}",
+                l.panel
+            );
+            assert!((l.panel.center() - screen.center()).length() < 1.0);
+            let p = &l.printer;
+            assert!(p.name.is_none() && l.colors.is_none() && l.margins.is_none());
+            let buttons = [
+                p.maintenance,
+                Some(l.check),
+                l.reinstall,
+                l.repair,
+                l.start_repair,
+                l.cancel_repair,
+                Some(l.close),
+            ]
+            .map(Option::unwrap);
+            assert!(buttons.iter().all(|button| button.height() >= 64.0));
+            let printer = [
+                p.heading,
+                p.text.unwrap(),
                 p.maintenance.unwrap(),
                 p.error.unwrap(),
                 p.tip.unwrap(),
@@ -1396,25 +1572,25 @@ mod tests {
     fn the_columns_sit_where_the_mockup_puts_them() {
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
         let l = panel_layout(screen, &fullest(&painter(screen)));
-        // «Impresora» is the taller column: 509, and 204 around it.
+        // «Programa» is the taller column now: 479, and 204 around it.
         assert_eq!(
             l.panel,
-            Rect::from_min_size(pos2(24.0, 3.5), vec2(1232.0, 713.0))
+            Rect::from_min_size(pos2(24.0, 18.5), vec2(1232.0, 683.0))
         );
         let p = &l.printer;
         assert_eq!(
             p.heading,
-            Rect::from_min_size(pos2(60.0, 95.5), vec2(360.0, 31.0))
+            Rect::from_min_size(pos2(60.0, 110.5), vec2(360.0, 31.0))
         );
         assert_eq!(
-            [p.margin_label, p.margin_down, p.margin_value, p.margin_up].map(|r| r.unwrap().left()),
-            [60.0, 140.0, 214.0, 328.0]
+            p.name,
+            Some(Rect::from_min_size(pos2(60.0, 155.5), vec2(360.0, 24.0)))
         );
+        assert_eq!(p.text, None, "nothing to say with a printer chosen");
         assert_eq!(
-            [p.margin_down, p.margin_up].map(|r| r.unwrap().size()),
-            [vec2(64.0, 64.0); 2]
+            p.maintenance,
+            Some(Rect::from_min_size(pos2(60.0, 193.5), vec2(360.0, 64.0)))
         );
-        assert_eq!(p.maintenance.unwrap().size(), vec2(360.0, 64.0));
         assert_eq!(
             (l.program_heading.left(), l.check.left(), l.check.width()),
             (460.0, 460.0, 260.0)
@@ -1427,7 +1603,7 @@ mod tests {
         );
         assert_eq!(
             l.close,
-            Rect::from_min_size(pos2(1100.0, 624.5), vec2(120.0, 64.0))
+            Rect::from_min_size(pos2(1100.0, 609.5), vec2(120.0, 64.0))
         );
     }
 
@@ -1481,13 +1657,7 @@ mod tests {
 
     #[test]
     fn the_fixed_texts_show_whole_at_the_booths_scale_too() {
-        let printer = [
-            QUICK_CLEANING_TIP,
-            MARGIN_NOTE,
-            MARGIN_UNSAVED,
-            NO_PRINTER_MARGIN,
-            COMMAND_MARGIN,
-        ];
+        let printer = [QUICK_CLEANING_TIP, NO_PRINTER_TEXT, COMMAND_TEXT];
         let program = [
             CHECK_PROMPT,
             CHECKING,
@@ -1521,62 +1691,142 @@ mod tests {
     }
 
     #[test]
-    fn the_printer_column_says_what_the_margin_does() {
-        let mut margins = Margins::default();
-        margins.step("Canon G1010 series", 2);
+    fn the_printer_column_says_why_nothing_can_be_adjusted() {
         let canon = PrintTarget::Printer("Canon G1010 series".into());
         assert_eq!(
-            margin_view(&canon, &margins, false),
-            MarginView::Printer {
-                name: "Canon G1010 series".into(),
-                mm: 1.0,
-                unsaved: false
-            }
+            printer_choice(&canon),
+            PrinterChoice::Printer("Canon G1010 series".into())
         );
+        assert_eq!(printer_choice(&canon).text(), None);
         assert_eq!(
-            margin_view(&canon, &margins, false).note(),
-            (MARGIN_NOTE, Tone::Note)
-        );
-        assert_eq!(
-            margin_view(&canon, &margins, true).note(),
-            (MARGIN_UNSAVED, Tone::Problem)
-        );
-        assert_eq!(
-            margin_view(&PrintTarget::Nowhere, &margins, true).note(),
-            (NO_PRINTER_MARGIN, Tone::Note)
+            printer_choice(&PrintTarget::Nowhere).text(),
+            Some(NO_PRINTER_TEXT)
         );
         let command = PrintTarget::Command(vec!["lp".into(), "{file}".into()]);
+        assert_eq!(printer_choice(&command).text(), Some(COMMAND_TEXT));
         assert_eq!(
-            margin_view(&command, &margins, false).note(),
-            (COMMAND_MARGIN, Tone::Note)
+            NO_PRINTER_TEXT,
+            "No hay una impresora elegida. Elige una en la pantalla del evento para ajustar sus márgenes y su color."
         );
         assert_eq!(
-            MARGIN_NOTE,
-            "Si la impresora corta las orillas de la foto, súbelo de medio en medio milímetro."
-        );
-        assert_eq!(
-            MARGIN_UNSAVED,
-            "No se pudo guardar el margen; se usará hasta cerrar el programa."
-        );
-        assert_eq!(
-            NO_PRINTER_MARGIN,
-            "No hay una impresora elegida. Elige una en la pantalla del evento para ajustar su margen."
-        );
-        assert_eq!(
-            COMMAND_MARGIN,
-            "Se imprime con el comando de impresión de photobooth.toml, así que el margen no aplica."
+            COMMAND_TEXT,
+            "Se imprime con el comando de impresión de photobooth.toml, así que los márgenes y el color no aplican."
         );
     }
 
     #[test]
-    fn the_margin_buttons_stop_at_the_ends() {
+    fn without_a_printer_the_column_says_why_where_the_name_was() {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+        let mut parts = fullest(&painter(screen));
+        parts.printer.chosen = false;
+        parts.printer.text = Some(66.0);
+        let p = panel_layout(screen, &parts).printer;
+        assert_eq!(p.name, None);
         assert_eq!(
-            [0.0, 0.5, 4.5, 5.0].map(margin_buttons),
-            [(false, true), (true, true), (true, true), (true, false)]
+            p.text.map(|text| text.top()),
+            Some(p.heading.bottom() + ITEM_GAP)
         );
         assert_eq!(
-            [0.0, 1.5, 5.0].map(margin_text),
-            ["0.0 mm", "1.5 mm", "5.0 mm"]
+            p.maintenance.unwrap().top(),
+            p.text.unwrap().bottom() + ITEM_GAP
         );
+    }
+
+    #[test]
+    fn the_color_button_sits_left_in_the_bottom_row_with_a_printer_only() {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+        let mut parts = fullest(&painter(screen));
+        let l = panel_layout(screen, &parts);
+        assert_eq!(
+            l.colors,
+            Some(Rect::from_min_size(pos2(60.0, 609.5), vec2(360.0, 64.0)))
+        );
+        assert_eq!(l.colors.unwrap().top(), l.close.top());
+        parts.printer.chosen = false;
+        assert_eq!(panel_layout(screen, &parts).colors, None);
+    }
+
+    #[test]
+    fn the_margins_button_sits_beside_the_color_button() {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+        let mut parts = fullest(&painter(screen));
+        let l = panel_layout(screen, &parts);
+        assert_eq!(
+            l.margins,
+            Some(Rect::from_min_size(pos2(460.0, 609.5), vec2(360.0, 64.0)))
+        );
+        assert_eq!(l.margins.unwrap().top(), l.close.top());
+        parts.printer.chosen = false;
+        assert_eq!(panel_layout(screen, &parts).margins, None);
+    }
+
+    #[test]
+    fn the_color_page_keeps_the_panel_open() {
+        let mut panel = MaintenancePanel::new(None);
+        panel.open();
+        panel.show(PanelPage::Colors);
+        assert!(
+            panel.is_open() && panel.page() == PanelPage::Colors,
+            "the form's keys stay blocked"
+        );
+        panel.back();
+        assert!(panel.is_open() && panel.page() == PanelPage::Configuracion);
+        panel.show(PanelPage::Colors);
+        assert!(panel.close());
+        panel.open();
+        assert_eq!(
+            panel.page(),
+            PanelPage::Configuracion,
+            "«Configuración» opens on its own page"
+        );
+    }
+
+    #[test]
+    fn the_margins_page_keeps_the_panel_open() {
+        let mut panel = MaintenancePanel::new(None);
+        panel.open();
+        panel.show(PanelPage::Margins);
+        assert!(
+            panel.is_open() && panel.page() == PanelPage::Margins,
+            "the form's keys stay blocked"
+        );
+        panel.back();
+        assert!(panel.is_open() && panel.page() == PanelPage::Configuracion);
+        panel.show(PanelPage::Margins);
+        assert!(panel.close());
+        panel.open();
+        assert_eq!(
+            panel.page(),
+            PanelPage::Configuracion,
+            "«Configuración» opens on its own page"
+        );
+    }
+
+    #[test]
+    fn jobs_report_into_configuracion_while_the_color_page_shows() {
+        let mut panel = MaintenancePanel::new(None);
+        panel.open();
+        assert!(panel.start(ProgramJob::Check));
+        panel.show(PanelPage::Colors);
+        panel.checked(offer());
+        panel.finished(ProgramJob::Check);
+        panel.back();
+        let view = panel.view(false);
+        assert_eq!(view.check.lines, offer().lines);
+        assert!(view.reinstall.is_some_and(|button| button.enabled));
+    }
+
+    #[test]
+    fn jobs_report_into_configuracion_while_the_margins_page_shows() {
+        let mut panel = MaintenancePanel::new(None);
+        panel.open();
+        assert!(panel.start(ProgramJob::Check));
+        panel.show(PanelPage::Margins);
+        panel.checked(offer());
+        panel.finished(ProgramJob::Check);
+        panel.back();
+        let view = panel.view(false);
+        assert_eq!(view.check.lines, offer().lines);
+        assert!(view.reinstall.is_some_and(|button| button.enabled));
     }
 }

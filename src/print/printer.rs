@@ -4,6 +4,7 @@
 //! printing fails, the installed printers, the printer's maintenance tool
 //! and opening a folder.
 
+use std::borrow::Cow;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -11,7 +12,9 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, bail};
 use image::{RgbImage, imageops};
 
-use crate::storage::PRINTS_DIR;
+use super::color::{PrintColors, adjust};
+use super::margins::{Margins, Side};
+use crate::storage::{PRINTS_DIR, newest_print};
 
 /// Where a print is sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,29 +101,71 @@ pub fn margin_pixels(mm: f32, dpi: i32) -> i32 {
     (f64::from(mm) * f64::from(dpi) / 25.4).round() as i32
 }
 
-/// [`place_on_page`] on the area less `margin.0` pixels on the left and on
-/// the right and `margin.1` on the top and on the bottom, its offsets moved
-/// by the margin. `None` when that leaves less than half of the area's width
-/// or of its height.
+/// [`place_on_page`]'s place with the four margins applied, each moving only
+/// its own edge inward and converted where it lands on the page: across with
+/// `dpi.0`, down with `dpi.1`. Turned clockwise, the print's top margin goes
+/// on the page's right, its right margin at the page's bottom, its bottom
+/// margin on the page's left and its left margin at the page's top. An empty
+/// place is returned as it is. `None` when the margins leave less than half
+/// of the place's width or height.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn place_with_margin(
+pub fn place_with_margins(
     image: (u32, u32),
     area: (i32, i32),
-    margin: (i32, i32),
+    dpi: (i32, i32),
+    margins: &Margins,
 ) -> Option<Placement> {
-    let (margin_x, margin_y) = (i64::from(margin.0.max(0)), i64::from(margin.1.max(0)));
-    let inner_w = i64::from(area.0) - 2 * margin_x;
-    let inner_h = i64::from(area.1) - 2 * margin_y;
-    if inner_w * 2 < i64::from(area.0) || inner_h * 2 < i64::from(area.1) {
+    let place = place_on_page(image, area);
+    if place.width <= 0 || place.height <= 0 {
+        return Some(place);
+    }
+    let across = |side| i64::from(margin_pixels(margins.get(side), dpi.0));
+    let down = |side| i64::from(margin_pixels(margins.get(side), dpi.1));
+    // The pixels taken from the page's left, right, top and bottom edges.
+    let (left, right, top, bottom) = if place.rotate {
+        (
+            across(Side::Bottom),
+            across(Side::Top),
+            down(Side::Left),
+            down(Side::Right),
+        )
+    } else {
+        (
+            across(Side::Left),
+            across(Side::Right),
+            down(Side::Top),
+            down(Side::Bottom),
+        )
+    };
+    let width = i64::from(place.width) - left - right;
+    let height = i64::from(place.height) - top - bottom;
+    if width * 2 < i64::from(place.width) || height * 2 < i64::from(place.height) {
         return None;
     }
-    // Both are at most the area's sides, so they fit in an i32.
-    let placement = place_on_page(image, (inner_w as i32, inner_h as i32));
+    // Both are at most the place's sides and the offsets stay inside it, so
+    // they fit in an i32.
     Some(Placement {
-        x: placement.x + margin_x as i32,
-        y: placement.y + margin_y as i32,
-        ..placement
+        rotate: place.rotate,
+        x: place.x + left as i32,
+        y: place.y + top as i32,
+        width: width as i32,
+        height: height as i32,
     })
+}
+
+/// The end of the print's log line: the margins (or "without margins") and
+/// where the print went.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn print_place_text(margins: Option<&Margins>, placement: &Placement) -> String {
+    let start = match margins {
+        Some(margins) => format!("margins {margins}"),
+        None => "without margins".to_string(),
+    };
+    let turned = if placement.rotate { ", turned" } else { "" };
+    format!(
+        "{start}, print at ({}, {}) {} x {} px{turned}",
+        placement.x, placement.y, placement.width, placement.height
+    )
 }
 
 /// Width, height and top-down rows of BGR bytes (each row padded with zeros
@@ -226,27 +271,114 @@ pub fn send_to_printer(command: &[String], file: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What `target` gets of `image`: a chosen printer gets it adjusted with
+/// `colors` (borrowed when they are all 0); the print command and nowhere
+/// get it as composed.
+pub fn image_for<'a>(
+    target: &PrintTarget,
+    image: &'a RgbImage,
+    colors: &PrintColors,
+) -> Cow<'a, RgbImage> {
+    match target {
+        PrintTarget::Printer(_) => adjust(image, colors),
+        _ => Cow::Borrowed(image),
+    }
+}
+
 /// Sends a saved print to `target`: the print command gets the saved
-/// `file`, a chosen printer gets `image` (the same print) through Windows,
-/// inside a margin of `margin_mm` on every side, and `Nowhere` does nothing.
+/// `file`, a chosen printer gets `image` (the same print) adjusted with
+/// `colors` through Windows, inside `margins`, and `Nowhere` does nothing.
 pub fn send_print(
     target: &PrintTarget,
     file: &Path,
     image: &RgbImage,
-    margin_mm: f32,
+    margins: &Margins,
+    colors: &PrintColors,
 ) -> anyhow::Result<()> {
     match target {
         PrintTarget::Command(command) => send_to_printer(command, file),
-        PrintTarget::Printer(name) => print_directly(name, file, image, margin_mm),
+        PrintTarget::Printer(name) => {
+            print_directly(name, file, &image_for(target, image, colors), margins)
+        }
         PrintTarget::Nowhere => Ok(()),
     }
 }
 
+/// How a test print ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TestPrintEnd {
+    /// It went to the printer.
+    Sent,
+    /// No print has been saved yet.
+    NoPrint,
+    /// The newest print could not be read.
+    Unreadable { file: String, reason: String },
+    /// The printer did not take it.
+    Failed { printer: String, reason: String },
+}
+
+/// Prints the newest saved print again on `printer`, with its margins and
+/// colors, to see them on paper. Nothing is saved.
+pub fn print_test(
+    output_dir: &Path,
+    printer: &str,
+    margins: &Margins,
+    colors: &PrintColors,
+) -> TestPrintEnd {
+    let Some(path) = newest_print(output_dir) else {
+        log::warn!("Test print: no saved print found");
+        return TestPrintEnd::NoPrint;
+    };
+    let file = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    log::info!(
+        "Test print: {} on {printer:?}, colors {colors}, margins {margins}",
+        path.display()
+    );
+    let image = match image::open(&path) {
+        Ok(image) => image.to_rgb8(),
+        Err(e) => {
+            log::error!("Test print: could not read {}: {e}", path.display());
+            return TestPrintEnd::Unreadable {
+                file,
+                reason: e.to_string(),
+            };
+        }
+    };
+    match send_print(
+        &PrintTarget::Printer(printer.to_string()),
+        &path,
+        &image,
+        margins,
+        colors,
+    ) {
+        Ok(()) => {
+            log::info!("Test print: sent {file} to {printer:?}");
+            TestPrintEnd::Sent
+        }
+        Err(e) => {
+            let reason = format!("{e:#}");
+            log::error!("Test print: could not print {file} on {printer:?}: {reason}");
+            TestPrintEnd::Failed {
+                printer: printer.to_string(),
+                reason,
+            }
+        }
+    }
+}
+
 /// Prints `image` on the printer called `name`, listed in Windows' print
-/// queue under the saved file's name, inside a margin of `margin_mm`.
+/// queue under the saved file's name, inside `margins`.
 #[cfg(windows)]
-fn print_directly(name: &str, file: &Path, image: &RgbImage, margin_mm: f32) -> anyhow::Result<()> {
-    super::windows::print_image(name, &document_name(file), image, margin_mm)
+fn print_directly(
+    name: &str,
+    file: &Path,
+    image: &RgbImage,
+    margins: &Margins,
+) -> anyhow::Result<()> {
+    super::windows::print_image(name, &document_name(file), image, margins)
 }
 
 #[cfg(not(windows))]
@@ -254,7 +386,7 @@ fn print_directly(
     _name: &str,
     _file: &Path,
     _image: &RgbImage,
-    _margin_mm: f32,
+    _margins: &Margins,
 ) -> anyhow::Result<()> {
     bail!("imprimir directo solo funciona en Windows")
 }
@@ -366,7 +498,9 @@ pub fn open_folder(dir: &Path) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::RgbImage;
+    use crate::print::color::{Adjustment, PrintColors};
+    use crate::print::margins::{Margins, Side, tests::sides};
+    use image::{Rgb, RgbImage};
     use std::path::PathBuf;
 
     #[test]
@@ -595,12 +729,106 @@ mod tests {
             &PrintTarget::Printer("Canon".into()),
             &dir.path().join("p.jpg"),
             &RgbImage::new(4, 6),
-            1.0,
+            &Margins::uniform(1.0),
+            &PrintColors::default(),
         )
         .unwrap_err();
         assert!(format!("{error:#}").contains("Windows"));
         assert!(installed_printers().is_empty() && default_printer().is_none());
         assert!(open_maintenance(Some("Canon")).is_err());
+    }
+
+    #[test]
+    fn only_a_chosen_printer_gets_the_colors() {
+        let print = RgbImage::from_pixel(2, 3, Rgb([128, 128, 128]));
+        let mut yellow = PrintColors::default();
+        yellow.step(Adjustment::Yellow, 10);
+        let canon = PrintTarget::Printer("Canon G1010 series".into());
+        assert_eq!(
+            image_for(&canon, &print, &yellow).get_pixel(1, 2).0,
+            [128, 128, 64]
+        );
+        for other in [
+            PrintTarget::Command(vec!["lp".into()]),
+            PrintTarget::Nowhere,
+        ] {
+            assert!(
+                matches!(image_for(&other, &print, &yellow), Cow::Borrowed(_)),
+                "{other:?}"
+            );
+        }
+        assert!(matches!(
+            image_for(&canon, &print, &PrintColors::default()),
+            Cow::Borrowed(_)
+        ));
+        assert_eq!(
+            print.get_pixel(1, 2).0,
+            [128, 128, 128],
+            "the print itself never changes"
+        );
+    }
+
+    /// `output_dir/2026-12-09/impresiones`, made.
+    fn prints_folder(output_dir: &Path) -> PathBuf {
+        let prints = output_dir.join("2026-12-09").join(PRINTS_DIR);
+        fs::create_dir_all(&prints).unwrap();
+        prints
+    }
+
+    #[test]
+    fn a_test_print_without_prints_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let end = print_test(
+            dir.path(),
+            "Canon G1010 series",
+            &Margins::uniform(1.0),
+            &PrintColors::default(),
+        );
+        assert_eq!(end, TestPrintEnd::NoPrint);
+    }
+
+    #[test]
+    fn a_test_print_that_cannot_be_read_names_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            prints_folder(dir.path()).join("photobooth_20261209_153000_print.jpg"),
+            b"no es un JPEG",
+        )
+        .unwrap();
+        let end = print_test(
+            dir.path(),
+            "Canon G1010 series",
+            &Margins::uniform(1.0),
+            &PrintColors::default(),
+        );
+        let TestPrintEnd::Unreadable { file, reason } = end else {
+            panic!("{end:?}")
+        };
+        assert_eq!(file, "photobooth_20261209_153000_print.jpg");
+        assert!(!reason.is_empty());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_gray_print_reaches_the_printer() {
+        // Saved by another program, in gray: read and converted like any print,
+        // so here it fails only where printing does.
+        let dir = tempfile::tempdir().unwrap();
+        let path = prints_folder(dir.path()).join("photobooth_20261209_153000_print.jpg");
+        image::GrayImage::from_pixel(12, 18, image::Luma([128]))
+            .save(path)
+            .unwrap();
+        let end = print_test(
+            dir.path(),
+            "Canon G1010 series",
+            &Margins::uniform(1.0),
+            &PrintColors::default(),
+        );
+        let TestPrintEnd::Failed { printer, reason } = end else {
+            panic!("{end:?}")
+        };
+        assert_eq!(printer, "Canon G1010 series");
+        assert!(reason.contains("Windows"), "{reason}");
     }
 
     #[test]
@@ -611,7 +839,8 @@ mod tests {
                 &PrintTarget::Nowhere,
                 &dir.path().join("p.jpg"),
                 &RgbImage::new(4, 6),
-                0.0
+                &Margins::uniform(0.0),
+                &PrintColors::default()
             )
             .is_ok()
         );
@@ -641,58 +870,182 @@ mod tests {
     }
 
     #[test]
-    fn no_margin_places_as_before() {
+    fn margin_pixels_handle_odd_resolutions() {
+        assert_eq!(
+            [(1.0, 0), (1.0, -5), (0.0, 600), (5.0, 300), (1.0, 360)]
+                .map(|(mm, dpi)| margin_pixels(mm, dpi)),
+            [0, 0, 0, 59, 14]
+        );
+    }
+
+    #[test]
+    fn no_margins_place_as_before() {
         for (image, area) in [
             ((1200, 1800), (1200, 1800)),
             ((1200, 1800), (4760, 7200)),
             ((1800, 1200), (1200, 1800)),
             ((1200, 1800), (7200, 4760)),
         ] {
-            assert_eq!(
-                place_with_margin(image, area, (0, 0)),
-                Some(place_on_page(image, area))
-            );
+            for dpi in [(300, 300), (600, 300)] {
+                assert_eq!(
+                    place_with_margins(image, area, dpi, &Margins::default()),
+                    Some(place_on_page(image, area))
+                );
+            }
         }
+        let nothing = Placement {
+            rotate: false,
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+        };
+        assert_eq!(
+            place_with_margins((1200, 1800), (0, 0), (300, 300), &Margins::uniform(2.0)),
+            Some(nothing)
+        );
     }
 
     #[test]
-    fn a_margin_shrinks_and_centers() {
-        let placed = |x, y, width, height| {
+    fn the_designs_placements() {
+        let at = |rotate, x, y, width, height| {
             Some(Placement {
-                rotate: false,
+                rotate,
                 x,
                 y,
                 width,
                 height,
             })
         };
-        // 1 mm at 300 dpi.
-        assert_eq!(margin_pixels(1.0, 300), 12);
-        assert_eq!(
-            place_with_margin((1200, 1800), (1200, 1800), (12, 12)),
-            placed(12, 18, 1176, 1764)
-        );
-        // 1 mm at 600 dpi.
-        assert_eq!(margin_pixels(1.0, 600), 24);
-        assert_eq!(
-            place_with_margin((1200, 1800), (2400, 3600), (24, 24)),
-            placed(24, 36, 2352, 3528)
-        );
+        // A print of 1200 x 1800; the margins are top, bottom, left, right.
+        let cases = [
+            (
+                (1200, 1800),
+                (300, 300),
+                [0.0; 4],
+                at(false, 0, 0, 1200, 1800),
+            ),
+            (
+                (1200, 1800),
+                (300, 300),
+                [1.5, 3.0, 1.5, 3.0],
+                at(false, 18, 18, 1147, 1747),
+            ),
+            (
+                (1800, 1200),
+                (300, 300),
+                [1.5, 3.0, 0.0, 0.0],
+                at(true, 35, 0, 1747, 1200),
+            ),
+            (
+                (1200, 1800),
+                (600, 300),
+                [1.0; 4],
+                at(false, 24, 12, 1152, 1776),
+            ),
+            (
+                (2550, 3300),
+                (300, 300),
+                [1.5, 3.0, 1.5, 3.0],
+                at(false, 193, 18, 2147, 3247),
+            ),
+            ((100, 150), (300, 300), [0.0, 0.0, 2.5, 2.0], None),
+            (
+                (100, 150),
+                (300, 300),
+                [0.0, 0.0, 2.0, 2.0],
+                at(false, 24, 0, 52, 150),
+            ),
+            // Turned, the top and bottom margins go across, at the first resolution.
+            (
+                (1800, 1200),
+                (600, 300),
+                [1.0, 1.0, 0.0, 0.0],
+                at(true, 24, 0, 1752, 1200),
+            ),
+            // An unknown resolution means no margin on that axis.
+            (
+                (1200, 1800),
+                (0, 300),
+                [2.0; 4],
+                at(false, 0, 24, 1200, 1752),
+            ),
+            (
+                (1200, 1800),
+                (300, -1),
+                [2.0; 4],
+                at(false, 24, 0, 1152, 1800),
+            ),
+        ];
+        for (area, dpi, mm, expected) in cases {
+            let margins = sides(mm);
+            assert_eq!(
+                place_with_margins((1200, 1800), area, dpi, &margins),
+                expected,
+                "{area:?} at {dpi:?}, {margins}"
+            );
+        }
     }
 
     #[test]
-    fn a_margin_that_leaves_less_than_half_is_ignored() {
-        assert_eq!(place_with_margin((1200, 1800), (100, 150), (26, 0)), None);
-        assert!(place_with_margin((1200, 1800), (100, 150), (25, 0)).is_some());
-        assert_eq!(place_with_margin((1200, 1800), (100, 150), (0, 38)), None);
+    fn each_margin_moves_only_its_own_edge() {
+        // The page's edges: left, top, right, bottom. 2 mm is 24 px at 300 dpi.
+        let edges = |p: Placement| (p.x, p.y, p.x + p.width, p.y + p.height);
+        let only = |side| {
+            let mut margins = Margins::default();
+            margins.step(side, 4);
+            margins
+        };
+        let upright = [
+            (Side::Top, (0, 24, 1200, 1800)),
+            (Side::Bottom, (0, 0, 1200, 1776)),
+            (Side::Left, (24, 0, 1200, 1800)),
+            (Side::Right, (0, 0, 1176, 1800)),
+        ];
+        for (side, expected) in upright {
+            let placed =
+                place_with_margins((1200, 1800), (1200, 1800), (300, 300), &only(side)).unwrap();
+            assert_eq!(edges(placed), expected, "{side:?}");
+        }
+        // Turned clockwise: the print's top is the page's right, its right the
+        // page's bottom, its bottom the page's left, its left the page's top.
+        let turned = [
+            (Side::Top, (0, 0, 1776, 1200)),
+            (Side::Right, (0, 0, 1800, 1176)),
+            (Side::Bottom, (24, 0, 1800, 1200)),
+            (Side::Left, (0, 24, 1800, 1200)),
+        ];
+        for (side, expected) in turned {
+            let placed =
+                place_with_margins((1200, 1800), (1800, 1200), (300, 300), &only(side)).unwrap();
+            assert!(placed.rotate);
+            assert_eq!(edges(placed), expected, "{side:?} turned");
+        }
     }
 
     #[test]
-    fn margin_pixels_handle_odd_resolutions() {
+    fn the_print_line_names_the_margins_and_where_the_print_went() {
+        let upright = Placement {
+            rotate: false,
+            x: 18,
+            y: 18,
+            width: 1147,
+            height: 1747,
+        };
         assert_eq!(
-            [(1.0, 0), (1.0, -5), (0.0, 600), (5.0, 300), (1.0, 360)]
-                .map(|(mm, dpi)| margin_pixels(mm, dpi)),
-            [0, 0, 0, 59, 14]
+            print_place_text(Some(&sides([1.5, 3.0, 1.5, 3.0])), &upright),
+            "margins top 1.5, bottom 3.0, left 1.5, right 3.0 mm, print at (18, 18) 1147 x 1747 px"
+        );
+        let turned = Placement {
+            rotate: true,
+            x: 35,
+            y: 0,
+            width: 1747,
+            height: 1200,
+        };
+        assert_eq!(
+            print_place_text(None, &turned),
+            "without margins, print at (35, 0) 1747 x 1200 px, turned"
         );
     }
 }
