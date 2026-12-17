@@ -65,15 +65,21 @@ how the owner gets the program.
   decoration color, the included template), `compose.rs` (cropping and
   placing photos), `text.rs` (the event text on the print: shaped with
   harfrust, fitted, drawn in Crimson Pro with skrifa and vello_cpu),
-  `printers.rs` (`impresoras.toml`: the margin of each printer, 0 to 5 mm in
-  half millimeters, and its colors; a missing file is all 0 without a
-  warning, an unreadable or invalid file is all 0 with a warning, and a bad
-  value falls back to 0 with a warning), `color.rs` (the four values and the adjustment of
-  the image sent to a printer), `printer.rs` (where a print goes:
-  `print_command`, a chosen printer or nowhere; also the test print; the
-  error messages, the printer list, the maintenance tool and opening
-  folders, for every system), `windows.rs` (Windows only: GDI
-  printing, the printer list, the default printer, the shell).
+  `printers.rs` (`impresoras.toml`: the four margins of each printer, 0 to
+  5 mm in half millimeters, and its colors; it reads the old single number
+  as four equal sides and always writes the table form; a missing file is
+  all 0 without a warning, an unreadable or invalid file is all 0 with a
+  warning, and a bad value falls back to 0 with a warning), `margins.rs`
+  (`Side`, `Margins` and the margin helpers: `MAX_MARGIN_MM`,
+  `MARGIN_STEP_MM`, `tidy_margin`, `margin_text`, `margin_buttons`),
+  `color.rs` (the seven values, saturation, cyan, magenta, yellow,
+  brightness, contrast and shadows, and the adjustment of the image sent to
+  a printer), `printer.rs` (where a print goes: `print_command`, a chosen
+  printer or nowhere; the placement with four margins, `place_with_margins`;
+  also the test print; the error messages, the printer list, the
+  maintenance tool and opening folders, for every system), `windows.rs`
+  (Windows only: GDI printing, the printer list, the default printer, the
+  shell).
 - `ui/`: `mod.rs` (`PhotoboothApp`: the camera, the zoom, which screen shows,
   saving and printing in the background, plus small pure helpers that carry
   the tests), `window.rs` (the viewport: fullscreen unless `--windowed`, the
@@ -83,12 +89,14 @@ how the owner gets the program.
   echo of a touch never types twice), `event_screen.rs` (the event screen), `booth_screen.rs` (the
   guests' screen: start, countdown, "Procesando…", the camera message, the
   corner hold and its question), `maintenance.rs` (the "Configuración"
-  panel, with two pages: "Configuración" (the printer's margin, "Mantenimiento
-  de la impresora" and the "Color de la impresión" button beside the
-  program's check, backup and repair) and the color page; its state, its
-  messages and its drawing; its internal names keep the old word
-  "maintenance"), `print_color.rs` (the "Color de la impresión" page: its
-  rows, the test print's texts, and the cover after a page switch), `backdrop.rs` (the red curtain, confetti and
+  panel, with three pages: "Configuración" (no margin row: "Mantenimiento
+  de la impresora", the "Color de la impresión" and "Márgenes de la
+  impresión" buttons beside the program's check, backup and repair), the
+  color page and the margins page; its state, its messages and its drawing;
+  its internal names keep the old word "maintenance"), `print_color.rs` (the
+  "Color de la impresión" page: its rows, the test print's texts, and the
+  cover after a page switch), `print_margins.rs` (the "Márgenes de la
+  impresión" page: the four sides around the preview, its texts), `backdrop.rs` (the red curtain, confetti and
   fireworks), `keyboard.rs` (the on-screen keyboard), `widgets.rs` (the event
   screen's widgets).
 
@@ -233,15 +241,45 @@ comes from `assets/icon.png` (`ui::window::window_icon`), the program's from
   `CameraHandle::stop(wait)`.
 - Windows-only code (`#[cfg(windows)]`) can only be built by CI here:
   `mozjpeg-sys` (through nokhwa) needs MSVC's `lib.exe` to build for Windows.
-  To type-check it locally, put copies of `print/printer.rs`,
-  `print/windows.rs`, `repair.rs` and `sound.rs` at the root of a scratch
-  crate (declare `mod repair;` too) with the same `windows-sys` features
-  (including `Win32_System_Com`, `Win32_System_Registry` and
-  `Win32_System_Threading`), `image`, `anyhow`, `log` and (for the tests)
-  `tempfile`, declare `pub mod storage { pub const PRINTS_DIR: &str =
-  "impresiones"; }` in its `lib.rs`, and run `cargo check --target
-  x86_64-pc-windows-msvc --all-targets` (the target comes from `rustup target
-  add`). Then let the "Lint and test (windows-latest)" CI job pass.
+  To type-check it locally, make a scratch library crate outside the
+  repository with copies of `print/color.rs`, `print/margins.rs`,
+  `print/printer.rs`, `print/windows.rs`, `repair.rs` and `sound.rs` at its
+  `src/` root, and this `src/lib.rs`:
+
+  ```rust
+  pub mod color;
+  pub mod margins;
+  pub mod printer;
+  pub mod repair;
+  pub mod sound;
+  #[cfg(windows)]
+  pub mod windows;
+  /// What `printer.rs` uses of the program's other modules.
+  pub mod storage {
+      pub const PRINTS_DIR: &str = "impresiones";
+      pub fn newest_print(_: &std::path::Path) -> Option<std::path::PathBuf> {
+          None
+      }
+  }
+  /// `printer.rs`' tests name `crate::print::…`.
+  pub mod print {
+      pub use crate::{color, margins};
+  }
+  ```
+
+  Its `Cargo.toml` (edition 2024) depends on `image = { version = "0.25",
+  default-features = false, features = ["jpeg", "png"] }`, `anyhow = "1"`,
+  `log = "0.4"` and `windows-sys = "0.61.2"` with the repository's features
+  (`Win32_Foundation`, `Win32_Graphics_Gdi`, `Win32_Graphics_Printing`,
+  `Win32_Storage_Xps`, `Win32_Media_Audio`, `Win32_System_Com`,
+  `Win32_System_Registry`, `Win32_System_Threading`, `Win32_UI_Shell`,
+  `Win32_UI_WindowsAndMessaging`), with `tempfile = "3"` as a
+  dev-dependency (copy the repository's `Cargo.lock` there to get the same
+  versions). Run there `cargo check --target x86_64-pc-windows-msvc
+  --all-targets` (the target comes from `rustup target add`): no errors and
+  no warnings in `windows.rs` or in the code it calls (warnings about items
+  the copied modules never use outside the program are expected). Then let
+  the "Lint and test (windows-latest)" CI job pass.
 - `.cargo/config.toml` links the C runtime into the Windows build
   (`+crt-static`), so the booth needs no Visual C++ Redistributable. CI fails
   when `dumpbin /dependents` lists `VCRUNTIME140.dll` or `MSVCP*.dll` for

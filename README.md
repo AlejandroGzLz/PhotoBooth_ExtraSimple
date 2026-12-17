@@ -94,11 +94,11 @@ folder when you double-click it:
   create it yourself.
 - `ultimo-evento.toml`: the last event's choices, written by "Comenzar
   evento".
-- `impresoras.toml`: the margin (in millimeters) and the four colors of each
-  printer, by the printer's name; written when one of them changes in
-  "Configuración". Delete the file to forget both (the margins go back to
-  0 mm and the colors to 0); a file that cannot be read is treated the same
-  way, with a warning in the log.
+- `impresoras.toml`: the four margins (in millimeters) and the seven color
+  values of each printer, by the printer's name; written when one of them
+  changes in "Configuración". Delete the file to forget both (the margins
+  go back to 0 mm and the colors to 0); a file that cannot be read is
+  treated the same way, with a warning in the log.
 - `photobooth.toml`: optional settings (see [Settings](#settings)).
 
 - `photobooth-respaldo.exe`: a backup copy of the program. The first start
@@ -139,8 +139,8 @@ Once, on the booth computer:
 
 With borderless set, the print fills the paper. With margins, nothing is
 cut off; the print just shrinks a little. A printer that cuts the print's
-edges anyway can be given a margin in "Configuración" (see
-[Configuración](#configuración)).
+edges anyway can be given margins, one per side, in "Configuración" (see
+[Márgenes de la impresión](#márgenes-de-la-impresión)).
 
 ## The event screen
 
@@ -161,7 +161,7 @@ From top to bottom:
 - **Fondo:** the guests' background: "Telón rojo", "Confeti" or "Fuegos
   artificiales".
 - **Impresora:** the printers installed in Windows, then "No imprimir"
-  (prints are only saved). Its margin, its print colors and
+  (prints are only saved). Its margins, its print colors and
   "Mantenimiento de la impresora" are in "Configuración" (see [Configuración](#configuración)).
 - On the right, the print as it will come out, which follows your changes.
   Under it are the live camera with its state ("Cámara lista", "Iniciando la
@@ -170,7 +170,7 @@ From top to bottom:
   the photos go ("Las fotos se guardan en: C:\PhotoBooth\fotos\2026-12-04").
   Check the date: the photo folders and the yearly cleanup depend on it.
 - **Comenzar evento** starts the event. **Configuración** opens the
-  printer's margin, print colors and maintenance and the program's check,
+  printer's margins, print colors and maintenance and the program's check,
   backup and repair (see [Configuración](#configuración)). **Salir** closes the
   program.
 
@@ -279,19 +279,17 @@ Esc.
 
 **Impresora** (the printer chosen on the event screen):
 
-- **The margin**, from 0 to 5 mm in steps of half a millimeter, changed with
-  "−" and "+". Use it for a printer that cuts the print's edges: the print
-  is placed smaller inside that margin so nothing is cut. It is kept per
-  printer in `impresoras.toml` (see [Getting the program](#getting-the-program)),
-  starts at 0 mm and never changes the saved print or its preview. With "No
-  imprimir" or a `print_command` there is no margin to set, and the panel
-  says so, and also that the color does not apply ("No hay una impresora
-  elegida. Elige una en la pantalla del evento para ajustar su margen y su
-  color." and "Se imprime con el comando de impresión de photobooth.toml, así
-  que el margen y el color no aplican.").
-- **Color de la impresión** (an outlined button at the panel's bottom left;
-  it shows only when the margin shows: a printer is chosen and there is no
-  `print_command`) opens a page of the same panel, [described below](#color-de-la-impresión).
+- **Color de la impresión** and **Márgenes de la impresión** (two outlined
+  buttons at the panel's bottom, beside each other; they show only when a
+  printer is chosen and there is no `print_command`, and they are off while
+  the program is being reinstalled) each open a page of the same panel,
+  [described below](#color-de-la-impresión) and
+  [after it](#márgenes-de-la-impresión). The panel has no margin row any
+  more: with "No imprimir" or a `print_command` there is nothing to adjust,
+  and the panel says so ("No hay una impresora elegida. Elige una en la
+  pantalla del evento para ajustar sus márgenes y su color." and "Se
+  imprime con el comando de impresión de photobooth.toml, así que los
+  márgenes y el color no aplican.").
 - **Mantenimiento de la impresora** (Windows only) opens Canon's IJ Printer
   Assistant Tool, which has Cleaning, Deep Cleaning, Ink Flush, Nozzle Check
   and Print Head Alignment. Without that tool it opens the chosen printer's
@@ -340,7 +338,8 @@ comes back and opens. If both files are damaged, download the program again
 ### Color de la impresión
 
 For a printer whose prints come out duller than the screen. The page shows
-the chosen printer's name and four values, each changed with "−" and "+":
+the chosen printer's name and seven values, each changed with "−" and "+",
+in two columns:
 
 | Value | "+" gives | Channel it changes |
 |---|---|---|
@@ -348,19 +347,29 @@ the chosen printer's name and four values, each changed with "−" and "+":
 | Cian | more cyan ink | red |
 | Magenta | more magenta ink | green |
 | Amarillo | more yellow ink | blue |
+| Brillo | a lighter print, mostly in the middle tones ("−": darker) | all three |
+| Contraste | darker darks and lighter lights ("−": a flatter print) | all three |
+| Sombras | darker dark tones and a deeper black; the light tones barely change ("−": lighter dark tones) | all three |
+
+The last three change red, green and blue alike, so a gray stays gray, and
+they never move black or white or swap two tones.
 
 - Each tap moves a value by 5, from −50 to +50 (shown as "+15", "0",
   "−15"), and saves it at once in `impresoras.toml`, per printer. A printer
-  never adjusted has 0 in all four, and then the print is sent exactly as it
+  never adjusted has 0 in all seven, and then the print is sent exactly as it
   is. Black and white never change.
+- The note on the page says: "Solo cambia lo que se manda a esta impresora:
+  las fotos guardadas y la pantalla quedan igual. Si un color sale apagado,
+  súbelo de 5 en 5. Si los negros salen grises, sube «Sombras»; si toda la
+  foto se ve plana, sube «Contraste»."
 - Only what is sent to that printer changes: the saved photos, the saved
   print, "Procesando…" and the screen stay the same.
 - **Imprimir prueba** prints the newest saved print again (the newest file in
   the `impresiones` folders of `fotos`) with the current colors and the
-  printer's margin, so you can compare it with the earlier one. It runs in
+  printer's margins, so you can compare it with the earlier one. It runs in
   the background, one at a time, and saves nothing. The text beside it says
   how it went: "Mandando la prueba a la impresora…", "Se mandó la prueba a la
-  impresora. Si un color sigue apagado, súbelo otros 5 y prueba de nuevo.",
+  impresora. Si todavía falta, sube o baja otros 5 y prueba de nuevo.",
   "Todavía no hay impresiones para probar: toma primero una sesión.", "No se
   pudo leer la última impresión (file name): reason." or "No se pudo imprimir
   la prueba en «printer»: reason."
@@ -369,6 +378,57 @@ the chosen printer's name and four values, each changed with "−" and "+":
 - "Regresar", Esc or a tap outside the panel go back to "Configuración".
 - If Canon's own "Color/Intensidad" in "Preferencias de impresión" was set to
   "Manual", put it back on "Auto", so the two adjustments do not add up.
+
+### Márgenes de la impresión
+
+For a printer that does not put the print where the paper is: one edge cut
+and the opposite one with a white line. The page shows the chosen printer's
+name and four values around a small picture of the print, each changed with
+"−" and "+": where a value sits says which edge it moves.
+
+| Value | Moves |
+|---|---|
+| Arriba | the print's top edge down |
+| Abajo | its bottom edge up |
+| Izquierda | its left edge to the right |
+| Derecha | its right edge to the left |
+
+- The top is the print's top as people hold it: the top of the template,
+  where the first photo of each strip goes, as in the event screen's
+  preview, whichever way the page goes through the printer.
+- Each tap moves a margin by 0.5 mm, from 0 to 5 mm (shown as "1.5 mm"), and
+  saves it at once in `impresoras.toml`, per printer. A printer never
+  adjusted has 0 on all four, and then the print goes where it always did.
+- Each margin moves only its own edge, and the print is stretched a little
+  to fill what is left: on 4x6 paper by about 1.3 % with 2 mm on all four
+  sides, and at most 10 % (5 mm left and right, 0 top and bottom). It is not
+  noticeable on a photo. If the margins leave less than half of the print's
+  width or height (only on very small pages), the print goes without
+  margins and the log says so.
+- The note on the page says: "Cada número mueve solo su orilla de la
+  impresión, medio milímetro por toque. Si una orilla sale cortada en el
+  papel, súbela; si sale con una línea blanca, bájala."
+- Only what is sent to that printer changes: the saved photos, the saved
+  print, "Procesando…" and the screen stay the same. The picture on the page
+  does not change with the margins.
+- **Imprimir prueba** is the color page's: it prints the newest saved print
+  again with the current margins and colors. The two pages share it: one
+  test at a time, and a test sent from one page shows "Mandando la prueba a
+  la impresora…" on the other until it ends. Its texts here: "Imprime otra
+  vez la última impresión con estos márgenes, para compararla con la
+  anterior." and, when it was sent, "Se mandó la prueba a la impresora. Si
+  una orilla sigue cortada o con línea blanca, muévela otro medio milímetro
+  y prueba de nuevo." The other texts are the color page's.
+- If saving the margins fails, the page says "No se pudieron guardar los
+  márgenes; se usarán hasta cerrar el programa." and the log has the reason.
+- "Regresar", Esc or a tap outside the panel go back to "Configuración".
+
+**After updating from a version with a single margin:** the old margin is
+copied to the four sides, and `impresoras.toml` is rewritten with a table
+per printer the first time something is saved. Before, two opposite edges
+sat further in than the margin said; now each edge sits exactly at its
+margin, so two edges may come out a little further out than before. Print a
+test once after the update.
 
 ## Controls
 
@@ -511,6 +571,16 @@ app you started the program from (for example Terminal). If you denied it
 by mistake, turn it on in System Settings > Privacy & Security > Camera and
 start the program again.
 
+**One edge of the print is cut and the opposite one has a white line.** The
+page is not centered under the print. Tap "Configuración", then "Márgenes
+de la impresión": raise the margin of the cut side and lower the one of the
+side with the white line, half a millimeter at a time, and tap "Imprimir
+prueba" after each change.
+
+**The blacks look gray.** Tap "Configuración", then "Color de la
+impresión": raise "Sombras" 5 at a time and tap "Imprimir prueba"; if the
+whole print still looks flat, raise "Contraste" too.
+
 **The prints look duller than the screen (the yellow looks weak).** Tap
 "Configuración", then "Color de la impresión". Raise the dull color 5 at a
 time ("Amarillo" for a weak yellow, "Saturación" for all the colors) and tap
@@ -614,7 +684,7 @@ this version.
     print does not.
 25. **The countdown** goes from 7 to 1, with a beep each.
 26. **The start screen** says "Toca la pantalla para tomar 3 fotos".
-27. **No color change:** with all four colors at 0, a print looks exactly as
+27. **No color change:** with all seven values at 0, a print looks exactly as
     before.
 28. **Canon's own color:** in Canon's "Preferencias de impresión",
     "Color/Intensidad" is on "Auto".
@@ -623,11 +693,32 @@ this version.
     screen do not change.
 30. **Saturation:** "Saturación" +10 and another test: the colors are
     livelier, and white and black are unchanged.
-31. **Kept:** the values and the margin are still there after closing and
+31. **Kept:** the values and the margins are still there after closing and
     opening the program.
 32. **By touch:** "−", "+", "Imprimir prueba" and "Regresar" work by touch,
-    one tap on "−" or "+" moves its value by exactly 5 (the margin by
-    0.5 mm), and the page a tap opens stays open. Esc goes back to
+    one tap on "−" or "+" moves its value by exactly 5, and the page a tap
+    opens stays open. Esc goes back to "Configuración".
+33. **The old margin:** after the update, "Márgenes de la impresión" shows
+    the old margin on all four sides.
+34. **No change by itself:** with the three new values at 0, a print's
+    colors look exactly as before.
+35. **Sombras:** "Sombras" +20 (for example) and "Imprimir prueba": the dark
+    parts are darker and the blacks deeper; white and the light parts do not
+    change.
+36. **Contraste:** "Contraste" +15 and another test: darker darks and
+    lighter lights.
+37. **Brillo:** "Brillo" +10 and another test: the whole print is lighter,
+    its black and white unchanged.
+38. **One side:** "Abajo" up by 1 mm and a test: only the bottom edge moves;
+    the top stays where it was. The same for one other side.
+39. **The four edges:** set the four margins so that no edge is cut and none
+    has a white line.
+40. **Kept, again:** the values and the margins are still there after
+    closing and opening the program.
+41. **By touch, on both pages:** "−", "+", "Imprimir prueba" and "Regresar"
+    work by touch on "Color de la impresión" and on "Márgenes de la
+    impresión"; one tap moves a margin by exactly 0.5 mm and a value by
+    exactly 5; the page a tap opens stays open. Esc goes back to
     "Configuración".
 
 ## Development
@@ -684,9 +775,10 @@ src/
   print/layout.rs         templates, photo spots, text boxes, the included template
   print/text.rs           the event text in Crimson Pro
   print/compose.rs        filling the photo spots and drawing the text
-  print/printers.rs       the margin and the colors of each printer, impresoras.toml
-  print/color.rs          the four color values and the adjustment of the image sent to a printer
-  print/printer.rs        where a print goes, page placement, the test print, maintenance
+  print/printers.rs       the four margins and the colors of each printer, impresoras.toml
+  print/margins.rs        the four sides and their margins, the margin helpers
+  print/color.rs          the seven color values and the adjustment of the image sent to a printer
+  print/printer.rs        where a print goes, page placement with four margins, the test print, maintenance
   print/windows.rs        Windows printing (GDI), the printer list, the shell
   program.rs              the program's seal, check, backup and reinstall
   repair.rs               "Reparar Windows" (DISM, then SFC; Windows only)
@@ -694,8 +786,9 @@ src/
   ui/event_screen.rs      the event screen
   ui/widgets.rs           the event screen's lists and buttons
   ui/keyboard.rs          the on-screen keyboard
-  ui/maintenance.rs       the "Configuración" panel (the printer's margin and maintenance, the program's) and its color page
+  ui/maintenance.rs       the "Configuración" panel (the printer's maintenance, the program's) and its three pages
   ui/print_color.rs       the "Color de la impresión" page and the cover after a page switch
+  ui/print_margins.rs     the "Márgenes de la impresión" page
   ui/window.rs            the window: fullscreen or windowed, its icon
   ui/touch.rs             which presses count (a finger, not Windows' mouse echo of it)
   ui/booth_screen.rs      the guests' screen

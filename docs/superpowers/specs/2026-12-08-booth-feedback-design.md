@@ -1,6 +1,8 @@
 # Changes after the first booth test: design
 
 > **Changed on 2026-12-09:** [the print color design](2026-12-09-print-color-design.md) extends decision 6 (a «Color de la impresión» button in the bottom row of «Configuración», and the two texts that say why there is no margin now speak of the color too) and decision 7 (`impresoras.toml` also keeps each printer's colors).
+>
+> **Changed on 2026-12-17:** [the print tone and margins design](2026-12-17-print-tone-and-margins-design.md) replaces decision 7's single margin with a margin per side, kept as a table per printer (its decisions 4 to 6), and takes the margin row out of decision 6's «Configuración» (its decision 7).
 
 - **Date:** 2026-12-08
 - **Status:** approved by the owner on 2026-12-08, with one change
