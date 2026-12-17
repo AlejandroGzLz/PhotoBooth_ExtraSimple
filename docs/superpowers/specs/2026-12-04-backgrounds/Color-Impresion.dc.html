@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<title>Color de la impresión</title>
+<title>Color de la impresión, con brillo, contraste y sombras</title>
 <script src="./support.js"></script>
 </head>
 <body>
@@ -72,47 +72,41 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 </div>
 </aside>
 <div style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(12, 3, 6, 0.62)">
-<div role="dialog" aria-modal="true" aria-labelledby="color-titulo" style="width: 1232px; box-sizing: border-box; padding: 28px 36px 28px; display: flex; flex-direction: column; gap: 20px; background: #1D1316; border: 2px solid #C7A34F; border-radius: 14px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.65)">
-<h1 id="color-titulo" style="margin: 0; font-weight: 400; font-size: 40px; line-height: 1.1">Color de la impresión</h1>
-<div style="display: grid; grid-template-columns: 360px 760px; gap: 40px; align-items: start">
-<section style="display: flex; flex-direction: column; align-items: flex-start; gap: 14px">
-<p style="margin: 0; font-size: 22px; line-height: 1.1">Canon G1010 series</p>
-<div style="display: flex; align-items: center; gap: 10px">
-<span id="saturacion-nombre" style="width: 110px; font-size: 22px">Saturación</span>
-<button type="button" aria-label="Menos saturación" style="width: 64px; height: 64px; background: transparent; color: #F7EEDC; border: 1px solid #8C7448; border-radius: 10px; font-family: inherit; font-size: 34px; line-height: 1">−</button>
-<output aria-labelledby="saturacion-nombre" style="width: 80px; text-align: center; font-size: 26px">+10</output>
-<button type="button" aria-label="Más saturación" style="width: 64px; height: 64px; background: transparent; color: #F7EEDC; border: 1px solid #8C7448; border-radius: 10px; font-family: inherit; font-size: 34px; line-height: 1">+</button>
-</div>
-<div style="display: flex; align-items: center; gap: 10px">
-<span id="cian-nombre" style="width: 110px; font-size: 22px">Cian</span>
-<button type="button" aria-label="Menos cian" style="width: 64px; height: 64px; background: transparent; color: #F7EEDC; border: 1px solid #8C7448; border-radius: 10px; font-family: inherit; font-size: 34px; line-height: 1">−</button>
-<output aria-labelledby="cian-nombre" style="width: 80px; text-align: center; font-size: 26px">0</output>
-<button type="button" aria-label="Más cian" style="width: 64px; height: 64px; background: transparent; color: #F7EEDC; border: 1px solid #8C7448; border-radius: 10px; font-family: inherit; font-size: 34px; line-height: 1">+</button>
-</div>
-<div style="display: flex; align-items: center; gap: 10px">
-<span id="magenta-nombre" style="width: 110px; font-size: 22px">Magenta</span>
-<button type="button" aria-label="Menos magenta" style="width: 64px; height: 64px; background: transparent; color: #F7EEDC; border: 1px solid #8C7448; border-radius: 10px; font-family: inherit; font-size: 34px; line-height: 1">−</button>
-<output aria-labelledby="magenta-nombre" style="width: 80px; text-align: center; font-size: 26px">0</output>
-<button type="button" aria-label="Más magenta" style="width: 64px; height: 64px; background: transparent; color: #F7EEDC; border: 1px solid #8C7448; border-radius: 10px; font-family: inherit; font-size: 34px; line-height: 1">+</button>
-</div>
-<div style="display: flex; align-items: center; gap: 10px">
-<span id="amarillo-nombre" style="width: 110px; font-size: 22px">Amarillo</span>
-<button type="button" aria-label="Menos amarillo" style="width: 64px; height: 64px; background: transparent; color: #F7EEDC; border: 1px solid #8C7448; border-radius: 10px; font-family: inherit; font-size: 34px; line-height: 1">−</button>
-<output aria-labelledby="amarillo-nombre" style="width: 80px; text-align: center; font-size: 26px">+15</output>
-<button type="button" aria-label="Más amarillo" style="width: 64px; height: 64px; background: transparent; color: #F7EEDC; border: 1px solid #8C7448; border-radius: 10px; font-family: inherit; font-size: 34px; line-height: 1">+</button>
-</div>
-</section>
-<section style="display: flex; flex-direction: column; align-items: flex-start; gap: 14px">
-<p style="margin: 0; font-size: 20px; line-height: 1.1; color: #CBBDA9">Solo cambia lo que se manda a esta impresora: las fotos guardadas y la pantalla quedan igual. Si un color sale apagado en el papel, súbelo de 5 en 5. La saturación hace todos los colores más vivos o más apagados.</p>
-<div style="display: grid; grid-template-columns: 260px 480px; column-gap: 20px; align-items: center">
-<button type="button" style="height: 64px; padding: 0 16px; background: transparent; color: #F7EEDC; border: 1px solid #8C7448; border-radius: 10px; font-family: inherit; font-size: 22px">Imprimir prueba</button>
-<p style="margin: 0; font-size: 20px; line-height: 1.1; color: #CBBDA9">Imprime otra vez la última impresión con estos colores, para compararla con la anterior.</p>
-</div>
-</section>
-</div>
-<div style="display: flex; justify-content: flex-end">
-<button type="button" style="width: 120px; height: 64px; background: transparent; color: #F7EEDC; border: 1px solid #8C7448; border-radius: 10px; font-family: inherit; font-size: 22px">Regresar</button>
-</div>
+<div role="dialog" aria-modal="true" aria-labelledby="color-titulo" style="position: relative; width: 1232px; height: 606px; box-sizing: border-box; background: #1D1316; border: 2px solid #C7A34F; border-radius: 14px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.65)">
+<h1 id="color-titulo" style="position: absolute; left: 34px; top: 26px; width: 1160px; height: 44px; margin: 0; font-weight: 400; font-size: 40px; line-height: 44px">Color de la impresión</h1>
+<p style="position: absolute; left: 34px; top: 90px; width: 360px; height: 24px; margin: 0; font-size: 22px; line-height: 24px">Canon G1010 series</p>
+<p style="position: absolute; left: 434px; top: 90px; width: 760px; margin: 0; font-size: 20px; line-height: 22px; color: #CBBDA9">Solo cambia lo que se manda a esta impresora: las fotos guardadas y la pantalla quedan igual. Si un color sale apagado, súbelo de 5 en 5. Si los negros salen grises, sube «Sombras»; si toda la foto se ve plana, sube «Contraste».</p>
+<span id="saturacion-nombre" style="position: absolute; left: 34px; top: 170px; width: 110px; height: 64px; display: flex; align-items: center; font-size: 22px">Saturación</span>
+<button type="button" aria-label="Menos: saturación" style="position: absolute; left: 154px; top: 170px; width: 64px; height: 64px; background: transparent; color: #F7EEDC; border: 1px solid #8C7448; border-radius: 10px; font-family: inherit; font-size: 34px; line-height: 1">−</button>
+<output aria-labelledby="saturacion-nombre" style="position: absolute; left: 228px; top: 170px; width: 80px; height: 64px; display: flex; align-items: center; justify-content: center; font-size: 26px">+10</output>
+<button type="button" aria-label="Más: saturación" style="position: absolute; left: 318px; top: 170px; width: 64px; height: 64px; background: transparent; color: #F7EEDC; border: 1px solid #8C7448; border-radius: 10px; font-family: inherit; font-size: 34px; line-height: 1">+</button>
+<span id="cian-nombre" style="position: absolute; left: 34px; top: 248px; width: 110px; height: 64px; display: flex; align-items: center; font-size: 22px">Cian</span>
+<button type="button" aria-label="Menos: cian" style="position: absolute; left: 154px; top: 248px; width: 64px; height: 64px; background: transparent; color: #F7EEDC; border: 1px solid #8C7448; border-radius: 10px; font-family: inherit; font-size: 34px; line-height: 1">−</button>
+<output aria-labelledby="cian-nombre" style="position: absolute; left: 228px; top: 248px; width: 80px; height: 64px; display: flex; align-items: center; justify-content: center; font-size: 26px">0</output>
+<button type="button" aria-label="Más: cian" style="position: absolute; left: 318px; top: 248px; width: 64px; height: 64px; background: transparent; color: #F7EEDC; border: 1px solid #8C7448; border-radius: 10px; font-family: inherit; font-size: 34px; line-height: 1">+</button>
+<span id="magenta-nombre" style="position: absolute; left: 34px; top: 326px; width: 110px; height: 64px; display: flex; align-items: center; font-size: 22px">Magenta</span>
+<button type="button" aria-label="Menos: magenta" style="position: absolute; left: 154px; top: 326px; width: 64px; height: 64px; background: transparent; color: #F7EEDC; border: 1px solid #8C7448; border-radius: 10px; font-family: inherit; font-size: 34px; line-height: 1">−</button>
+<output aria-labelledby="magenta-nombre" style="position: absolute; left: 228px; top: 326px; width: 80px; height: 64px; display: flex; align-items: center; justify-content: center; font-size: 26px">0</output>
+<button type="button" aria-label="Más: magenta" style="position: absolute; left: 318px; top: 326px; width: 64px; height: 64px; background: transparent; color: #F7EEDC; border: 1px solid #8C7448; border-radius: 10px; font-family: inherit; font-size: 34px; line-height: 1">+</button>
+<span id="amarillo-nombre" style="position: absolute; left: 34px; top: 404px; width: 110px; height: 64px; display: flex; align-items: center; font-size: 22px">Amarillo</span>
+<button type="button" aria-label="Menos: amarillo" style="position: absolute; left: 154px; top: 404px; width: 64px; height: 64px; background: transparent; color: #F7EEDC; border: 1px solid #8C7448; border-radius: 10px; font-family: inherit; font-size: 34px; line-height: 1">−</button>
+<output aria-labelledby="amarillo-nombre" style="position: absolute; left: 228px; top: 404px; width: 80px; height: 64px; display: flex; align-items: center; justify-content: center; font-size: 26px">+15</output>
+<button type="button" aria-label="Más: amarillo" style="position: absolute; left: 318px; top: 404px; width: 64px; height: 64px; background: transparent; color: #F7EEDC; border: 1px solid #8C7448; border-radius: 10px; font-family: inherit; font-size: 34px; line-height: 1">+</button>
+<span id="brillo-nombre" style="position: absolute; left: 434px; top: 170px; width: 110px; height: 64px; display: flex; align-items: center; font-size: 22px">Brillo</span>
+<button type="button" aria-label="Menos: brillo" style="position: absolute; left: 554px; top: 170px; width: 64px; height: 64px; background: transparent; color: #F7EEDC; border: 1px solid #8C7448; border-radius: 10px; font-family: inherit; font-size: 34px; line-height: 1">−</button>
+<output aria-labelledby="brillo-nombre" style="position: absolute; left: 628px; top: 170px; width: 80px; height: 64px; display: flex; align-items: center; justify-content: center; font-size: 26px">0</output>
+<button type="button" aria-label="Más: brillo" style="position: absolute; left: 718px; top: 170px; width: 64px; height: 64px; background: transparent; color: #F7EEDC; border: 1px solid #8C7448; border-radius: 10px; font-family: inherit; font-size: 34px; line-height: 1">+</button>
+<span id="contraste-nombre" style="position: absolute; left: 434px; top: 248px; width: 110px; height: 64px; display: flex; align-items: center; font-size: 22px">Contraste</span>
+<button type="button" aria-label="Menos: contraste" style="position: absolute; left: 554px; top: 248px; width: 64px; height: 64px; background: transparent; color: #F7EEDC; border: 1px solid #8C7448; border-radius: 10px; font-family: inherit; font-size: 34px; line-height: 1">−</button>
+<output aria-labelledby="contraste-nombre" style="position: absolute; left: 628px; top: 248px; width: 80px; height: 64px; display: flex; align-items: center; justify-content: center; font-size: 26px">+10</output>
+<button type="button" aria-label="Más: contraste" style="position: absolute; left: 718px; top: 248px; width: 64px; height: 64px; background: transparent; color: #F7EEDC; border: 1px solid #8C7448; border-radius: 10px; font-family: inherit; font-size: 34px; line-height: 1">+</button>
+<span id="sombras-nombre" style="position: absolute; left: 434px; top: 326px; width: 110px; height: 64px; display: flex; align-items: center; font-size: 22px">Sombras</span>
+<button type="button" aria-label="Menos: sombras" style="position: absolute; left: 554px; top: 326px; width: 64px; height: 64px; background: transparent; color: #F7EEDC; border: 1px solid #8C7448; border-radius: 10px; font-family: inherit; font-size: 34px; line-height: 1">−</button>
+<output aria-labelledby="sombras-nombre" style="position: absolute; left: 628px; top: 326px; width: 80px; height: 64px; display: flex; align-items: center; justify-content: center; font-size: 26px">+20</output>
+<button type="button" aria-label="Más: sombras" style="position: absolute; left: 718px; top: 326px; width: 64px; height: 64px; background: transparent; color: #F7EEDC; border: 1px solid #8C7448; border-radius: 10px; font-family: inherit; font-size: 34px; line-height: 1">+</button>
+<button type="button" style="position: absolute; left: 434px; top: 404px; width: 260px; height: 64px; padding: 0 14px; background: transparent; color: #F7EEDC; border: 1px solid #8C7448; border-radius: 10px; font-family: inherit; font-size: 22px">Imprimir prueba</button>
+<p style="position: absolute; left: 714px; top: 404px; width: 480px; height: 64px; margin: 0; font-size: 20px; line-height: 22px; color: #CBBDA9; display: flex; align-items: center">Imprime otra vez la última impresión con estos colores, para compararla con la anterior.</p>
+<button type="button" style="position: absolute; left: 1074px; top: 512px; width: 120px; height: 64px; padding: 0 14px; background: transparent; color: #F7EEDC; border: 1px solid #8C7448; border-radius: 10px; font-family: inherit; font-size: 22px">Regresar</button>
 </div>
 </div>
 </main>
