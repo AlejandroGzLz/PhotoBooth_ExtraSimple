@@ -18,6 +18,7 @@ use super::booth_screen::{OnScreen, crop_uv, mirrored};
 use super::keyboard::{Keyboard, Shown, draw_field, keep_covering, wants_keyboard};
 use super::maintenance::{PrinterView, printer_choice};
 use super::print_color::ColorView;
+use super::print_margins::MarginsView;
 use super::touch::Presses;
 use super::widgets::{
     FIELD_BORDER, FIELD_FILL, GROUND, IVORY, ROW_HEIGHT, choice_row, drop_down, focus_outline,
@@ -985,7 +986,6 @@ impl PhotoboothApp {
     /// Moves one side of the chosen printer's margins by `steps` half
     /// millimeters and saves every margin. Does nothing unless prints go to a
     /// chosen printer.
-    #[allow(dead_code)] // used from Task 6
     pub(super) fn step_margin(&mut self, side: Side, steps: i32) {
         let target = print_target(&self.config.print_command, self.event.printer.as_deref());
         let PrintTarget::Printer(name) = target else {
@@ -1003,6 +1003,26 @@ impl PhotoboothApp {
                 log::error!("Printer {name:?}: margins {margins}, not saved: {e:#}");
             }
         }
+    }
+
+    /// What «Márgenes de la impresión» shows, when prints go to a chosen
+    /// printer.
+    pub(super) fn margins_view(&self) -> Option<MarginsView> {
+        let target = print_target(&self.config.print_command, self.event.printer.as_deref());
+        let PrintTarget::Printer(name) = target else {
+            return None;
+        };
+        Some(MarginsView {
+            margins: self.printers.margins(&name),
+            name,
+            unsaved: self.unsaved.margins,
+            test: self.test_print.clone(),
+        })
+    }
+
+    /// The event screen's print preview, once there is one.
+    pub(super) fn print_preview(&self) -> Option<&Picture> {
+        self.event.preview.as_ref()
     }
 
     /// What «Color de la impresión» shows, when prints go to a chosen printer.

@@ -31,7 +31,6 @@ pub enum Change {
 /// only its own kind; a save that succeeds wrote both kinds and clears both.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Unsaved {
-    #[allow(dead_code)] // used from Task 6
     pub margins: bool,
     pub colors: bool,
 }

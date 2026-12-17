@@ -41,7 +41,6 @@ mod event_screen;
 mod keyboard;
 mod maintenance;
 mod print_color;
-#[allow(dead_code)] // used from Task 6
 mod print_margins;
 mod touch;
 mod widgets;
@@ -52,9 +51,11 @@ use booth_screen::{
 };
 use event_screen::EventScreen;
 use maintenance::{
-    LEFTOVER_GAP, MaintenancePanel, PanelAction, ProgramJob, RepairEvent, check_failure, show_panel,
+    LEFTOVER_GAP, MaintenancePanel, PanelAction, PanelPage, ProgramJob, RepairEvent, check_failure,
+    show_panel,
 };
 use print_color::{ColorAction, TestPrint, cover_after_switch, show_color_panel};
+use print_margins::{MarginsAction, show_margins_panel};
 use touch::{Presses, Touches};
 pub use window::viewport;
 use window::{fullscreen_commands, loosen_taps, window_line};
@@ -820,10 +821,10 @@ impl PhotoboothApp {
     /// Shows the panel while it is open and does what the operator asked.
     fn show_maintenance(&mut self, ctx: &egui::Context, screen: Rect, presses: &Presses) {
         if self.panel.is_open() {
-            if self.panel.shows_colors() {
-                self.show_color_page(ctx, screen);
-            } else {
-                self.show_configuration(ctx, screen);
+            match self.panel.page() {
+                PanelPage::Colors => self.show_color_page(ctx, screen),
+                PanelPage::Margins => self.show_margins_page(ctx, screen),
+                PanelPage::Configuracion => self.show_configuration(ctx, screen),
             }
         }
         if self.panel_shield {
@@ -849,12 +850,35 @@ impl PhotoboothApp {
         }
     }
 
+    /// The margins page: one step of a side, the test print, or back.
+    fn show_margins_page(&mut self, ctx: &egui::Context, screen: Rect) {
+        let Some(view) = self.margins_view() else {
+            self.panel.back();
+            return;
+        };
+        match show_margins_panel(ctx, screen, &view, self.print_preview()) {
+            Some(MarginsAction::Down(side)) => self.step_margin(side, -1),
+            Some(MarginsAction::Up(side)) => self.step_margin(side, 1),
+            Some(MarginsAction::Test) => self.start_test_print(ctx),
+            Some(MarginsAction::Back) => {
+                self.panel.back();
+                self.panel_shield = true;
+            }
+            None => {}
+        }
+    }
+
     /// «Configuración» itself.
     fn show_configuration(&mut self, ctx: &egui::Context, screen: Rect) {
         let view = self.panel.view(cfg!(windows));
         match show_panel(ctx, screen, &view, &self.printer_view()) {
             Some(PanelAction::Colors) => {
-                self.panel.show_colors();
+                self.panel.show(PanelPage::Colors);
+                self.test_print.reopened();
+                self.panel_shield = true;
+            }
+            Some(PanelAction::Margins) => {
+                self.panel.show(PanelPage::Margins);
                 self.test_print.reopened();
                 self.panel_shield = true;
             }

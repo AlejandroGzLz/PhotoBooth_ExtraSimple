@@ -107,11 +107,21 @@ enum RepairStage {
     Running,
 }
 
+/// The pages of the panel; each one replaces the others on screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelPage {
+    Configuracion,
+    /// «Color de la impresión».
+    Colors,
+    /// «Márgenes de la impresión».
+    Margins,
+}
+
 pub struct MaintenancePanel {
     version: Option<String>,
     open: bool,
-    /// «Color de la impresión» shows instead of «Configuración».
-    colors: bool,
+    /// The page that shows.
+    page: PanelPage,
     job: Option<ProgramJob>,
     result: Option<Vec<(String, Tone)>>,
     offer: bool,
@@ -133,7 +143,7 @@ impl MaintenancePanel {
         MaintenancePanel {
             version,
             open: false,
-            colors: false,
+            page: PanelPage::Configuracion,
             job: None,
             result: None,
             offer: false,
@@ -153,21 +163,21 @@ impl MaintenancePanel {
     /// Opens the panel on «Configuración».
     pub fn open(&mut self) {
         self.open = true;
-        self.colors = false;
+        self.page = PanelPage::Configuracion;
     }
 
-    /// Switches to «Color de la impresión»; the panel stays open.
-    pub fn show_colors(&mut self) {
-        self.colors = true;
+    /// Switches to another page; the panel stays open.
+    pub fn show(&mut self, page: PanelPage) {
+        self.page = page;
     }
 
-    /// Back from «Color de la impresión» to «Configuración».
+    /// Back from a page to «Configuración».
     pub fn back(&mut self) {
-        self.colors = false;
+        self.page = PanelPage::Configuracion;
     }
 
-    pub fn shows_colors(&self) -> bool {
-        self.colors
+    pub fn page(&self) -> PanelPage {
+        self.page
     }
 
     /// Closes the panel; refused (`false`) while a reinstall runs.
@@ -506,6 +516,8 @@ pub struct PanelLayout {
     pub reinstall_text: Option<Rect>,
     /// «Color de la impresión», in «Cerrar»'s row; only with a printer chosen.
     pub colors: Option<Rect>,
+    /// «Márgenes de la impresión», beside «Color de la impresión».
+    pub margins: Option<Rect>,
     pub repair: Option<Rect>,
     pub repair_text: Option<Rect>,
     pub start_repair: Option<Rect>,
@@ -586,6 +598,12 @@ pub fn panel_layout(screen: Rect, parts: &PanelParts) -> PanelLayout {
             vec2(PRINTER_WIDTH, BUTTON_HEIGHT),
         )
     });
+    let margins = parts.printer.chosen.then(|| {
+        Rect::from_min_size(
+            pos2(PADDING_X + PRINTER_WIDTH + COLUMN_GAP, close.top()),
+            vec2(PRINTER_WIDTH, BUTTON_HEIGHT),
+        )
+    });
     let origin = panel.min.to_vec2();
     let place = |r: Rect| r.translate(origin);
     PanelLayout {
@@ -599,6 +617,7 @@ pub fn panel_layout(screen: Rect, parts: &PanelParts) -> PanelLayout {
         reinstall: reinstall.map(|(button, _)| place(button)),
         reinstall_text: reinstall.map(|(_, text)| place(text)),
         colors: colors.map(place),
+        margins: margins.map(place),
         repair: repair.map(|(button, _)| place(button)),
         repair_text: repair.map(|(_, text)| place(text)),
         start_repair: start_repair.map(place),
@@ -702,6 +721,8 @@ pub enum PanelAction {
     PrinterMaintenance,
     /// «Color de la impresión».
     Colors,
+    /// «Márgenes de la impresión».
+    Margins,
     Check,
     Reinstall,
     /// "Reparar Windows": ask first.
@@ -830,6 +851,20 @@ pub(super) fn show_panel(
             );
             if colors.clicked() {
                 action = Some(PanelAction::Colors);
+            }
+        }
+        if let Some(rect) = layout.margins {
+            let margins = outline_button_enabled(
+                ui,
+                at(rect),
+                id.with("margins"),
+                "Márgenes de la impresión",
+                22.0,
+                10.0,
+                view.can_close,
+            );
+            if margins.clicked() {
+                action = Some(PanelAction::Margins);
             }
         }
         if let (Some(version), Some(rect)) = (&view.version, layout.version) {
@@ -1397,6 +1432,7 @@ mod tests {
             let buttons = [
                 p.maintenance,
                 l.colors,
+                l.margins,
                 Some(l.check),
                 l.reinstall,
                 l.repair,
@@ -1432,7 +1468,7 @@ mod tests {
                 "the columns are {} apart",
                 left - right
             );
-            let all: Vec<Rect> = [l.title, l.close, l.colors.unwrap()]
+            let all: Vec<Rect> = [l.title, l.close, l.colors.unwrap(), l.margins.unwrap()]
                 .into_iter()
                 .chain(printer)
                 .chain(program)
@@ -1625,21 +1661,57 @@ mod tests {
     }
 
     #[test]
+    fn the_margins_button_sits_beside_the_color_button() {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+        let mut parts = fullest(&painter(screen));
+        let l = panel_layout(screen, &parts);
+        assert_eq!(
+            l.margins,
+            Some(Rect::from_min_size(pos2(460.0, 609.5), vec2(360.0, 64.0)))
+        );
+        assert_eq!(l.margins.unwrap().top(), l.close.top());
+        parts.printer.chosen = false;
+        assert_eq!(panel_layout(screen, &parts).margins, None);
+    }
+
+    #[test]
     fn the_color_page_keeps_the_panel_open() {
         let mut panel = MaintenancePanel::new(None);
         panel.open();
-        panel.show_colors();
+        panel.show(PanelPage::Colors);
         assert!(
-            panel.is_open() && panel.shows_colors(),
+            panel.is_open() && panel.page() == PanelPage::Colors,
             "the form's keys stay blocked"
         );
         panel.back();
-        assert!(panel.is_open() && !panel.shows_colors());
-        panel.show_colors();
+        assert!(panel.is_open() && panel.page() == PanelPage::Configuracion);
+        panel.show(PanelPage::Colors);
         assert!(panel.close());
         panel.open();
+        assert_eq!(
+            panel.page(),
+            PanelPage::Configuracion,
+            "«Configuración» opens on its own page"
+        );
+    }
+
+    #[test]
+    fn the_margins_page_keeps_the_panel_open() {
+        let mut panel = MaintenancePanel::new(None);
+        panel.open();
+        panel.show(PanelPage::Margins);
         assert!(
-            !panel.shows_colors(),
+            panel.is_open() && panel.page() == PanelPage::Margins,
+            "the form's keys stay blocked"
+        );
+        panel.back();
+        assert!(panel.is_open() && panel.page() == PanelPage::Configuracion);
+        panel.show(PanelPage::Margins);
+        assert!(panel.close());
+        panel.open();
+        assert_eq!(
+            panel.page(),
+            PanelPage::Configuracion,
             "«Configuración» opens on its own page"
         );
     }
@@ -1649,7 +1721,21 @@ mod tests {
         let mut panel = MaintenancePanel::new(None);
         panel.open();
         assert!(panel.start(ProgramJob::Check));
-        panel.show_colors();
+        panel.show(PanelPage::Colors);
+        panel.checked(offer());
+        panel.finished(ProgramJob::Check);
+        panel.back();
+        let view = panel.view(false);
+        assert_eq!(view.check.lines, offer().lines);
+        assert!(view.reinstall.is_some_and(|button| button.enabled));
+    }
+
+    #[test]
+    fn jobs_report_into_configuracion_while_the_margins_page_shows() {
+        let mut panel = MaintenancePanel::new(None);
+        panel.open();
+        assert!(panel.start(ProgramJob::Check));
+        panel.show(PanelPage::Margins);
         panel.checked(offer());
         panel.finished(ProgramJob::Check);
         panel.back();
