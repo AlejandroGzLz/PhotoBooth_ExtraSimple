@@ -267,9 +267,10 @@ impl<'a> Document<'a> {
         Ok(Document { dc, ended: false })
     }
 
-    /// Draws `image` on a new page, as large as the printable area less
-    /// `margins` allows without cropping (turned when the page is landscape),
-    /// and ends the page.
+    /// Draws `image` on a new page, in its no-margin place (`place_on_page`'s)
+    /// with each edge moved in by its own margin and stretched to fill what is
+    /// left (see `place_with_margins`; turned when the page is landscape), and
+    /// ends the page.
     fn print_page(&self, printer: &str, image: &RgbImage, margins: &Margins) -> anyhow::Result<()> {
         let hdc = self.dc.0;
         // SAFETY: `hdc` is a printer DC with a document started.

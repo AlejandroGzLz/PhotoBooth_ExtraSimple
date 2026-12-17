@@ -494,7 +494,7 @@ pub struct PhotoboothApp {
     /// The booth screen's background: the curtain's textures, the confetti
     /// and the fireworks.
     scenery: Scenery,
-    /// The margin and the colors of each printer, from `impresoras.toml`.
+    /// The margins and the colors of each printer, from `impresoras.toml`.
     printers: PrinterSettings,
     /// The last change of a margin (or of the colors) could not be saved: it
     /// applies until the program closes, and the panel says so until a save
@@ -502,7 +502,8 @@ pub struct PhotoboothApp {
     unsaved: Unsaved,
     /// The "Configuración" panel on the event screen.
     panel: MaintenancePanel,
-    /// Where the test print of «Color de la impresión» is.
+    /// Where the test print, shared by «Color de la impresión» and «Márgenes de
+    /// la impresión», is.
     test_print: TestPrint,
     /// The panel switched pages and a cover takes stray presses until they are
     /// quiet (see `cover_after_switch`).

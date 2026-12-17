@@ -576,6 +576,9 @@ page is not centered under the print. Tap "Configuración", then "Márgenes
 de la impresión": raise the margin of the cut side and lower the one of the
 side with the white line, half a millimeter at a time, and tap "Imprimir
 prueba" after each change.
+If the side with the white line is already at 0.0 mm, check that the printer
+is set to 10x15 cm photo paper and borderless printing (see
+[First setup of the printer](#first-setup-of-the-printer)).
 
 **The blacks look gray.** Tap "Configuración", then "Color de la
 impresión": raise "Sombras" 5 at a time and tap "Imprimir prueba"; if the

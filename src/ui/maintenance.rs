@@ -4,7 +4,8 @@
 //! confirmation and its events, and the leftover retries. Then the panel's
 //! layout and its drawing, whose pieces (the frame, the title, the rows, the
 //! button at the bottom right and the sizes) «Color de la impresión»
-//! (`print_color.rs`), the panel's other page, shares.
+//! (`print_color.rs`) and «Márgenes de la impresión» (`print_margins.rs`), the
+//! panel's two other pages, share.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -1065,8 +1066,8 @@ fn panel_id() -> Id {
 /// `panel` to where egui put the panel. Also returns whether the panel should
 /// close: Esc, or a tap outside it.
 ///
-/// «Configuración» and «Color de la impresión» are one modal area, so a
-/// switch between them shows the next page whole at once: egui fades an area
+/// «Configuración», «Color de la impresión» and «Márgenes de la impresión» are
+/// one modal area, so a switch between them shows the next page whole at once: egui fades an area
 /// in when it was not shown the frame before, and lays a new one out unseen on
 /// its first frame. Opening the panel still fades it in. egui does not keep
 /// the area on the screen: it would go by the size of the page shown before
@@ -1469,6 +1470,91 @@ mod tests {
                 left - right
             );
             let all: Vec<Rect> = [l.title, l.close, l.colors.unwrap(), l.margins.unwrap()]
+                .into_iter()
+                .chain(printer)
+                .chain(program)
+                .collect();
+            for (i, a) in all.iter().enumerate() {
+                assert!(l.panel.contains_rect(*a), "{a:?} at {pixels_per_point}");
+                for b in &all[i + 1..] {
+                    assert!(!a.intersects(*b), "{a:?} and {b:?} at {pixels_per_point}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_panel_without_a_printer_fits_and_nothing_overlaps() {
+        // The note (three rows) takes the printer name's place and neither
+        // «Color de la impresión» nor «Márgenes de la impresión» shows;
+        // «Programa» is as full as in the fullest panel.
+        for (size, pixels_per_point) in [
+            (vec2(1280.0, 720.0), 1.0),
+            (vec2(1280.0, 960.0), 1.0),
+            (vec2(1280.0, 720.0), 1.5),
+            (vec2(1280.0, 960.0), 1.5),
+        ] {
+            let screen = Rect::from_min_size(Pos2::ZERO, size);
+            let painter = painter_at(screen, pixels_per_point);
+            let mut parts = fullest(&painter);
+            parts.printer.chosen = false;
+            parts.printer.text = Some(
+                text_galley(
+                    &painter,
+                    &[(NO_PRINTER_TEXT.to_string(), Tone::Note)],
+                    PRINTER_WIDTH,
+                    TEXT_ROWS,
+                )
+                .size()
+                .y,
+            );
+            let l = panel_layout(screen, &parts);
+            assert!(
+                screen.contains_rect(l.panel) && l.panel.width() == PANEL_WIDTH,
+                "{size:?} at {pixels_per_point}: {:?}",
+                l.panel
+            );
+            assert!((l.panel.center() - screen.center()).length() < 1.0);
+            let p = &l.printer;
+            assert!(p.name.is_none() && l.colors.is_none() && l.margins.is_none());
+            let buttons = [
+                p.maintenance,
+                Some(l.check),
+                l.reinstall,
+                l.repair,
+                l.start_repair,
+                l.cancel_repair,
+                Some(l.close),
+            ]
+            .map(Option::unwrap);
+            assert!(buttons.iter().all(|button| button.height() >= 64.0));
+            let printer = [
+                p.heading,
+                p.text.unwrap(),
+                p.maintenance.unwrap(),
+                p.error.unwrap(),
+                p.tip.unwrap(),
+            ];
+            let program = [
+                l.program_heading,
+                l.version.unwrap(),
+                l.check,
+                l.check_text,
+                l.reinstall.unwrap(),
+                l.reinstall_text.unwrap(),
+                l.repair.unwrap(),
+                l.repair_text.unwrap(),
+                l.start_repair.unwrap(),
+                l.cancel_repair.unwrap(),
+            ];
+            let right = printer.iter().map(|r| r.right()).fold(f32::MIN, f32::max);
+            let left = program.iter().map(|r| r.left()).fold(f32::MAX, f32::min);
+            assert!(
+                left - right >= 40.0,
+                "the columns are {} apart",
+                left - right
+            );
+            let all: Vec<Rect> = [l.title, l.close]
                 .into_iter()
                 .chain(printer)
                 .chain(program)
