@@ -1,4 +1,4 @@
-//! The color of the print: four values per printer and the adjustment of the
+//! The color of the print: seven values per printer and the adjustment of the
 //! image that goes to a chosen printer.
 
 use std::borrow::Cow;
@@ -11,21 +11,27 @@ pub const COLOR_STEP: i32 = 5;
 /// The largest value, up or down.
 pub const MAX_COLOR: i32 = 50;
 
-/// The four things the operator can push, in the order of the page's rows.
+/// The seven things the operator can push, in the order of the page's rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Adjustment {
     Saturation,
     Cyan,
     Magenta,
     Yellow,
+    Brightness,
+    Contrast,
+    Shadows,
 }
 
 impl Adjustment {
-    pub const ALL: [Adjustment; 4] = [
+    pub const ALL: [Adjustment; 7] = [
         Adjustment::Saturation,
         Adjustment::Cyan,
         Adjustment::Magenta,
         Adjustment::Yellow,
+        Adjustment::Brightness,
+        Adjustment::Contrast,
+        Adjustment::Shadows,
     ];
 
     /// The key in the file and the word in the log.
@@ -35,6 +41,9 @@ impl Adjustment {
             Adjustment::Cyan => "cyan",
             Adjustment::Magenta => "magenta",
             Adjustment::Yellow => "yellow",
+            Adjustment::Brightness => "brightness",
+            Adjustment::Contrast => "contrast",
+            Adjustment::Shadows => "shadows",
         }
     }
 
@@ -45,6 +54,9 @@ impl Adjustment {
             Adjustment::Cyan => "Cian",
             Adjustment::Magenta => "Magenta",
             Adjustment::Yellow => "Amarillo",
+            Adjustment::Brightness => "Brillo",
+            Adjustment::Contrast => "Contraste",
+            Adjustment::Shadows => "Sombras",
         }
     }
 
@@ -54,6 +66,9 @@ impl Adjustment {
             Adjustment::Cyan => 1,
             Adjustment::Magenta => 2,
             Adjustment::Yellow => 3,
+            Adjustment::Brightness => 4,
+            Adjustment::Contrast => 5,
+            Adjustment::Shadows => 6,
         }
     }
 }
@@ -69,11 +84,11 @@ pub fn tidy_color(value: f64) -> Option<i32> {
     Some((clamped / step).round() as i32 * COLOR_STEP)
 }
 
-/// The four values of one printer; each is always a multiple of 5 within
+/// The seven values of one printer; each is always a multiple of 5 within
 /// plus or minus 50, and 0 means "as it is".
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PrintColors {
-    values: [i32; 4],
+    values: [i32; 7],
 }
 
 impl PrintColors {
@@ -102,9 +117,9 @@ impl PrintColors {
         }
     }
 
-    /// Whether all four are 0, so the print goes out as it is.
+    /// Whether all seven are 0, so the print goes out as it is.
     pub fn is_neutral(&self) -> bool {
-        self.values == [0; 4]
+        self.values == [0; 7]
     }
 }
 
@@ -137,32 +152,48 @@ pub fn color_buttons(value: i32) -> (bool, bool) {
     (value > -MAX_COLOR, value < MAX_COLOR)
 }
 
-/// A table that maps each 8-bit value through `255 * (x / 255)^gamma`, with
-/// gamma 2^(value / 50): a positive value darkens the channel (more ink).
-fn ink_table(value: i32) -> [u8; 256] {
-    let gamma = 2f64.powf(f64::from(value) / 50.0);
+/// A table that maps each 8-bit value of one channel through the three tones
+/// and then the channel's ink, in `f64`, each step only when its own value is
+/// not 0. Brightness b: x^(2^(-b/50)); contrast c, with a = 2^(c/50):
+/// x^a / (x^a + (1-x)^a); shadows s: x - (s/50) x (1-x)^3; the ink v:
+/// x^(2^(v/50)) (a positive ink value darkens the channel: more ink).
+fn tone_table(ink: i32, brightness: i32, contrast: i32, shadows: i32) -> [u8; 256] {
     let mut table = [0u8; 256];
-    for (x, out) in table.iter_mut().enumerate() {
-        let mapped = 255.0 * (x as f64 / 255.0).powf(gamma);
-        *out = mapped.round().clamp(0.0, 255.0) as u8;
+    for (value, out) in table.iter_mut().enumerate() {
+        let mut x = value as f64 / 255.0;
+        if brightness != 0 {
+            x = x.powf(2f64.powf(-f64::from(brightness) / 50.0));
+        }
+        if contrast != 0 {
+            let a = 2f64.powf(f64::from(contrast) / 50.0);
+            let (high, low) = (x.powf(a), (1.0 - x).powf(a));
+            x = high / (high + low);
+        }
+        if shadows != 0 {
+            x -= f64::from(shadows) / 50.0 * x * (1.0 - x).powi(3);
+        }
+        let gamma = 2f64.powf(f64::from(ink) / 50.0);
+        *out = (255.0 * x.powf(gamma)).round().clamp(0.0, 255.0) as u8;
     }
     table
 }
 
-/// The image as the printer should get it: saturation first, then the inks
-/// (R for cyan, G for magenta, B for yellow). The image itself when all four
-/// values are 0.
+/// The image as the printer should get it: saturation first, then, per
+/// channel, brightness, contrast, shadows and the ink (R for cyan, G for
+/// magenta, B for yellow). The image itself when all seven values are 0.
 pub fn adjust<'a>(image: &'a RgbImage, colors: &PrintColors) -> Cow<'a, RgbImage> {
     if colors.is_neutral() {
         return Cow::Borrowed(image);
     }
     let k = 1.0 + f64::from(colors.get(Adjustment::Saturation)) / 100.0;
     let saturate = k != 1.0;
-    let tables = [
-        ink_table(colors.get(Adjustment::Cyan)),
-        ink_table(colors.get(Adjustment::Magenta)),
-        ink_table(colors.get(Adjustment::Yellow)),
-    ];
+    let (brightness, contrast, shadows) = (
+        colors.get(Adjustment::Brightness),
+        colors.get(Adjustment::Contrast),
+        colors.get(Adjustment::Shadows),
+    );
+    let tables = [Adjustment::Cyan, Adjustment::Magenta, Adjustment::Yellow]
+        .map(|ink| tone_table(colors.get(ink), brightness, contrast, shadows));
     let mut out = image.clone();
     for pixel in out.pixels_mut() {
         let mut rgb = pixel.0;
@@ -202,7 +233,7 @@ mod tests {
         );
         assert_eq!(
             Adjustment::ALL.map(|which| colors.get(which)),
-            [0, 0, 0, 50]
+            [0, 0, 0, 50, 0, 0, 0]
         );
         assert!(PrintColors::default().is_neutral() && !colors.is_neutral());
     }
@@ -249,23 +280,42 @@ mod tests {
     }
 
     #[test]
-    fn the_log_and_the_page_name_the_four() {
+    fn the_log_and_the_page_name_the_seven() {
+        use Adjustment::{Contrast, Magenta, Saturation, Shadows, Yellow};
         let colors = with(&[
-            (Adjustment::Saturation, 10.0),
-            (Adjustment::Magenta, -15.0),
-            (Adjustment::Yellow, 15.0),
+            (Saturation, 10.0),
+            (Magenta, -15.0),
+            (Yellow, 15.0),
+            (Contrast, 10.0),
+            (Shadows, 20.0),
         ]);
         assert_eq!(
             colors.to_string(),
-            "saturation +10, cyan 0, magenta -15, yellow +15"
+            "saturation +10, cyan 0, magenta -15, yellow +15, brightness 0, contrast +10, shadows +20"
         );
         assert_eq!(
             Adjustment::ALL.map(Adjustment::key),
-            ["saturation", "cyan", "magenta", "yellow"]
+            [
+                "saturation",
+                "cyan",
+                "magenta",
+                "yellow",
+                "brightness",
+                "contrast",
+                "shadows"
+            ]
         );
         assert_eq!(
             Adjustment::ALL.map(Adjustment::label),
-            ["Saturación", "Cian", "Magenta", "Amarillo"]
+            [
+                "Saturación",
+                "Cian",
+                "Magenta",
+                "Amarillo",
+                "Brillo",
+                "Contraste",
+                "Sombras"
+            ]
         );
     }
 
@@ -282,8 +332,8 @@ mod tests {
 
     #[test]
     fn the_designs_examples() {
-        use Adjustment::{Cyan, Magenta, Saturation, Yellow};
-        let cases: [Case; 8] = [
+        use Adjustment::{Brightness, Contrast, Cyan, Magenta, Saturation, Shadows, Yellow};
+        let cases: [Case; 21] = [
             (&[(Yellow, 50.0)], [128, 128, 128], [128, 128, 64]),
             (&[(Yellow, 10.0)], [128, 128, 128], [128, 128, 116]),
             (&[(Yellow, -50.0)], [128, 128, 128], [128, 128, 181]),
@@ -296,6 +346,31 @@ mod tests {
             ),
             (&[(Cyan, 50.0)], [128, 128, 128], [64, 128, 128]),
             (&[(Magenta, 50.0)], [128, 128, 128], [128, 64, 128]),
+            (&[(Brightness, 50.0)], [128, 128, 128], [181, 181, 181]),
+            (&[(Brightness, 10.0)], [128, 128, 128], [140, 140, 140]),
+            (&[(Brightness, -50.0)], [128, 128, 128], [64, 64, 64]),
+            (&[(Contrast, 50.0)], [64, 128, 191], [26, 128, 229]),
+            (&[(Contrast, 20.0)], [64, 128, 191], [49, 128, 206]),
+            (&[(Contrast, -50.0)], [64, 128, 191], [93, 128, 162]),
+            (&[(Shadows, 50.0)], [25, 64, 128], [7, 37, 112]),
+            (&[(Shadows, 20.0)], [25, 64, 128], [18, 53, 122]),
+            (&[(Shadows, -50.0)], [25, 64, 128], [43, 91, 144]),
+            (&[(Shadows, 50.0)], [191, 230, 250], [188, 230, 250]),
+            (
+                &[(Brightness, 10.0), (Contrast, 20.0), (Shadows, 20.0)],
+                [40, 128, 200],
+                [26, 139, 222],
+            ),
+            (
+                &[(Shadows, 20.0), (Yellow, 15.0)],
+                [40, 40, 40],
+                [30, 30, 19],
+            ),
+            (
+                &[(Saturation, 10.0), (Contrast, 20.0), (Yellow, 15.0)],
+                [240, 210, 60],
+                [251, 226, 19],
+            ),
         ];
         for (values, pixel, expected) in cases {
             let print = RgbImage::from_pixel(1, 1, Rgb(pixel));
@@ -316,7 +391,7 @@ mod tests {
             let saturation = with(&[(Adjustment::Saturation, value)]);
             assert_eq!(*adjust(&grays, &saturation), grays, "saturation {value}");
             let all = with(&Adjustment::ALL.map(|which| (which, value)));
-            assert_eq!(*adjust(&ends, &all), ends, "all four at {value}");
+            assert_eq!(*adjust(&ends, &all), ends, "all seven at {value}");
         }
     }
 
@@ -346,5 +421,52 @@ mod tests {
         let print = RgbImage::from_pixel(1, 1, Rgb([240, 20, 20]));
         let sent = adjust(&print, &with(&[(Adjustment::Saturation, 50.0)]));
         assert_eq!(sent.get_pixel(0, 0).0, [255, 0, 0]);
+    }
+
+    #[test]
+    fn with_the_new_three_at_zero_the_inks_are_as_before() {
+        let grays = RgbImage::from_fn(256, 1, |x, _| Rgb([x as u8; 3]));
+        for step in -10..=10 {
+            let value = step * 5;
+            let inks = [Adjustment::Cyan, Adjustment::Magenta, Adjustment::Yellow];
+            let sent = adjust(&grays, &with(&inks.map(|which| (which, f64::from(value)))));
+            let gamma = 2f64.powf(f64::from(value) / 50.0);
+            for (x, pixel) in sent.pixels().enumerate() {
+                let before = (255.0 * (x as f64 / 255.0).powf(gamma)).round() as u8;
+                assert_eq!(pixel.0, [before; 3], "inks at {value}, gray {x}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_tones_keep_black_white_and_the_order_of_the_grays() {
+        let grays = RgbImage::from_fn(256, 1, |x, _| Rgb([x as u8; 3]));
+        let rising = |sent: &RgbImage, what: &str| {
+            let channels: Vec<[u8; 3]> = sent.pixels().map(|p| p.0).collect();
+            assert_eq!((channels[0], channels[255]), ([0; 3], [255; 3]), "{what}");
+            for pair in channels.windows(2) {
+                assert!((0..3).all(|c| pair[0][c] <= pair[1][c]), "{what}: {pair:?}");
+            }
+            channels
+        };
+        for which in [
+            Adjustment::Brightness,
+            Adjustment::Contrast,
+            Adjustment::Shadows,
+        ] {
+            for step in -10..=10 {
+                let what = format!("{which:?} {}", step * 5);
+                let sent = adjust(&grays, &with(&[(which, f64::from(step * 5))]));
+                let channels = rising(&sent, &what);
+                assert!(
+                    channels.iter().all(|[r, g, b]| r == g && g == b),
+                    "{what}: a gray stays gray"
+                );
+            }
+        }
+        for value in [-50.0, 50.0] {
+            let all = with(&Adjustment::ALL.map(|which| (which, value)));
+            rising(&adjust(&grays, &all), &format!("all seven at {value}"));
+        }
     }
 }

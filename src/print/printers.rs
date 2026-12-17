@@ -335,19 +335,28 @@ mod tests {
 
     #[test]
     fn the_colors_read_as_the_design_shows() {
-        let text = "[margins_mm]\n\"Canon G1010 series\" = 1.0\n\n[colors.\"Canon G1010 series\"]\nsaturation = 10\ncyan = 0\nmagenta = 0\nyellow = 15\n";
+        let todays = "[colors.\"Canon G1010 series\"]\nsaturation = 10\ncyan = 0\nmagenta = 0\nyellow = 15\n";
+        let (settings, warnings) = PrinterSettings::from_toml(todays).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(
+            settings.colors("Canon G1010 series").to_string(),
+            "saturation +10, cyan 0, magenta 0, yellow +15, brightness 0, contrast 0, shadows 0"
+        );
+        let text = "[margins_mm]\n\"Canon G1010 series\" = 1.0\n\n[colors.\"Canon G1010 series\"]\nbrightness = 0\ncontrast = 10\ncyan = 0\nmagenta = 0\nsaturation = 10\nshadows = 20\nyellow = 15\n";
         let (settings, warnings) = PrinterSettings::from_toml(text).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(
             settings.colors("Canon G1010 series").to_string(),
-            "saturation +10, cyan 0, magenta 0, yellow +15"
+            "saturation +10, cyan 0, magenta 0, yellow +15, brightness 0, contrast +10, shadows +20"
         );
         let written = settings.to_toml();
-        // Whole lines, so that `saturation = 10.0` would not pass.
+        // Whole lines, so that `contrast = 10.0` would not pass.
         for line in [
             "[colors.\"Canon G1010 series\"]",
             "saturation = 10",
-            "cyan = 0",
+            "brightness = 0",
+            "contrast = 10",
+            "shadows = 20",
             "yellow = 15",
             "\"Canon G1010 series\" = 1.0",
         ] {
@@ -369,6 +378,7 @@ mod tests {
             settings.step_margin(name, steps);
             settings.step_color(name, Adjustment::Yellow, steps);
             settings.step_color(name, Adjustment::Saturation, -steps);
+            settings.step_color(name, Adjustment::Shadows, steps);
         }
         // Adjusted, then back at 0: still written, as a margin at 0 is.
         settings.step_color("Solo colores", Adjustment::Cyan, 1);
@@ -386,7 +396,7 @@ mod tests {
         let values = |name: &str| Adjustment::ALL.map(|which| settings.colors(name).get(which));
         assert_eq!(
             (values("a"), values("b"), values("c")),
-            ([50, 10, 15, 15], [0, 0, 0, -15], [0; 4])
+            ([50, 10, 15, 15, 0, 0, 0], [0, 0, 0, -15, 0, 0, 0], [0; 7])
         );
         assert_eq!(warnings.len(), 4, "{warnings:?}");
         for word in ["\"c\"", "cyan", "magenta", "brillo"] {

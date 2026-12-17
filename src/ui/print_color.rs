@@ -1,5 +1,5 @@
 //! The «Color de la impresión» page of «Configuración»: the chosen printer's
-//! four color values, each with «−» and «+», and «Imprimir prueba» with the
+//! seven color values, in two columns, each with «−» and «+», and «Imprimir prueba» with the
 //! text that says how the test print went. What the page shows, the test
 //! print's state, the page's layout and its drawing, and the cover that takes
 //! stray presses after the panel switches pages.
@@ -11,9 +11,9 @@ use eframe::egui::{self, Align2, Id, Order, Rect, pos2, vec2};
 use super::event_screen::NOTE;
 use super::font;
 use super::maintenance::{
-    BUTTON_HEIGHT, COLUMN_GAP, ITEM_GAP, NAME_HEIGHT, PADDING_X, PRINTER_WIDTH, PROGRAM_WIDTH,
-    TEXT_ROWS, TEXT_WIDTH, button_row, name_galley, panel_bottom, panel_top, row_items,
-    show_framed, show_stepper, text_galley,
+    BUTTON_HEIGHT, BUTTON_WIDTH, COLUMN_GAP, ITEM_GAP, NAME_HEIGHT, PADDING_X, PRINTER_WIDTH,
+    PROGRAM_WIDTH, TEXT_GAP, TEXT_ROWS, TEXT_WIDTH, name_galley, panel_bottom, panel_top,
+    row_items, show_framed, show_stepper, text_galley,
 };
 use super::touch::Presses;
 use super::widgets::{IVORY, outline_button_enabled};
@@ -21,13 +21,14 @@ use crate::print::color::{Adjustment, PrintColors, color_buttons, color_text};
 use crate::print::printer::TestPrintEnd;
 use crate::program::Tone;
 
-pub const COLOR_NOTE: &str = "Solo cambia lo que se manda a esta impresora: las fotos guardadas y la pantalla quedan igual. Si un color sale apagado en el papel, súbelo de 5 en 5. La saturación hace todos los colores más vivos o más apagados.";
+pub const COLOR_NOTE: &str = "Solo cambia lo que se manda a esta impresora: las fotos guardadas y la pantalla quedan igual. Si un color sale apagado, súbelo de 5 en 5. Si los negros salen grises, sube «Sombras»; si toda la foto se ve plana, sube «Contraste».";
 pub const COLORS_UNSAVED: &str =
     "No se pudieron guardar los colores; se usarán hasta cerrar el programa.";
 pub const TEST_READY: &str =
     "Imprime otra vez la última impresión con estos colores, para compararla con la anterior.";
 pub const TEST_SENDING: &str = "Mandando la prueba a la impresora…";
-pub const TEST_SENT: &str = "Se mandó la prueba a la impresora. Si un color sigue apagado, súbelo otros 5 y prueba de nuevo.";
+pub const TEST_SENT: &str =
+    "Se mandó la prueba a la impresora. Si todavía falta, sube o baja otros 5 y prueba de nuevo.";
 pub const TEST_NO_PRINT: &str = "Todavía no hay impresiones para probar: toma primero una sesión.";
 
 /// Where the test print is: ready to start, on its way to the printer, or
@@ -111,12 +112,21 @@ impl ColorView {
 
 // The look of `Color-Impresion.dc.html`, in points; the other sizes are
 // «Configuración»'s.
-/// A row's label: «Saturación», «Cian», «Magenta» or «Amarillo».
+/// A row's label: «Saturación», «Cian», «Magenta», «Amarillo», «Brillo»,
+/// «Contraste» or «Sombras».
 pub const LABEL_WIDTH: f32 = 110.0;
 /// A row's value, between its «−» and «+».
 pub const VALUE_WIDTH: f32 = 80.0;
 /// The most rows the note takes before «…».
 pub const NOTE_ROWS: usize = 3;
+/// The room the note keeps, three rows tall, so nothing moves with its text.
+const NOTE_ROOM: f32 = 66.0;
+/// The room the test's text keeps, four rows tall.
+const TEST_TEXT_ROOM: f32 = 88.0;
+/// The rows in the left column; the others make the second, under the note.
+const LEFT_ROWS: usize = 4;
+/// From one row's top to the next.
+const ROW_STEP: f32 = BUTTON_HEIGHT + ITEM_GAP;
 
 /// The measured heights of the page's texts.
 pub struct ColorParts {
@@ -134,7 +144,7 @@ pub struct ColorLayout {
     pub name: Rect,
     /// For each of [`Adjustment::ALL`], in its order: the label, «−», the
     /// value and «+».
-    pub rows: [[Rect; 4]; 4],
+    pub rows: [[Rect; 4]; 7],
     pub note: Rect,
     /// «Imprimir prueba», and its text beside it.
     pub test: Rect,
@@ -144,9 +154,11 @@ pub struct ColorLayout {
 }
 
 /// Where everything goes: the page centered on `screen`, the title, then the
-/// printer's name and the four rows on the left, beside the note and the test
-/// row on the right, then «Regresar» at the bottom right, under the taller
-/// column.
+/// printer's name and the first four rows (up to «Amarillo») on the left,
+/// beside the note on the right; under the note, the other three rows
+/// (from «Brillo») in the right column, level with the first three, and
+/// «Imprimir prueba» with its text level with «Amarillo»; then «Regresar» at
+/// the bottom right. The texts' heights size only their own rectangles.
 pub fn color_layout(screen: Rect, parts: &ColorParts) -> ColorLayout {
     // Positions relative to the page's top-left corner.
     let rect = |x: f32, y: f32, width: f32, height: f32| {
@@ -155,24 +167,40 @@ pub fn color_layout(screen: Rect, parts: &ColorParts) -> ColorLayout {
     let (title, top) = panel_top();
 
     let name = rect(PADDING_X, top, PRINTER_WIDTH, NAME_HEIGHT);
-    let mut y = name.bottom() + ITEM_GAP;
-    let rows = Adjustment::ALL.map(|_| {
-        let row = rect(PADDING_X, y, PRINTER_WIDTH, BUTTON_HEIGHT);
-        y = row.bottom() + ITEM_GAP;
+    let x = PADDING_X + PRINTER_WIDTH + COLUMN_GAP;
+    let note = rect(x, top, PROGRAM_WIDTH, parts.note);
+    let first_row = top + NOTE_ROOM + ITEM_GAP;
+    let rows = std::array::from_fn(|i| {
+        let (column, line) = if i < LEFT_ROWS {
+            (PADDING_X, i)
+        } else {
+            (x, i - LEFT_ROWS)
+        };
+        let row = rect(
+            column,
+            first_row + line as f32 * ROW_STEP,
+            PRINTER_WIDTH,
+            BUTTON_HEIGHT,
+        );
         row_items(
             row,
             [LABEL_WIDTH, BUTTON_HEIGHT, VALUE_WIDTH, BUTTON_HEIGHT],
         )
     });
-    let left_bottom = y - ITEM_GAP;
+    let row_top = rows[LEFT_ROWS - 1][0].top();
+    let test = rect(x, row_top, BUTTON_WIDTH, BUTTON_HEIGHT);
+    // A text no taller than the button is centered on it; a taller one starts
+    // at the button's top.
+    let text_top = row_top + ((BUTTON_HEIGHT - parts.test_text) / 2.0).max(0.0);
+    let test_text = rect(
+        test.right() + TEXT_GAP,
+        text_top,
+        TEXT_WIDTH,
+        parts.test_text,
+    );
+    let bottom = row_top + TEST_TEXT_ROOM;
 
-    let x = PADDING_X + PRINTER_WIDTH + COLUMN_GAP;
-    let note = rect(x, top, PROGRAM_WIDTH, parts.note);
-    let row_top = note.bottom() + ITEM_GAP;
-    let (test, test_text, height) = button_row(x, row_top, parts.test_text);
-    let right_bottom = row_top + height;
-
-    let (back, panel) = panel_bottom(screen, left_bottom.max(right_bottom));
+    let (back, panel) = panel_bottom(screen, bottom);
     let place = |r: Rect| r.translate(panel.min.to_vec2());
     ColorLayout {
         panel,
@@ -201,7 +229,7 @@ pub enum ColorAction {
 
 /// Shows the page over the dimmed screen, framed as «Configuración» is:
 /// «Regresar», Esc or a tap outside it go back. Tab goes through the rows'
-/// «−» and «+», from «Saturación» to «Amarillo», then «Imprimir prueba», then
+/// «−» and «+», from «Saturación» to «Sombras», then «Imprimir prueba», then
 /// «Regresar».
 pub(super) fn show_color_panel(
     ctx: &egui::Context,
@@ -351,7 +379,7 @@ mod tests {
             ),
             (
                 TestPrint::Ended(TestPrintEnd::Sent),
-                "Se mandó la prueba a la impresora. Si un color sigue apagado, súbelo otros 5 y prueba de nuevo.",
+                "Se mandó la prueba a la impresora. Si todavía falta, sube o baja otros 5 y prueba de nuevo.",
                 Tone::Good,
             ),
             (
@@ -406,7 +434,7 @@ mod tests {
         assert_eq!(unsaved.note(), (COLORS_UNSAVED, Tone::Problem));
         assert_eq!(
             COLOR_NOTE,
-            "Solo cambia lo que se manda a esta impresora: las fotos guardadas y la pantalla quedan igual. Si un color sale apagado en el papel, súbelo de 5 en 5. La saturación hace todos los colores más vivos o más apagados."
+            "Solo cambia lo que se manda a esta impresora: las fotos guardadas y la pantalla quedan igual. Si un color sale apagado, súbelo de 5 en 5. Si los negros salen grises, sube «Sombras»; si toda la foto se ve plana, sube «Contraste»."
         );
         assert_eq!(
             COLORS_UNSAVED,
@@ -471,12 +499,18 @@ mod tests {
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
         let l = color_layout(screen, &tallest(&painter_at(screen, 1.0)));
         let at = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(pos2(x, y), vec2(w, h));
-        assert_eq!(l.panel, at(24.0, 90.0, 1232.0, 540.0));
-        assert_eq!(l.title.min, pos2(60.0, 118.0));
-        assert_eq!(l.name, at(60.0, 182.0, 360.0, 24.0));
-        assert_eq!(l.rows.map(|row| row[0].top()), [220.0, 298.0, 376.0, 454.0]);
+        assert_eq!(l.panel, at(24.0, 57.0, 1232.0, 606.0));
+        assert_eq!(l.title.min, pos2(60.0, 85.0));
+        assert_eq!(l.name, at(60.0, 149.0, 360.0, 24.0));
+        let tops = l.rows.map(|row| row[0].top());
         assert_eq!(
-            l.rows[0].map(|item| (item.left(), item.width(), item.height())),
+            tops,
+            [229.0, 307.0, 385.0, 463.0, 229.0, 307.0, 385.0],
+            "the columns' rows are level"
+        );
+        let items = |row: [Rect; 4]| row.map(|item| (item.left(), item.width(), item.height()));
+        assert_eq!(
+            items(l.rows[0]),
             [
                 (60.0, 110.0, 64.0),
                 (180.0, 64.0, 64.0),
@@ -484,11 +518,54 @@ mod tests {
                 (344.0, 64.0, 64.0)
             ]
         );
-        assert_eq!(l.note, at(460.0, 182.0, 760.0, 66.0));
-        // The test row starts 14 under the note, at 262, and is 88 tall.
-        assert_eq!(l.test_text, at(740.0, 262.0, 480.0, 88.0));
-        assert_eq!(l.test, at(460.0, 274.0, 260.0, 64.0));
-        assert_eq!(l.back, at(1100.0, 538.0, 120.0, 64.0));
+        assert_eq!(
+            items(l.rows[4]),
+            [
+                (460.0, 110.0, 64.0),
+                (580.0, 64.0, 64.0),
+                (654.0, 80.0, 64.0),
+                (744.0, 64.0, 64.0)
+            ]
+        );
+        assert_eq!(l.note, at(460.0, 149.0, 760.0, 66.0));
+        assert_eq!(
+            l.test,
+            at(460.0, 463.0, 260.0, 64.0),
+            "level with «Amarillo»"
+        );
+        assert_eq!(l.test_text, at(740.0, 463.0, 480.0, 88.0));
+        assert_eq!(l.back, at(1100.0, 571.0, 120.0, 64.0));
+    }
+
+    #[test]
+    fn nothing_moves_when_the_texts_change() {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+        let tall = color_layout(screen, &tallest(&painter_at(screen, 1.0)));
+        let short = color_layout(
+            screen,
+            &ColorParts {
+                note: 22.0,
+                test_text: 22.0,
+            },
+        );
+        let fixed = |l: &ColorLayout| {
+            (
+                l.panel,
+                l.title,
+                l.name,
+                l.rows,
+                l.test,
+                l.back,
+                l.note.min,
+                l.test_text.left(),
+            )
+        };
+        assert_eq!(fixed(&short), fixed(&tall));
+        // A short text is centered on «Imprimir prueba»; a tall one starts at its top.
+        assert_eq!(
+            (short.test_text.top(), tall.test_text.top()),
+            (484.0, 463.0)
+        );
     }
 
     #[test]
@@ -756,7 +833,7 @@ mod tests {
             let settled = frames[first + 29].1.as_ref().unwrap();
             assert_eq!(frame.rect, settled.rect, "frame {first}");
         }
-        let color_page = Rect::from_min_size(pos2(24.0, 90.0), vec2(1232.0, 540.0));
+        let color_page = Rect::from_min_size(pos2(24.0, 57.0), vec2(1232.0, 606.0));
         assert_eq!(frames[30].1.as_ref().unwrap().rect, color_page);
     }
 }
