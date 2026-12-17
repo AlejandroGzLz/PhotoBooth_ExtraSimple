@@ -7,25 +7,10 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 
 use super::color::{Adjustment, PrintColors};
+use super::margins::{MARGIN_STEP_MM, tidy_margin};
 
 /// The file, beside the program, that remembers the printers' settings.
 pub const PRINTERS_FILE: &str = "impresoras.toml";
-/// The largest margin, in millimeters.
-pub const MAX_MARGIN_MM: f32 = 5.0;
-/// How much one touch of the margin buttons moves it, in millimeters.
-pub const MARGIN_STEP_MM: f32 = 0.5;
-
-/// A margin as the booth keeps it: from 0 to 5 mm in half millimeters.
-/// `None` for NaN.
-pub fn tidy_margin(value: f64) -> Option<f32> {
-    if value.is_nan() {
-        return None;
-    }
-    let step = f64::from(MARGIN_STEP_MM);
-    let rounded = (value.clamp(0.0, f64::from(MAX_MARGIN_MM)) / step).round() * step;
-    Some(rounded as f32)
-}
-
 /// A TOML number as `f64`; `None` for anything else.
 fn number(value: &toml::Value) -> Option<f64> {
     match value {

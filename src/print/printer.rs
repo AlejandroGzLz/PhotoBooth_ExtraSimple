@@ -13,6 +13,7 @@ use anyhow::{Context, bail};
 use image::{RgbImage, imageops};
 
 use super::color::{PrintColors, adjust};
+use super::margins::{Margins, Side};
 use crate::storage::{PRINTS_DIR, newest_print};
 
 /// Where a print is sent.
@@ -123,6 +124,73 @@ pub fn place_with_margin(
         y: placement.y + margin_y as i32,
         ..placement
     })
+}
+
+/// [`place_on_page`]'s place with the four margins applied, each moving only
+/// its own edge inward and converted where it lands on the page: across with
+/// `dpi.0`, down with `dpi.1`. Turned clockwise, the print's top margin goes
+/// on the page's right, its right margin at the page's bottom, its bottom
+/// margin on the page's left and its left margin at the page's top. An empty
+/// place is returned as it is. `None` when the margins leave less than half
+/// of the place's width or height.
+#[allow(dead_code)] // used from Task 3
+pub fn place_with_margins(
+    image: (u32, u32),
+    area: (i32, i32),
+    dpi: (i32, i32),
+    margins: &Margins,
+) -> Option<Placement> {
+    let place = place_on_page(image, area);
+    if place.width <= 0 || place.height <= 0 {
+        return Some(place);
+    }
+    let across = |side| i64::from(margin_pixels(margins.get(side), dpi.0));
+    let down = |side| i64::from(margin_pixels(margins.get(side), dpi.1));
+    // The pixels taken from the page's left, right, top and bottom edges.
+    let (left, right, top, bottom) = if place.rotate {
+        (
+            across(Side::Bottom),
+            across(Side::Top),
+            down(Side::Left),
+            down(Side::Right),
+        )
+    } else {
+        (
+            across(Side::Left),
+            across(Side::Right),
+            down(Side::Top),
+            down(Side::Bottom),
+        )
+    };
+    let width = i64::from(place.width) - left - right;
+    let height = i64::from(place.height) - top - bottom;
+    if width * 2 < i64::from(place.width) || height * 2 < i64::from(place.height) {
+        return None;
+    }
+    // Both are at most the place's sides and the offsets stay inside it, so
+    // they fit in an i32.
+    Some(Placement {
+        rotate: place.rotate,
+        x: place.x + left as i32,
+        y: place.y + top as i32,
+        width: width as i32,
+        height: height as i32,
+    })
+}
+
+/// The end of the print's log line: the margins (or "without margins") and
+/// where the print went.
+#[allow(dead_code)] // used from Task 3
+pub fn print_place_text(margins: Option<&Margins>, placement: &Placement) -> String {
+    let start = match margins {
+        Some(margins) => format!("margins {margins}"),
+        None => "without margins".to_string(),
+    };
+    let turned = if placement.rotate { ", turned" } else { "" };
+    format!(
+        "{start}, print at ({}, {}) {} x {} px{turned}",
+        placement.x, placement.y, placement.width, placement.height
+    )
 }
 
 /// Width, height and top-down rows of BGR bytes (each row padded with zeros
@@ -452,6 +520,7 @@ pub fn open_folder(dir: &Path) -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use crate::print::color::{Adjustment, PrintColors};
+    use crate::print::margins::{Margins, Side, tests::sides};
     use image::{Rgb, RgbImage};
     use std::path::PathBuf;
 
@@ -874,6 +943,177 @@ mod tests {
             [(1.0, 0), (1.0, -5), (0.0, 600), (5.0, 300), (1.0, 360)]
                 .map(|(mm, dpi)| margin_pixels(mm, dpi)),
             [0, 0, 0, 59, 14]
+        );
+    }
+
+    #[test]
+    fn no_margins_place_as_before() {
+        for (image, area) in [
+            ((1200, 1800), (1200, 1800)),
+            ((1200, 1800), (4760, 7200)),
+            ((1800, 1200), (1200, 1800)),
+            ((1200, 1800), (7200, 4760)),
+        ] {
+            for dpi in [(300, 300), (600, 300)] {
+                assert_eq!(
+                    place_with_margins(image, area, dpi, &Margins::default()),
+                    Some(place_on_page(image, area))
+                );
+            }
+        }
+        let nothing = Placement {
+            rotate: false,
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+        };
+        assert_eq!(
+            place_with_margins((1200, 1800), (0, 0), (300, 300), &Margins::uniform(2.0)),
+            Some(nothing)
+        );
+    }
+
+    #[test]
+    fn the_designs_placements() {
+        let at = |rotate, x, y, width, height| {
+            Some(Placement {
+                rotate,
+                x,
+                y,
+                width,
+                height,
+            })
+        };
+        // A print of 1200 x 1800; the margins are top, bottom, left, right.
+        let cases = [
+            (
+                (1200, 1800),
+                (300, 300),
+                [0.0; 4],
+                at(false, 0, 0, 1200, 1800),
+            ),
+            (
+                (1200, 1800),
+                (300, 300),
+                [1.5, 3.0, 1.5, 3.0],
+                at(false, 18, 18, 1147, 1747),
+            ),
+            (
+                (1800, 1200),
+                (300, 300),
+                [1.5, 3.0, 0.0, 0.0],
+                at(true, 35, 0, 1747, 1200),
+            ),
+            (
+                (1200, 1800),
+                (600, 300),
+                [1.0; 4],
+                at(false, 24, 12, 1152, 1776),
+            ),
+            (
+                (2550, 3300),
+                (300, 300),
+                [1.5, 3.0, 1.5, 3.0],
+                at(false, 193, 18, 2147, 3247),
+            ),
+            ((100, 150), (300, 300), [0.0, 0.0, 2.5, 2.0], None),
+            (
+                (100, 150),
+                (300, 300),
+                [0.0, 0.0, 2.0, 2.0],
+                at(false, 24, 0, 52, 150),
+            ),
+            // Turned, the top and bottom margins go across, at the first resolution.
+            (
+                (1800, 1200),
+                (600, 300),
+                [1.0, 1.0, 0.0, 0.0],
+                at(true, 24, 0, 1752, 1200),
+            ),
+            // An unknown resolution means no margin on that axis.
+            (
+                (1200, 1800),
+                (0, 300),
+                [2.0; 4],
+                at(false, 0, 24, 1200, 1752),
+            ),
+            (
+                (1200, 1800),
+                (300, -1),
+                [2.0; 4],
+                at(false, 24, 0, 1152, 1800),
+            ),
+        ];
+        for (area, dpi, mm, expected) in cases {
+            let margins = sides(mm);
+            assert_eq!(
+                place_with_margins((1200, 1800), area, dpi, &margins),
+                expected,
+                "{area:?} at {dpi:?}, {margins}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_margin_moves_only_its_own_edge() {
+        // The page's edges: left, top, right, bottom. 2 mm is 24 px at 300 dpi.
+        let edges = |p: Placement| (p.x, p.y, p.x + p.width, p.y + p.height);
+        let only = |side| {
+            let mut margins = Margins::default();
+            margins.step(side, 4);
+            margins
+        };
+        let upright = [
+            (Side::Top, (0, 24, 1200, 1800)),
+            (Side::Bottom, (0, 0, 1200, 1776)),
+            (Side::Left, (24, 0, 1200, 1800)),
+            (Side::Right, (0, 0, 1176, 1800)),
+        ];
+        for (side, expected) in upright {
+            let placed =
+                place_with_margins((1200, 1800), (1200, 1800), (300, 300), &only(side)).unwrap();
+            assert_eq!(edges(placed), expected, "{side:?}");
+        }
+        // Turned clockwise: the print's top is the page's right, its right the
+        // page's bottom, its bottom the page's left, its left the page's top.
+        let turned = [
+            (Side::Top, (0, 0, 1776, 1200)),
+            (Side::Right, (0, 0, 1800, 1176)),
+            (Side::Bottom, (24, 0, 1800, 1200)),
+            (Side::Left, (0, 24, 1800, 1200)),
+        ];
+        for (side, expected) in turned {
+            let placed =
+                place_with_margins((1200, 1800), (1800, 1200), (300, 300), &only(side)).unwrap();
+            assert!(placed.rotate);
+            assert_eq!(edges(placed), expected, "{side:?} turned");
+        }
+    }
+
+    #[test]
+    fn the_print_line_names_the_margins_and_where_the_print_went() {
+        let upright = Placement {
+            rotate: false,
+            x: 18,
+            y: 18,
+            width: 1147,
+            height: 1747,
+        };
+        assert_eq!(
+            print_place_text(Some(&sides([1.5, 3.0, 1.5, 3.0])), &upright),
+            "margins top 1.5, bottom 3.0, left 1.5, right 3.0 mm, print at (18, 18) 1147 x 1747 px"
+        );
+        let turned = Placement {
+            rotate: true,
+            x: 35,
+            y: 0,
+            width: 1747,
+            height: 1200,
+        };
+        assert_eq!(
+            print_place_text(None, &turned),
+            "without margins, print at (35, 0) 1747 x 1200 px, turned"
         );
     }
 }

@@ -19,8 +19,9 @@ use super::booth_screen::DIM;
 use super::event_screen::{CAMERA_READY, ERROR, NOTE};
 use super::font;
 use super::widgets::{GOLD, GROUND, IVORY, gold_button, outline_button_enabled};
+use crate::print::margins::{margin_buttons, margin_text};
 use crate::print::printer::PrintTarget;
-use crate::print::printers::{MAX_MARGIN_MM, PrinterSettings};
+use crate::print::printers::PrinterSettings;
 use crate::program::{CheckMessage, Tone};
 use crate::repair::RepairError;
 
@@ -384,16 +385,6 @@ impl MarginView {
             MarginView::Command => (COMMAND_MARGIN, Tone::Note),
         }
     }
-}
-
-/// Whether «−» and «+» are enabled: off at 0 and at the largest margin.
-pub fn margin_buttons(mm: f32) -> (bool, bool) {
-    (mm > 0.0, mm < MAX_MARGIN_MM)
-}
-
-/// The margin as the panel shows it: "0.0 mm" … "5.0 mm".
-pub fn margin_text(mm: f32) -> String {
-    format!("{mm:.1} mm")
 }
 
 /// What «Impresora» shows; it comes from the event screen and the margins,
@@ -1695,18 +1686,6 @@ mod tests {
         assert_eq!(
             COMMAND_MARGIN,
             "Se imprime con el comando de impresión de photobooth.toml, así que el margen y el color no aplican."
-        );
-    }
-
-    #[test]
-    fn the_margin_buttons_stop_at_the_ends() {
-        assert_eq!(
-            [0.0, 0.5, 4.5, 5.0].map(margin_buttons),
-            [(false, true), (true, true), (true, true), (true, false)]
-        );
-        assert_eq!(
-            [0.0, 1.5, 5.0].map(margin_text),
-            ["0.0 mm", "1.5 mm", "5.0 mm"]
         );
     }
 
