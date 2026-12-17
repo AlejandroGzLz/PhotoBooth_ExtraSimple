@@ -856,8 +856,6 @@ impl PhotoboothApp {
                 self.test_print.reopened();
                 self.panel_shield = true;
             }
-            Some(PanelAction::MarginDown) => self.step_margin(-1),
-            Some(PanelAction::MarginUp) => self.step_margin(1),
             Some(PanelAction::PrinterMaintenance) => self.open_printer_maintenance(ctx),
             Some(PanelAction::Check) => self.check_program(ctx),
             Some(PanelAction::Reinstall) => self.reinstall_program(ctx),

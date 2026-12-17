@@ -16,7 +16,7 @@ use eframe::egui::{
 
 use super::booth_screen::{OnScreen, crop_uv, mirrored};
 use super::keyboard::{Keyboard, Shown, draw_field, keep_covering, wants_keyboard};
-use super::maintenance::{PrinterView, margin_view};
+use super::maintenance::{PrinterView, printer_choice};
 use super::print_color::ColorView;
 use super::touch::Presses;
 use super::widgets::{
@@ -37,7 +37,7 @@ use crate::print::compose::EventText;
 use crate::print::layout::{
     Layout, Slot, TEXT_BOXES, decoration_color, template_files, template_label,
 };
-use crate::print::margins::Margins;
+use crate::print::margins::Side;
 use crate::print::printer::{
     PrintTarget, TestPrintEnd, default_printer, installed_printers, open_folder, open_maintenance,
     print_target, print_test,
@@ -971,34 +971,36 @@ impl PhotoboothApp {
         self.event.folder_error = Some(message);
     }
 
-    /// What the panel's «Impresora» shows: the margin of the printer chosen
-    /// here (the print command wins over it), and the printer's maintenance
-    /// on Windows.
+    /// What the panel's «Impresora» shows: the printer chosen here (the print
+    /// command wins over it), and the printer's maintenance on Windows.
     pub(super) fn printer_view(&self) -> PrinterView {
         let target = print_target(&self.config.print_command, self.event.printer.as_deref());
         PrinterView {
-            margin: margin_view(&target, &self.printers, self.unsaved.margin),
+            choice: printer_choice(&target),
             maintenance: cfg!(windows),
             maintenance_error: self.event.maintenance_error.clone(),
         }
     }
 
-    /// Moves the chosen printer's margin by `steps` half millimeters and
-    /// saves every margin. Does nothing unless prints go to a chosen printer.
-    pub(super) fn step_margin(&mut self, steps: i32) {
+    /// Moves one side of the chosen printer's margins by `steps` half
+    /// millimeters and saves every margin. Does nothing unless prints go to a
+    /// chosen printer.
+    #[allow(dead_code)] // used from Task 6
+    pub(super) fn step_margin(&mut self, side: Side, steps: i32) {
         let target = print_target(&self.config.print_command, self.event.printer.as_deref());
         let PrintTarget::Printer(name) = target else {
             return;
         };
-        let mm = self.printers.step_margin(&name, steps);
+        self.printers.step_margin(&name, side, steps);
+        let margins = self.printers.margins(&name);
         match self.printers.save(Path::new(PRINTERS_FILE)) {
             Ok(()) => {
-                self.unsaved.record(Change::Margin, true);
-                log::info!("Printer {name:?}: margin {mm:.1} mm, saved in {PRINTERS_FILE}");
+                self.unsaved.record(Change::Margins, true);
+                log::info!("Printer {name:?}: margins {margins}, saved in {PRINTERS_FILE}");
             }
             Err(e) => {
-                self.unsaved.record(Change::Margin, false);
-                log::error!("Printer {name:?}: margin {mm:.1} mm, not saved: {e:#}");
+                self.unsaved.record(Change::Margins, false);
+                log::error!("Printer {name:?}: margins {margins}, not saved: {e:#}");
             }
         }
     }
@@ -1049,7 +1051,7 @@ impl PhotoboothApp {
             return;
         }
         let output_dir = self.output_dir.clone();
-        let margins = Margins::uniform(self.printers.margin(&name));
+        let margins = self.printers.margins(&name);
         let colors = self.printers.colors(&name);
         let printer = name.clone();
         let spawned = self.spawn_job(ctx, "test print", move |report| {

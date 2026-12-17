@@ -20,11 +20,13 @@ pub fn tidy_margin(value: f64) -> Option<f32> {
 }
 
 /// Whether «−» and «+» are enabled: off at 0 and at the largest margin.
+#[allow(dead_code)] // used from Task 5
 pub fn margin_buttons(mm: f32) -> (bool, bool) {
     (mm > 0.0, mm < MAX_MARGIN_MM)
 }
 
 /// The margin as the panel shows it: "0.0 mm" … "5.0 mm".
+#[allow(dead_code)] // used from Task 5
 pub fn margin_text(mm: f32) -> String {
     format!("{mm:.1} mm")
 }
@@ -40,11 +42,9 @@ pub enum Side {
 }
 
 impl Side {
-    #[allow(dead_code)] // used from Task 4
     pub const ALL: [Side; 4] = [Side::Top, Side::Bottom, Side::Left, Side::Right];
 
     /// The file's key and the log's word.
-    #[allow(dead_code)] // used from Task 4
     pub fn key(self) -> &'static str {
         match self {
             Side::Top => "top",
@@ -107,7 +107,6 @@ impl Margins {
 
     /// Moves a side by `steps` half millimeters, stopping at 0 and 5, and
     /// returns it.
-    #[allow(dead_code)] // used from Task 4
     pub fn step(&mut self, side: Side, steps: i32) -> f32 {
         let moved = f64::from(self.get(side)) + f64::from(steps) * f64::from(MARGIN_STEP_MM);
         let tidy = tidy_margin(moved).unwrap_or(0.0);
@@ -117,7 +116,6 @@ impl Margins {
 
     /// Keeps `value` as a side's margin, tidied. `false`, changing nothing,
     /// for NaN.
-    #[allow(dead_code)] // used from Task 4
     pub fn set(&mut self, side: Side, value: f64) -> bool {
         match tidy_margin(value) {
             Some(mm) => {

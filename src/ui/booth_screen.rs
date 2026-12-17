@@ -99,10 +99,9 @@ impl PhotoboothApp {
             let prints_dir = storage::prints_dir(&self.output_dir, setup.event_day);
             let target = print_target(&self.config.print_command, setup.printer.as_deref());
             let (margins, colors) = match &target {
-                PrintTarget::Printer(name) => (
-                    Margins::uniform(self.printers.margin(name)),
-                    self.printers.colors(name),
-                ),
+                PrintTarget::Printer(name) => {
+                    (self.printers.margins(name), self.printers.colors(name))
+                }
                 _ => (Margins::default(), PrintColors::default()),
             };
             let spawned = self.spawn_job(ctx, "print", move |report| {

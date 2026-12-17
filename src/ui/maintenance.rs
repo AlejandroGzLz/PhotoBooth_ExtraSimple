@@ -1,5 +1,5 @@
 //! The «Configuración» panel on the event screen. «Impresora»: the chosen
-//! printer's margin and its maintenance. «Programa»: which buttons are
+//! printer's maintenance. «Programa»: which buttons are
 //! enabled, which texts show, one program job at a time, the repair's
 //! confirmation and its events, and the leftover retries. Then the panel's
 //! layout and its drawing, whose pieces (the frame, the title, the rows, the
@@ -19,9 +19,7 @@ use super::booth_screen::DIM;
 use super::event_screen::{CAMERA_READY, ERROR, NOTE};
 use super::font;
 use super::widgets::{GOLD, GROUND, IVORY, gold_button, outline_button_enabled};
-use crate::print::margins::{margin_buttons, margin_text};
 use crate::print::printer::PrintTarget;
-use crate::print::printers::PrinterSettings;
 use crate::program::{CheckMessage, Tone};
 use crate::repair::RepairError;
 
@@ -38,11 +36,8 @@ pub const REPAIR_ENDED: &str =
     "Se cerró la ventana de la reparación. Si llegó a «Listo», reinicia la computadora.";
 pub const REPAIR_REFUSED: &str = "Windows no dio permiso, así que la reparación no empezó.";
 
-pub const MARGIN_NOTE: &str =
-    "Si la impresora corta las orillas de la foto, súbelo de medio en medio milímetro.";
-pub const MARGIN_UNSAVED: &str = "No se pudo guardar el margen; se usará hasta cerrar el programa.";
-pub const NO_PRINTER_MARGIN: &str = "No hay una impresora elegida. Elige una en la pantalla del evento para ajustar su margen y su color.";
-pub const COMMAND_MARGIN: &str = "Se imprime con el comando de impresión de photobooth.toml, así que el margen y el color no aplican.";
+pub const NO_PRINTER_TEXT: &str = "No hay una impresora elegida. Elige una en la pantalla del evento para ajustar sus márgenes y su color.";
+pub const COMMAND_TEXT: &str = "Se imprime con el comando de impresión de photobooth.toml, así que los márgenes y el color no aplican.";
 pub const QUICK_CLEANING_TIP: &str = "Limpieza rápida sin computadora: mantén presionado el botón REANUDAR/CANCELAR de la impresora y suéltalo cuando la luz de alarma parpadee 1 vez.";
 
 /// How many times the leftovers are tried in all (the startup job's try is the first).
@@ -345,53 +340,44 @@ pub fn check_failure(reason: &str) -> CheckMessage {
     }
 }
 
-/// What «Impresora» says about the margin of the printer prints go to.
-#[derive(Debug, Clone, PartialEq)]
-pub enum MarginView {
+/// Where the prints go, as «Impresora» tells it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrinterChoice {
     /// A printer chosen on the event screen, with no print command: its name
-    /// and margin show. `unsaved` while the last save of a margin failed.
-    Printer {
-        name: String,
-        mm: f32,
-        unsaved: bool,
-    },
+    /// shows.
+    Printer(String),
     /// «No imprimir» is chosen.
     NoPrinter,
     /// The print command of `photobooth.toml` wins over the chosen printer.
     Command,
 }
 
-/// The margin as the event screen's choice and the print command leave it.
-pub fn margin_view(target: &PrintTarget, printers: &PrinterSettings, unsaved: bool) -> MarginView {
+/// The choice as the event screen's choice and the print command leave it.
+pub fn printer_choice(target: &PrintTarget) -> PrinterChoice {
     match target {
-        PrintTarget::Printer(name) => MarginView::Printer {
-            name: name.clone(),
-            mm: printers.margin(name),
-            unsaved,
-        },
-        PrintTarget::Nowhere => MarginView::NoPrinter,
-        PrintTarget::Command(_) => MarginView::Command,
+        PrintTarget::Printer(name) => PrinterChoice::Printer(name.clone()),
+        PrintTarget::Nowhere => PrinterChoice::NoPrinter,
+        PrintTarget::Command(_) => PrinterChoice::Command,
     }
 }
 
-impl MarginView {
-    /// The text under the margin row, or in its place, and its tone. A failed
-    /// save takes the note's place.
-    pub fn note(&self) -> (&'static str, Tone) {
+impl PrinterChoice {
+    /// The text that says why there is nothing to adjust, shown as a note;
+    /// none for a printer.
+    pub fn text(&self) -> Option<&'static str> {
         match self {
-            MarginView::Printer { unsaved: false, .. } => (MARGIN_NOTE, Tone::Note),
-            MarginView::Printer { unsaved: true, .. } => (MARGIN_UNSAVED, Tone::Problem),
-            MarginView::NoPrinter => (NO_PRINTER_MARGIN, Tone::Note),
-            MarginView::Command => (COMMAND_MARGIN, Tone::Note),
+            PrinterChoice::Printer(_) => None,
+            PrinterChoice::NoPrinter => Some(NO_PRINTER_TEXT),
+            PrinterChoice::Command => Some(COMMAND_TEXT),
         }
     }
 }
 
-/// What «Impresora» shows; it comes from the event screen and the margins,
-/// not from the panel's jobs.
+/// What «Impresora» shows; it comes from the event screen, not from the
+/// panel's jobs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PrinterView {
-    pub margin: MarginView,
+    pub choice: PrinterChoice,
     /// Whether «Mantenimiento de la impresora» and the tip show (Windows).
     pub maintenance: bool,
     /// Why the printer's maintenance did not open.
@@ -421,9 +407,7 @@ pub const TITLE_HEIGHT: f32 = 44.0;
 pub const HEADING_HEIGHT: f32 = 31.0;
 pub const NAME_HEIGHT: f32 = 24.0;
 pub const VERSION_HEIGHT: f32 = 22.0;
-/// The margin row: «Margen», «−», the value and «+», `MARGIN_GAP` apart.
-pub const MARGIN_LABEL_WIDTH: f32 = 70.0;
-pub const MARGIN_VALUE_WIDTH: f32 = 104.0;
+/// Between the items of a row of [`row_items`].
 pub const MARGIN_GAP: f32 = 10.0;
 /// «Cancelar», beside «Empezar la reparación».
 pub const SHORT_BUTTON_WIDTH: f32 = 200.0;
@@ -493,10 +477,11 @@ pub struct PanelParts {
 
 /// Which of «Impresora»'s items show, with the texts' measured heights.
 pub struct PrinterParts {
-    /// A printer is chosen: its name and the margin row show.
+    /// A printer is chosen: its name shows.
     pub chosen: bool,
-    /// The note under the margin row, or the text in its place.
-    pub text: f32,
+    /// The text that says why there is nothing to adjust; only without a
+    /// printer, in the name's place.
+    pub text: Option<f32>,
     /// «Mantenimiento de la impresora» and what goes under it (Windows).
     pub maintenance: Option<MaintenanceParts>,
 }
@@ -532,11 +517,7 @@ pub struct PanelLayout {
 pub struct PrinterLayout {
     pub heading: Rect,
     pub name: Option<Rect>,
-    pub margin_label: Option<Rect>,
-    pub margin_down: Option<Rect>,
-    pub margin_value: Option<Rect>,
-    pub margin_up: Option<Rect>,
-    pub text: Rect,
+    pub text: Option<Rect>,
     pub maintenance: Option<Rect>,
     pub error: Option<Rect>,
     pub tip: Option<Rect>,
@@ -548,11 +529,7 @@ impl PrinterLayout {
         PrinterLayout {
             heading: at(self.heading),
             name: self.name.map(at),
-            margin_label: self.margin_label.map(at),
-            margin_down: self.margin_down.map(at),
-            margin_value: self.margin_value.map(at),
-            margin_up: self.margin_up.map(at),
-            text: at(self.text),
+            text: self.text.map(at),
             maintenance: self.maintenance.map(at),
             error: self.error.map(at),
             tip: self.tip.map(at),
@@ -641,18 +618,7 @@ fn printer_layout(top: f32, parts: &PrinterParts) -> (PrinterLayout, f32) {
     };
     let heading = item(HEADING_HEIGHT);
     let name = parts.chosen.then(|| item(NAME_HEIGHT));
-    let margin = parts.chosen.then(|| {
-        row_items(
-            item(BUTTON_HEIGHT),
-            [
-                MARGIN_LABEL_WIDTH,
-                BUTTON_HEIGHT,
-                MARGIN_VALUE_WIDTH,
-                BUTTON_HEIGHT,
-            ],
-        )
-    });
-    let text = item(parts.text);
+    let text = parts.text.map(&mut item);
     let (maintenance, error, tip) = match parts.maintenance {
         Some(MaintenanceParts { error, tip }) => {
             let button = item(BUTTON_HEIGHT);
@@ -661,15 +627,9 @@ fn printer_layout(top: f32, parts: &PrinterParts) -> (PrinterLayout, f32) {
         }
         None => (None, None, None),
     };
-    let [margin_label, margin_down, margin_value, margin_up] =
-        margin.map_or([None; 4], |items| items.map(Some));
     let layout = PrinterLayout {
         heading,
         name,
-        margin_label,
-        margin_down,
-        margin_value,
-        margin_up,
         text,
         maintenance,
         error,
@@ -679,8 +639,8 @@ fn printer_layout(top: f32, parts: &PrinterParts) -> (PrinterLayout, f32) {
 }
 
 /// A row's four items, left to right, `MARGIN_GAP` apart, each as wide as
-/// `widths` says and as tall as `row`: a label, «−», the value and «+». The
-/// margin row and «Color de la impresión»'s rows are made of them.
+/// `widths` says and as tall as `row`: a label, «−», the value and «+».
+/// «Color de la impresión»'s rows are made of them.
 pub fn row_items(row: Rect, widths: [f32; 4]) -> [Rect; 4] {
     let mut x = row.left();
     widths.map(|width| {
@@ -738,10 +698,6 @@ pub fn panel_bottom(screen: Rect, bottom: f32) -> (Rect, Rect) {
 /// What the operator did in the panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelAction {
-    /// «−»: half a millimeter less margin.
-    MarginDown,
-    /// «+»: half a millimeter more margin.
-    MarginUp,
     /// «Mantenimiento de la impresora».
     PrinterMaintenance,
     /// «Color de la impresión».
@@ -761,7 +717,8 @@ pub enum PanelAction {
 struct PrinterTexts {
     /// The chosen printer's name.
     name: Option<Arc<Galley>>,
-    text: Arc<Galley>,
+    /// Why there is nothing to adjust, without a printer.
+    text: Option<Arc<Galley>>,
     error: Option<Arc<Galley>>,
     tip: Option<Arc<Galley>>,
 }
@@ -771,10 +728,9 @@ impl PrinterTexts {
         let galley = |text: &str, tone: Tone, rows: usize| {
             text_galley(painter, &[(text.to_string(), tone)], PRINTER_WIDTH, rows)
         };
-        let (note, tone) = printer.margin.note();
-        let name = match &printer.margin {
-            MarginView::Printer { name, .. } => Some(name_galley(painter, name)),
-            MarginView::NoPrinter | MarginView::Command => None,
+        let name = match &printer.choice {
+            PrinterChoice::Printer(name) => Some(name_galley(painter, name)),
+            PrinterChoice::NoPrinter | PrinterChoice::Command => None,
         };
         let error = printer
             .maintenance_error
@@ -783,7 +739,10 @@ impl PrinterTexts {
             .map(|error| galley(error, Tone::Problem, ERROR_ROWS));
         PrinterTexts {
             name,
-            text: galley(note, tone, TEXT_ROWS),
+            text: printer
+                .choice
+                .text()
+                .map(|text| galley(text, Tone::Note, TEXT_ROWS)),
             error,
             tip: printer
                 .maintenance
@@ -794,7 +753,7 @@ impl PrinterTexts {
     fn parts(&self) -> PrinterParts {
         PrinterParts {
             chosen: self.name.is_some(),
-            text: self.text.size().y,
+            text: self.text.as_ref().map(|text| text.size().y),
             maintenance: self.tip.as_ref().map(|tip| MaintenanceParts {
                 error: self.error.as_ref().map(|error| error.size().y),
                 tip: tip.size().y,
@@ -858,13 +817,7 @@ pub(super) fn show_panel(
                 HEADING,
             );
         }
-        let mut action = show_printer(
-            ui,
-            id,
-            &layout.printer.translate(shift),
-            printer,
-            printer_texts,
-        );
+        let mut action = show_printer(ui, id, &layout.printer.translate(shift), printer_texts);
         if let Some(rect) = layout.colors {
             let colors = outline_button_enabled(
                 ui,
@@ -981,12 +934,11 @@ pub(super) fn show_panel(
 }
 
 /// Draws «Impresora» under its heading, at `layout`, and makes its buttons:
-/// «−», «+», then «Mantenimiento de la impresora».
+/// «Mantenimiento de la impresora».
 fn show_printer(
     ui: &Ui,
     id: Id,
     layout: &PrinterLayout,
-    printer: &PrinterView,
     texts: PrinterTexts,
 ) -> Option<PanelAction> {
     let painter = ui.painter();
@@ -995,29 +947,9 @@ fn show_printer(
         let top_left = pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
         painter.galley(top_left, galley, IVORY);
     }
-    if let (MarginView::Printer { mm, .. }, Some(label), Some(down), Some(value), Some(up)) = (
-        &printer.margin,
-        layout.margin_label,
-        layout.margin_down,
-        layout.margin_value,
-        layout.margin_up,
-    ) {
-        let (down_clicked, up_clicked) = show_stepper(
-            ui,
-            [label, down, value, up],
-            (id.with("margin down"), id.with("margin up")),
-            "Margen",
-            &margin_text(*mm),
-            margin_buttons(*mm),
-        );
-        if down_clicked {
-            action = Some(PanelAction::MarginDown);
-        }
-        if up_clicked {
-            action = Some(PanelAction::MarginUp);
-        }
+    if let (Some(galley), Some(rect)) = (texts.text, layout.text) {
+        painter.galley(rect.min, galley, NOTE);
     }
-    painter.galley(layout.text.min, texts.text, NOTE);
     if let Some(rect) = layout.maintenance {
         let maintenance = outline_button_enabled(
             ui,
@@ -1043,8 +975,8 @@ fn show_printer(
 
 /// Draws a row of [`row_items`]: its label (22 points), «−», its value (26
 /// points, centered) and «+», the buttons enabled as `enabled` says, with the
-/// ids `ids`. Returns whether «−» and «+» were clicked. The margin row and
-/// «Color de la impresión»'s rows are drawn this way.
+/// ids `ids`. Returns whether «−» and «+» were clicked. «Color de la
+/// impresión»'s rows are drawn this way.
 pub(super) fn show_stepper(
     ui: &Ui,
     items: [Rect; 4],
@@ -1404,11 +1336,7 @@ mod tests {
             confirm: true,
             printer: PrinterParts {
                 chosen: true,
-                text: height(
-                    &[(MARGIN_UNSAVED.into(), Tone::Problem)],
-                    PRINTER_WIDTH,
-                    TEXT_ROWS,
-                ),
+                text: None,
                 maintenance: Some(MaintenanceParts {
                     error: Some(height(&long, PRINTER_WIDTH, ERROR_ROWS)),
                     tip: height(
@@ -1455,8 +1383,6 @@ mod tests {
             assert!((l.panel.center() - screen.center()).length() < 1.0);
             let p = &l.printer;
             let buttons = [
-                p.margin_down,
-                p.margin_up,
                 p.maintenance,
                 l.colors,
                 Some(l.check),
@@ -1471,11 +1397,6 @@ mod tests {
             let printer = [
                 p.heading,
                 p.name.unwrap(),
-                p.margin_label.unwrap(),
-                p.margin_down.unwrap(),
-                p.margin_value.unwrap(),
-                p.margin_up.unwrap(),
-                p.text,
                 p.maintenance.unwrap(),
                 p.error.unwrap(),
                 p.tip.unwrap(),
@@ -1517,25 +1438,25 @@ mod tests {
     fn the_columns_sit_where_the_mockup_puts_them() {
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
         let l = panel_layout(screen, &fullest(&painter(screen)));
-        // «Impresora» is the taller column: 509, and 204 around it.
+        // «Programa» is the taller column now: 479, and 204 around it.
         assert_eq!(
             l.panel,
-            Rect::from_min_size(pos2(24.0, 3.5), vec2(1232.0, 713.0))
+            Rect::from_min_size(pos2(24.0, 18.5), vec2(1232.0, 683.0))
         );
         let p = &l.printer;
         assert_eq!(
             p.heading,
-            Rect::from_min_size(pos2(60.0, 95.5), vec2(360.0, 31.0))
+            Rect::from_min_size(pos2(60.0, 110.5), vec2(360.0, 31.0))
         );
         assert_eq!(
-            [p.margin_label, p.margin_down, p.margin_value, p.margin_up].map(|r| r.unwrap().left()),
-            [60.0, 140.0, 214.0, 328.0]
+            p.name,
+            Some(Rect::from_min_size(pos2(60.0, 155.5), vec2(360.0, 24.0)))
         );
+        assert_eq!(p.text, None, "nothing to say with a printer chosen");
         assert_eq!(
-            [p.margin_down, p.margin_up].map(|r| r.unwrap().size()),
-            [vec2(64.0, 64.0); 2]
+            p.maintenance,
+            Some(Rect::from_min_size(pos2(60.0, 193.5), vec2(360.0, 64.0)))
         );
-        assert_eq!(p.maintenance.unwrap().size(), vec2(360.0, 64.0));
         assert_eq!(
             (l.program_heading.left(), l.check.left(), l.check.width()),
             (460.0, 460.0, 260.0)
@@ -1548,7 +1469,7 @@ mod tests {
         );
         assert_eq!(
             l.close,
-            Rect::from_min_size(pos2(1100.0, 624.5), vec2(120.0, 64.0))
+            Rect::from_min_size(pos2(1100.0, 609.5), vec2(120.0, 64.0))
         );
     }
 
@@ -1602,13 +1523,7 @@ mod tests {
 
     #[test]
     fn the_fixed_texts_show_whole_at_the_booths_scale_too() {
-        let printer = [
-            QUICK_CLEANING_TIP,
-            MARGIN_NOTE,
-            MARGIN_UNSAVED,
-            NO_PRINTER_MARGIN,
-            COMMAND_MARGIN,
-        ];
+        let printer = [QUICK_CLEANING_TIP, NO_PRINTER_TEXT, COMMAND_TEXT];
         let program = [
             CHECK_PROMPT,
             CHECKING,
@@ -1642,50 +1557,44 @@ mod tests {
     }
 
     #[test]
-    fn the_printer_column_says_what_the_margin_does() {
-        let mut printers = PrinterSettings::default();
-        printers.step_margin("Canon G1010 series", 2);
+    fn the_printer_column_says_why_nothing_can_be_adjusted() {
         let canon = PrintTarget::Printer("Canon G1010 series".into());
         assert_eq!(
-            margin_view(&canon, &printers, false),
-            MarginView::Printer {
-                name: "Canon G1010 series".into(),
-                mm: 1.0,
-                unsaved: false
-            }
+            printer_choice(&canon),
+            PrinterChoice::Printer("Canon G1010 series".into())
         );
+        assert_eq!(printer_choice(&canon).text(), None);
         assert_eq!(
-            margin_view(&canon, &printers, false).note(),
-            (MARGIN_NOTE, Tone::Note)
-        );
-        assert_eq!(
-            margin_view(&canon, &printers, true).note(),
-            (MARGIN_UNSAVED, Tone::Problem)
-        );
-        assert_eq!(
-            margin_view(&PrintTarget::Nowhere, &printers, true).note(),
-            (NO_PRINTER_MARGIN, Tone::Note)
+            printer_choice(&PrintTarget::Nowhere).text(),
+            Some(NO_PRINTER_TEXT)
         );
         let command = PrintTarget::Command(vec!["lp".into(), "{file}".into()]);
+        assert_eq!(printer_choice(&command).text(), Some(COMMAND_TEXT));
         assert_eq!(
-            margin_view(&command, &printers, false).note(),
-            (COMMAND_MARGIN, Tone::Note)
+            NO_PRINTER_TEXT,
+            "No hay una impresora elegida. Elige una en la pantalla del evento para ajustar sus márgenes y su color."
         );
         assert_eq!(
-            MARGIN_NOTE,
-            "Si la impresora corta las orillas de la foto, súbelo de medio en medio milímetro."
+            COMMAND_TEXT,
+            "Se imprime con el comando de impresión de photobooth.toml, así que los márgenes y el color no aplican."
+        );
+    }
+
+    #[test]
+    fn without_a_printer_the_column_says_why_where_the_name_was() {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+        let mut parts = fullest(&painter(screen));
+        parts.printer.chosen = false;
+        parts.printer.text = Some(66.0);
+        let p = panel_layout(screen, &parts).printer;
+        assert_eq!(p.name, None);
+        assert_eq!(
+            p.text.map(|text| text.top()),
+            Some(p.heading.bottom() + ITEM_GAP)
         );
         assert_eq!(
-            MARGIN_UNSAVED,
-            "No se pudo guardar el margen; se usará hasta cerrar el programa."
-        );
-        assert_eq!(
-            NO_PRINTER_MARGIN,
-            "No hay una impresora elegida. Elige una en la pantalla del evento para ajustar su margen y su color."
-        );
-        assert_eq!(
-            COMMAND_MARGIN,
-            "Se imprime con el comando de impresión de photobooth.toml, así que el margen y el color no aplican."
+            p.maintenance.unwrap().top(),
+            p.text.unwrap().bottom() + ITEM_GAP
         );
     }
 
@@ -1696,7 +1605,7 @@ mod tests {
         let l = panel_layout(screen, &parts);
         assert_eq!(
             l.colors,
-            Some(Rect::from_min_size(pos2(60.0, 624.5), vec2(360.0, 64.0)))
+            Some(Rect::from_min_size(pos2(60.0, 609.5), vec2(360.0, 64.0)))
         );
         assert_eq!(l.colors.unwrap().top(), l.close.top());
         parts.printer.chosen = false;

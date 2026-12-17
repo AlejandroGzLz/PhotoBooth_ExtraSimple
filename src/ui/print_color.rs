@@ -348,7 +348,8 @@ mod tests {
     use crate::print::color::{Adjustment, PrintColors};
     use crate::ui::booth_screen::DIM;
     use crate::ui::maintenance::{
-        Button, MarginView, PANEL_WIDTH, PanelView, PrinterView, RepairView, painter_at, show_panel,
+        Button, PANEL_WIDTH, PanelView, PrinterChoice, PrinterView, RepairView, painter_at,
+        show_panel,
     };
     use crate::ui::widgets::{GOLD, GROUND};
     use eframe::egui::epaint::RectShape;
@@ -753,11 +754,7 @@ mod tests {
             can_close: true,
         };
         let printer = PrinterView {
-            margin: MarginView::Printer {
-                name: "Canon G1010 series".into(),
-                mm: 1.0,
-                unsaved: true,
-            },
+            choice: PrinterChoice::Printer("Canon G1010 series".into()),
             maintenance: true,
             maintenance_error: Some("palabra ".repeat(200)),
         };
